@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'chat.dart';
 import 'forms.dart';
+import 'memory.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -44,6 +45,184 @@ class SystemSettings extends StatefulWidget {
 
 class _SystemSettingsState extends State<SystemSettings> {
   String? _notice;
+  bool _shared = false;
+  String? _category;
+  final _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _editShared([Record? row]) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => MemoryForm.shared(widget.store, memory: row),
+    );
+    if (mounted && saved == true) {
+      setState(() {
+        _query.clear();
+        _category = null;
+      });
+    }
+  }
+
+  Future<void> _deleteShared([Record? row]) async {
+    final all = row == null;
+    if (!await confirmAction(
+          context,
+          all ? '清空全部共享记忆？' : '删除这条共享记忆？',
+          '${all ? "包括未显示的条目。" : ""}后续对话将不再从总库读取${all ? "这些" : "这条"}记忆。伙伴原件保留。$deletionNotice',
+          action: all ? '清空' : '删除',
+        ) ||
+        !mounted) {
+      return;
+    }
+    try {
+      if (all) {
+        widget.store.clearSharedMemories();
+      } else {
+        widget.store.deleteSharedMemory(row['id'] as int);
+      }
+      setState(() {});
+    } catch (_) {
+      _showError();
+    }
+  }
+
+  void _showError() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('无法更新共享记忆'),
+        content: const Text('请检查本地磁盘后重试。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sharedList() {
+    final rows = widget.store.sharedMemories(
+      search: _query.text,
+      category: _category,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _query,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search_rounded),
+            hintText: '搜索标签或正文',
+            suffixIcon: _query.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: '清除搜索',
+                    onPressed: () => setState(_query.clear),
+                    icon: const Icon(Icons.close),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final type in <String?>[null, ...sharedMemoryTypes])
+              ChoiceChip(
+                label: Text(type ?? '全部'),
+                selected: type == _category,
+                showCheckmark: false,
+                onSelected: (_) => setState(() => _category = type),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            child: Text(
+              _query.text.isEmpty && _category == null
+                  ? '总库还是空的。可以手动添加，或在伙伴记忆中确认提升。'
+                  : '没有匹配的共享记忆。',
+              style: caption,
+            ),
+          ),
+        for (final row in rows) _sharedCard(row),
+      ],
+    );
+  }
+
+  Widget _sharedCard(Record row) {
+    final owner = row['source_name'] ?? '已删除的伙伴';
+    final source = switch (row['origin']) {
+      'promotion' => '由 $owner 提升',
+      'chat' => '聊天指令 · $owner',
+      _ => '手动添加',
+    };
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: rail,
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  [
+                    row['type'],
+                    if (row['label'] != '') row['label'],
+                    if (row['pinned'] == 1) '已置顶',
+                  ].join('  ·  '),
+                  style: const TextStyle(
+                    color: accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SelectableText(row['body'] as String, style: bodyText),
+                const SizedBox(height: 6),
+                Text(
+                  '$source   ·   ${displayTime(row['created'] as int)} 创建',
+                  style: caption,
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '编辑共享记忆',
+            onPressed: () => _editShared(row),
+            icon: const Icon(Icons.edit_outlined, size: 19),
+          ),
+          IconButton(
+            tooltip: '删除共享记忆',
+            onPressed: () => _deleteShared(row),
+            icon: const Icon(
+              Icons.delete_outline_rounded,
+              size: 19,
+              color: muted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _edit([Record? provider]) async {
     final result = await showDialog<String>(
       context: context,
@@ -76,7 +255,8 @@ class _SystemSettingsState extends State<SystemSettings> {
 
   @override
   Widget build(BuildContext context) {
-    final list = widget.store.providers();
+    final list = _shared ? const <Record>[] : widget.store.providers();
+    final enabled = _shared && widget.store.sharedInjection;
     return FormDialog(
       title: '系统设置',
       titleIcon: Icons.tune_rounded,
@@ -84,6 +264,24 @@ class _SystemSettingsState extends State<SystemSettings> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: false,
+                icon: Icon(Icons.dns_outlined),
+                label: Text('模型供应商'),
+              ),
+              ButtonSegment(
+                value: true,
+                icon: Icon(Icons.auto_awesome_outlined),
+                label: Text('共享总记忆'),
+              ),
+            ],
+            selected: {_shared},
+            onSelectionChanged: (v) => setState(() => _shared = v.single),
+          ),
+          const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -97,99 +295,151 @@ class _SystemSettingsState extends State<SystemSettings> {
               color: canvas,
               border: Border.all(color: border),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '模型供应商',
-                  style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                const Text('在这里接入服务，再为每位伙伴选择模型。', style: TextStyle(color: ink)),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.lock_outline_rounded,
-                      color: accent,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 6),
-                    const Flexible(
-                      child: Text(
-                        'API Key 保存在 Windows 安全存储中',
-                        style: TextStyle(color: accent, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          if (_notice != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(_notice!, style: const TextStyle(color: accent)),
-            ),
-          const SizedBox(height: 18),
-          if (list.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                '尚未添加供应商。可选择预设厂商，或接入兼容 OpenAI 的服务。',
-                style: TextStyle(color: muted),
-              ),
-            ),
-          for (final p in list)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Material(
-                color: rail,
-                borderRadius: BorderRadius.circular(14),
-                child: ListTile(
-                  onTap: () => _edit(p),
-                  leading: Icon(
-                    Icons.dns_outlined,
-                    color: p['enabled'] == 1 ? accent : muted,
-                  ),
-                  title: Text(
-                    p['name'] as String,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    "${p['enabled'] == 1 ? '已启用' : '已停用'}  ·  ${p['active']} / ${p['total']} 个模型  ·  ${p['partners']} 位伙伴",
-                    style: caption,
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: '管理供应商',
-                        onPressed: () => _edit(p),
-                        icon: const Icon(Icons.tune_rounded, size: 19),
-                      ),
-                      IconButton(
-                        tooltip: '删除供应商',
-                        onPressed: () => _remove(p),
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          size: 19,
-                          color: muted,
+            child: _shared
+                ? Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        '向伙伴提供共享记忆',
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
                         ),
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '${enabled ? "仅未隔离的伙伴可读取总库。" : "已暂停读取，数据保留。"}伙伴间原有互通由各自的隔离开关控制。',
+                          style: const TextStyle(color: ink),
+                        ),
+                      ),
+                      value: enabled,
+                      onChanged: (value) {
+                        try {
+                          widget.store.setSharedInjection(value);
+                          setState(() {});
+                        } catch (_) {
+                          _showError();
+                        }
+                      },
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '接入模型服务',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        '在这里接入服务，再为每位伙伴选择模型。',
+                        style: TextStyle(color: ink),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.lock_outline_rounded,
+                            color: accent,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          const Flexible(
+                            child: Text(
+                              'API Key 保存在 Windows 安全存储中',
+                              style: TextStyle(color: accent, fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
+          ),
+          if (_shared) ...[
+            const SizedBox(height: 16),
+            _sharedList(),
+          ] else ...[
+            if (_notice != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(_notice!, style: const TextStyle(color: accent)),
+              ),
+            const SizedBox(height: 18),
+            if (list.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  '尚未添加供应商。可选择预设厂商，或接入兼容 OpenAI 的服务。',
+                  style: TextStyle(color: muted),
                 ),
               ),
-            ),
+            for (final p in list)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: rail,
+                  borderRadius: BorderRadius.circular(14),
+                  child: ListTile(
+                    onTap: () => _edit(p),
+                    leading: Icon(
+                      Icons.dns_outlined,
+                      color: p['enabled'] == 1 ? accent : muted,
+                    ),
+                    title: Text(
+                      p['name'] as String,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      "${p['enabled'] == 1 ? '已启用' : '已停用'}  ·  ${p['active']} / ${p['total']} 个模型  ·  ${p['partners']} 位伙伴",
+                      style: caption,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '管理供应商',
+                          onPressed: () => _edit(p),
+                          icon: const Icon(Icons.tune_rounded, size: 19),
+                        ),
+                        IconButton(
+                          tooltip: '删除供应商',
+                          onPressed: () => _remove(p),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 19,
+                            color: muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ],
       ),
       actions: [
-        FilledButton.icon(
-          onPressed: () => _edit(),
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('添加供应商'),
-        ),
+        if (_shared) ...[
+          TextButton(
+            onPressed: () => _deleteShared(),
+            child: const Text('清空总库'),
+          ),
+          FilledButton.icon(
+            onPressed: () => _editShared(),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('新增共享记忆'),
+          ),
+        ] else
+          FilledButton.icon(
+            onPressed: () => _edit(),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('添加供应商'),
+          ),
       ],
     );
   }

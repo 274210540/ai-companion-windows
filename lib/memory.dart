@@ -123,12 +123,40 @@ class _MemoryPageState extends State<MemoryPage> {
     if (mounted) _change(() {});
   }
 
+  Future<void> _promote(Record memory) async {
+    if (widget.store.partner(_id)?['memory_isolated'] != 0) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('当前伙伴已隔离'),
+          content: const Text(
+            '隔离期间不能提升记忆。如需单独分享一条信息，可在系统设置中手动新增。关闭「管理 → 隔离记忆」会同时开启伙伴互通。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          MemoryForm.shared(widget.store, fromPartner: _id, original: memory),
+    );
+    if (mounted && saved == true) _change(() => _feedback = '已提升至共享总记忆。');
+  }
+
   Future<void> _delete([Record? memory]) async {
     final clear = memory == null;
     final confirmed = await confirmAction(
       context,
       clear ? '清空伙伴的记忆？' : '删除这条记忆？',
-      deletionNotice,
+      '已提升的共享副本需到系统设置中另行删除。$deletionNotice',
       action: clear ? '清空' : '删除',
     );
     if (!mounted || !confirmed) return;
@@ -337,6 +365,12 @@ class _MemoryPageState extends State<MemoryPage> {
               close?.call();
               Navigator.pop(context, (session: session, message: message));
             },
+      promote: memory['state'] == 'confirmed' && memory['shared_id'] == null
+          ? () {
+              close?.call();
+              _promote(memory);
+            }
+          : null,
       edit: () {
         close?.call();
         _edit(memory);
@@ -416,8 +450,8 @@ class _MemoryPageState extends State<MemoryPage> {
   Widget _toolbar(bool isolated) => LayoutBuilder(
     builder: (_, constraints) {
       final privacy = isolated
-          ? '记忆隔离中 · 仅当前伙伴可用'
-          : '共享已开启 · 与其他关闭隔离的伙伴互通已确认记忆';
+          ? '记忆隔离中 · 不参与伙伴互通和总库读取。已提升的副本仍由总库管理。'
+          : '伙伴互通中 · 双方未隔离时互通已确认的记忆。已提升的内容仅通过总库共享。';
       final query = TextField(
         controller: _query,
         onChanged: (_) => _change(() {}),
@@ -505,7 +539,7 @@ class _MemoryPageState extends State<MemoryPage> {
               ),
               if (constraints.maxWidth >= 630) ...[
                 const SizedBox(width: 6),
-                Text(isolated ? '记忆隔离中' : '共享已开启', style: caption),
+                Text(isolated ? '记忆隔离中' : '伙伴互通中', style: caption),
               ],
             ],
           ),
@@ -826,6 +860,7 @@ class _MemoryCard extends StatelessWidget {
   const _MemoryCard(
     this.memory, {
     this.edit,
+    this.promote,
     this.pin,
     this.delete,
     this.source,
@@ -836,6 +871,7 @@ class _MemoryCard extends StatelessWidget {
   });
   final Record memory;
   final VoidCallback? edit;
+  final VoidCallback? promote;
   final VoidCallback? pin;
   final VoidCallback? delete;
   final VoidCallback? source;
@@ -962,11 +998,27 @@ class _MemoryCard extends StatelessWidget {
                           size: 19,
                           color: muted,
                         ),
-                        onSelected: (value) =>
-                            value == 'edit' ? edit!() : delete!(),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: 'edit', child: Text('编辑')),
-                          PopupMenuItem(value: 'delete', child: Text('删除')),
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'edit':
+                              edit!();
+                            case 'promote':
+                              promote!();
+                            case 'delete':
+                              delete!();
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(value: 'edit', child: Text('编辑')),
+                          if (promote != null)
+                            const PopupMenuItem(
+                              value: 'promote',
+                              child: Text('提升为共享记忆'),
+                            ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('删除'),
+                          ),
                         ],
                       ),
                   ],
@@ -978,6 +1030,10 @@ class _MemoryCard extends StatelessWidget {
                 Text(
                   [
                     if (!pending) '已确认',
+                    if (memory['shared_id'] != null)
+                      '已提升至总库'
+                    else if (memory['managed_source'] != null)
+                      '仅当前伙伴可用',
                     displayTime(memory['updated'] as int),
                     if (shared != null)
                       '共享自 $shared'
@@ -1049,9 +1105,24 @@ class _ConflictValue extends StatelessWidget {
 }
 
 class MemoryForm extends StatefulWidget {
-  const MemoryForm(this.store, this.partnerId, {this.memory, super.key});
+  const MemoryForm(this.store, int partner, {this.memory, super.key})
+    : partnerId = partner,
+      fromPartner = null,
+      original = null,
+      initialBody = null;
+  const MemoryForm.shared(
+    this.store, {
+    this.memory,
+    this.fromPartner,
+    this.original,
+    this.initialBody,
+    super.key,
+  }) : partnerId = null;
   final Store store;
-  final int partnerId;
+  final int? partnerId;
+  final int? fromPartner;
+  final Record? original;
+  final String? initialBody;
   final Record? memory;
   @override
   State<MemoryForm> createState() => _MemoryFormState();
@@ -1059,14 +1130,19 @@ class MemoryForm extends StatefulWidget {
 
 class _MemoryFormState extends State<MemoryForm> {
   final _form = GlobalKey<FormState>();
-  late String _type = widget.memory?['type'] as String? ?? memoryTypes.first;
-  late final _tag = TextEditingController(
-    text: widget.memory?['label'] as String?,
-  );
+  bool get _shared => widget.partnerId == null;
+  Record? get _seed => widget.memory ?? widget.original;
+  late String _type = switch (_seed?['type']) {
+    '喜好／雷点' when _shared => '偏好',
+    String type when _shared && !sharedMemoryTypes.contains(type) => '其他',
+    String type => type,
+    _ => memoryTypes.first,
+  };
+  late final _tag = TextEditingController(text: _seed?['label'] as String?);
   late final _body = TextEditingController(
-    text: widget.memory?['body'] as String?,
+    text: _seed?['body'] as String? ?? widget.initialBody,
   );
-  late bool _pinned = widget.memory?['pinned'] == 1;
+  late bool _pinned = _seed?['pinned'] == 1;
   String? _error;
   bool get _pending => widget.memory?['state'] == 'pending';
 
@@ -1080,16 +1156,29 @@ class _MemoryFormState extends State<MemoryForm> {
   Future<void> _save({bool confirm = true, int? replace}) async {
     if (!_form.currentState!.validate()) return;
     try {
-      widget.store.saveMemory(
-        widget.partnerId,
-        widget.memory?['id'] as int?,
-        _type,
-        _tag.text,
-        _body.text,
-        confirmed: confirm,
-        pinned: _pinned,
-        replaceId: replace,
-      );
+      if (_shared) {
+        widget.store.saveSharedMemory(
+          widget.memory?['id'] as int?,
+          _type,
+          _tag.text,
+          _body.text,
+          pinned: _pinned,
+          replaceId: replace,
+          fromPartner: widget.fromPartner,
+          fromMemory: widget.original?['id'] as int?,
+        );
+      } else {
+        widget.store.saveMemory(
+          widget.partnerId!,
+          widget.memory?['id'] as int?,
+          _type,
+          _tag.text,
+          _body.text,
+          confirmed: confirm,
+          pinned: _pinned,
+          replaceId: replace,
+        );
+      }
       Navigator.pop(context, true);
     } on MemoryConflict catch (error) {
       if (!mounted) return;
@@ -1128,9 +1217,21 @@ class _MemoryFormState extends State<MemoryForm> {
     }
   }
 
+  Widget _bodyField() => TextFormField(
+    controller: _body,
+    minLines: 3,
+    maxLines: 8,
+    decoration: const InputDecoration(labelText: '正文'),
+    validator: (value) => checkText(value, 4000, required: true),
+  );
+
   @override
   Widget build(BuildContext context) => FormDialog(
-    title: widget.memory == null
+    title: widget.original != null
+        ? '提升为共享记忆'
+        : _shared
+        ? (widget.memory == null ? '新增共享记忆' : '编辑共享记忆')
+        : widget.memory == null
         ? '新增记忆'
         : _pending
         ? '确认候选记忆'
@@ -1141,10 +1242,23 @@ class _MemoryFormState extends State<MemoryForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_shared)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(
+                [
+                  '总库启用时，未隔离的伙伴可读取这条内容，相关对话可能将它发送给模型供应商。',
+                  if (widget.original != null)
+                    '原件将仅供当前伙伴使用。共享副本独立保留，重新隔离或删除原件不会撤回副本。',
+                ].join('\n'),
+                style: const TextStyle(color: accent, height: 1.55),
+              ),
+            ),
+          if (_shared) ...[_bodyField(), const SizedBox(height: 12)],
           DropdownButtonFormField<String>(
             initialValue: _type,
             decoration: const InputDecoration(labelText: '类型'),
-            items: memoryTypes
+            items: (_shared ? sharedMemoryTypes : memoryTypes)
                 .map((type) => DropdownMenuItem(value: type, child: Text(type)))
                 .toList(),
             onChanged: (type) => setState(() => _type = type!),
@@ -1159,13 +1273,7 @@ class _MemoryFormState extends State<MemoryForm> {
             validator: (value) => checkText(value, 80),
           ),
           const SizedBox(height: 12),
-          TextFormField(
-            controller: _body,
-            minLines: 3,
-            maxLines: 8,
-            decoration: const InputDecoration(labelText: '正文'),
-            validator: (value) => checkText(value, 4000, required: true),
-          ),
+          if (!_shared) _bodyField(),
           const SizedBox(height: 6),
           CheckboxListTile(
             value: _pinned,
@@ -1187,7 +1295,18 @@ class _MemoryFormState extends State<MemoryForm> {
           onPressed: () => _save(confirm: false),
           child: const Text('留待确认'),
         ),
-      FilledButton(onPressed: _save, child: Text(_pending ? '确认并保存' : '保存记忆')),
+      FilledButton(
+        onPressed: _save,
+        child: Text(
+          widget.original != null
+              ? '确认提升'
+              : _shared
+              ? '保存共享记忆'
+              : _pending
+              ? '确认并保存'
+              : '保存记忆',
+        ),
+      ),
     ],
   );
 }

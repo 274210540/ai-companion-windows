@@ -266,6 +266,7 @@ void main() {
     final owner = store.savePartner(null, {'name': '阿青', 'description': '自然。'});
     store.setMemoryIsolation(viewer, false);
     store.setMemoryIsolation(owner, false);
+    store.saveSharedMemory(null, '偏好', '温度', '茶要温热', pinned: true);
     final reference = store.saveMemory(
       owner,
       null,
@@ -299,6 +300,7 @@ void main() {
     await tester.tap(find.text('发送'));
     await tester.pump(const Duration(milliseconds: 60));
     expect(client.requests.single.first['content'], contains('阿青喜欢的绿茶'));
+    expect(client.requests.single.first['content'], contains('茶要温热'));
     final references = find.text('已发送给模型的记忆');
     expect(references, findsNothing);
     client.acceptances.single!.call();
@@ -309,6 +311,8 @@ void main() {
     await tester.tap(references);
     await tester.pumpAndSettle();
     expect(find.text('阿青喜欢的绿茶'), findsOneWidget);
+    expect(find.text('茶要温热'), findsOneWidget);
+    expect(find.textContaining('共享总记忆'), findsOneWidget);
     store.saveMemory(owner, reference, memoryTypes.first, '茶叶', '阿青喜欢的红茶');
     await tester.tap(references);
     await tester.pumpAndSettle();
@@ -316,15 +320,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('该条记忆已不可用'), findsOneWidget);
     expect(find.text('阿青喜欢的红茶'), findsNothing);
+    store.setSharedInjection(false);
     store.setMemoryIsolation(owner, true);
     await tester.tap(references);
     await tester.pumpAndSettle();
     await tester.tap(references);
     await tester.pumpAndSettle();
-    expect(find.text('该条记忆已不可用'), findsOneWidget);
+    expect(find.text('该条记忆已不可用'), findsNWidgets(2));
+    expect(find.text('茶要温热'), findsNothing);
     expect(find.text('阿青喜欢的绿茶'), findsNothing);
     await tester.tap(find.text('重试'));
     await tester.pump(const Duration(milliseconds: 60));
+    expect(client.requests.last.first['content'], isNot(contains('茶要温热')));
     expect(client.requests.last.first['content'], isNot(contains('阿青喜欢的绿茶')));
     expect(client.requests.last.first['content'], isNot(contains('阿青喜欢的红茶')));
     client.replies.last.addError(const ChatProblem('network', '连接失败。'));

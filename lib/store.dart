@@ -77,7 +77,7 @@ class Store {
   Store._(this.directory, this._db);
   final Directory directory;
   final Database _db;
-  static const _schemaVersion = 3;
+  static const _schemaVersion = 4;
 
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
@@ -112,6 +112,7 @@ class Store {
               throw StateError('模型绑定迁移校验失败。');
             }
           }
+          if (version < 4) db.execute(_sharedSchema);
           db.execute('PRAGMA user_version = $_schemaVersion');
         });
       }
@@ -669,19 +670,151 @@ class Store {
     List<int>? ids,
   }) => _db.select(
     '''
-      SELECT m.*, CASE WHEN m.partner_id != viewer.id THEN owner.name END AS shared_from
+      SELECT m.*, links.shared_id, links.memory_id AS managed_source, CASE WHEN m.partner_id != viewer.id THEN owner.name END AS shared_from
       FROM memories m
+      LEFT JOIN shared_memory_sources links ON links.memory_id=m.id
       JOIN partners owner ON owner.id = m.partner_id
       JOIN partners viewer ON viewer.id = ?
       WHERE (
         (m.partner_id = viewer.id AND (? = 1 OR m.state = 'confirmed'))
-        OR (viewer.memory_isolated = 0 AND owner.memory_isolated = 0 AND m.state = 'confirmed')
+        OR (links.memory_id IS NULL AND viewer.memory_isolated = 0 AND owner.memory_isolated = 0 AND m.state = 'confirmed')
       ) AND (instr(lower(m.body), lower(?)) > 0 OR instr(lower(m.label), lower(?)) > 0)
       ${ids == null ? '' : 'AND m.id IN (${ids.map((_) => '?').join(', ')})'}
       ORDER BY (m.partner_id != viewer.id), m.pinned DESC, m.updated DESC, m.id DESC
     ''',
     [partnerId, includePending ? 1 : 0, search.trim(), search.trim(), ...?ids],
   );
+
+  bool get sharedInjection =>
+      _db
+          .select(
+            'SELECT inject_enabled FROM shared_memory_settings WHERE id=1',
+          )
+          .single['inject_enabled'] ==
+      1;
+
+  void setSharedInjection(bool enabled) => _db.execute(
+    'UPDATE shared_memory_settings SET inject_enabled=? WHERE id=1',
+    [enabled ? 1 : 0],
+  );
+
+  List<Record> sharedMemories({String search = '', String? category}) =>
+      _db.select(
+        '''
+    SELECT s.*,p.name AS source_name FROM shared_memories s
+    LEFT JOIN partners p ON p.id=s.source_partner_id
+    WHERE (? IS NULL OR s.type=?) AND
+      (instr(lower(s.body),lower(?))>0 OR instr(lower(s.label),lower(?))>0)
+    ORDER BY s.pinned DESC,s.updated DESC,s.id DESC
+  ''',
+        [category, category, search.trim(), search.trim()],
+      );
+
+  // Partner memory IDs are positive. Negative request IDs distinguish shared
+  // entries without changing either table's primary keys or the graph layout.
+  List<Record> recallMemories(int partnerId, {List<int>? ids}) {
+    final local = availableMemories(partnerId, ids: ids);
+    final shared = _db.select(
+      '''
+      SELECT -s.id AS id, s.type,s.label,s.body,s.pinned,s.updated,
+        'confirmed' AS state, 'global' AS scope
+      FROM shared_memories s
+      JOIN partners viewer ON viewer.id=? AND viewer.memory_isolated=0
+      JOIN shared_memory_settings cfg ON cfg.id=1 AND cfg.inject_enabled=1
+      ${ids == null ? '' : 'WHERE s.id IN (${ids.map((_) => '?').join(',')})'}
+    ''',
+      [
+        partnerId,
+        if (ids != null)
+          for (final id in ids) -id,
+      ],
+    );
+    return [...local, ...shared];
+  }
+
+  int saveSharedMemory(
+    int? id,
+    String type,
+    String label,
+    String body, {
+    bool pinned = false,
+    int? replaceId,
+    int? fromPartner,
+    int? fromMemory,
+  }) => _transaction(() {
+    final tag = label.trim(), text = body.trim();
+    if (text.isEmpty ||
+        text.length > 4000 ||
+        tag.length > 80 ||
+        !sharedMemoryTypes.contains(type)) {
+      throw ArgumentError('请检查共享记忆的内容、类型和标签。');
+    }
+    if (id != null && (fromPartner != null || fromMemory != null)) {
+      throw ArgumentError('编辑时不能更改来源。');
+    }
+    if (fromPartner != null && partner(fromPartner)?['memory_isolated'] != 0) {
+      throw StateError('该伙伴处于隔离状态，不能写入共享总记忆。');
+    }
+    int? source;
+    if (fromMemory != null) {
+      final original = _db
+          .select(
+            '''
+        SELECT m.source_id FROM memories m
+        LEFT JOIN shared_memory_sources links ON links.memory_id=m.id
+        WHERE m.id=? AND m.partner_id=? AND m.state='confirmed' AND links.shared_id IS NULL
+      ''',
+            [fromMemory, fromPartner],
+          )
+          .firstOrNull;
+      if (original == null) throw StateError('请选择本伙伴已确认且尚未提升的记忆。');
+      source = original['source_id'] as int?;
+    }
+    if (tag.isNotEmpty) {
+      final old = _db.select(
+        'SELECT * FROM shared_memories WHERE label=? COLLATE NOCASE AND id!=?',
+        [tag, id ?? 0],
+      ).firstOrNull;
+      if (old != null) {
+        if (old['id'] != replaceId) throw MemoryConflict(old);
+        deleteSharedMemory(replaceId!);
+      }
+    }
+    final values = [type, tag, text, pinned ? 1 : 0, _now];
+    if (id != null) {
+      _db.execute(
+        'UPDATE shared_memories SET type=?,label=?,body=?,pinned=?,updated=? WHERE id=?',
+        [...values, id],
+      );
+      if (_db.updatedRows == 0) throw StateError('该条共享记忆已删除。');
+      return id;
+    }
+    final origin = fromMemory != null
+        ? 'promotion'
+        : fromPartner != null
+        ? 'chat'
+        : 'manual';
+    _db.execute(
+      '''
+      INSERT INTO shared_memories(type,label,body,pinned,updated,created,origin,source_partner_id,source_message_id)
+      VALUES (?,?,?,?,?,?,?,?,?)
+    ''',
+      [...values, _now, origin, fromPartner, source],
+    );
+    final saved = _db.lastInsertRowId;
+    if (fromMemory != null) {
+      _db.execute(
+        '''INSERT INTO shared_memory_sources(memory_id,shared_id) VALUES(?,?)
+        ON CONFLICT(memory_id) DO UPDATE SET shared_id=excluded.shared_id''',
+        [fromMemory, saved],
+      );
+    }
+    return saved;
+  });
+
+  void deleteSharedMemory(int id) =>
+      _db.execute('DELETE FROM shared_memories WHERE id=?', [id]);
+  void clearSharedMemories() => _db.execute('DELETE FROM shared_memories');
 
   Record candidate(int partnerId, int sessionId, int messageId) =>
       _transaction(() {
@@ -913,3 +1046,28 @@ class CatalogModel {
     fetchedAt: row['fetched_at'] as int?,
   );
 }
+
+const _sharedSchema = '''
+CREATE TABLE shared_memory_settings (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  inject_enabled INTEGER NOT NULL CHECK(inject_enabled IN (0,1))
+);
+INSERT INTO shared_memory_settings VALUES(1,1);
+CREATE TABLE shared_memories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL,
+  label TEXT NOT NULL, body TEXT NOT NULL, pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
+  source_partner_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
+  source_message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('manual','promotion','chat')),
+  created INTEGER NOT NULL, updated INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX shared_labels ON shared_memories(label COLLATE NOCASE) WHERE label!='';
+CREATE INDEX shared_recent ON shared_memories(pinned,updated,id);
+-- Revoking a shared copy must not re-expose the original via partner-to-partner recall.
+CREATE TABLE shared_memory_sources (
+  memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+  shared_id INTEGER UNIQUE REFERENCES shared_memories(id) ON DELETE SET NULL
+);
+''';
+
+const sharedMemoryTypes = ['基本信息', '偏好', '习惯', '目标', '边界', '其他'];

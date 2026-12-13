@@ -406,6 +406,28 @@ class _DesktopState extends State<_Desktop> {
     }
     final row = _store.partner(partner);
     if (row == null) return;
+    final input = _input.text.trim();
+    final shared = RegExp(r'^所有伙伴都记住\s*[:：，,]?\s*([\s\S]*)$').firstMatch(input);
+    if (retry == null && shared != null) {
+      if (row['memory_isolated'] != 0) {
+        _notice('当前伙伴已隔离。可在系统设置中单独新增共享记忆。');
+        return;
+      }
+      final saved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => MemoryForm.shared(
+          _store,
+          fromPartner: partner,
+          initialBody: shared.group(1)!.trim(),
+        ),
+      );
+      if (!mounted || saved != true) return;
+      if (_sessionId == session && _input.text.trim() == input) _input.clear();
+      _drafts.remove(session);
+      _notice('已保存到共享总记忆。');
+      return;
+    }
     final modelId = row['model_id'] as int?;
     final model = modelId == null ? null : _store.model(modelId);
     if (model == null) {
@@ -413,7 +435,6 @@ class _DesktopState extends State<_Desktop> {
       await _models(row);
       return;
     }
-    final input = _input.text.trim();
     if (retry == null && input.isEmpty) return;
     if (retry == null && input.length > 20000) {
       _notice('消息最多 20000 个字符。');
@@ -462,7 +483,7 @@ class _DesktopState extends State<_Desktop> {
         _sentMemories[session]?.remove(turn.assistantId);
         _expandedMemories.remove(turn.assistantId);
       }
-      final memories = _store.availableMemories(partner);
+      final memories = _store.recallMemories(partner);
       final prompt = assemblePrompt(
         profile: persona(row),
         input: turnInput,
@@ -1546,7 +1567,7 @@ class _DesktopState extends State<_Desktop> {
     if (versions.isEmpty) return const Text('本次没有发送记忆。', style: caption);
     final ids = versions.keys.toList();
     final available = {
-      for (final memory in _store.availableMemories(partnerId, ids: ids))
+      for (final memory in _store.recallMemories(partnerId, ids: ids))
         memory['id'] as int: memory,
     };
     return Column(
@@ -1565,6 +1586,7 @@ class _DesktopState extends State<_Desktop> {
                         memory['label'] == ''
                             ? memory['type']
                             : memory['label'],
+                        if (memory['scope'] == 'global') '共享总记忆',
                         if (memory['shared_from'] case final owner?)
                           '来源伙伴 $owner',
                       ].join(' · '),
