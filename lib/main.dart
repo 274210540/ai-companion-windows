@@ -1,0 +1,1575 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'chat.dart';
+import 'chat_search.dart';
+import 'forms.dart';
+import 'memory.dart';
+import 'sky_motion.dart';
+import 'store.dart';
+import 'theme.dart';
+
+RandomAccessFile? _instanceLock;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final support = await getApplicationSupportDirectory();
+    final folder = Directory(p.join(support.path, 'companion'));
+    folder.createSync(recursive: true);
+    final lock = File(p.join(folder.path, 'instance.lock'))
+        .openSync(mode: FileMode.append);
+    try {
+      lock.lockSync(FileLock.exclusive);
+      _instanceLock = lock;
+    } on FileSystemException {
+      lock.closeSync();
+      runApp(const CompanionApp(startupError: '已有一个 AI 伴侣窗口在运行。'));
+      return;
+    }
+    runApp(SkyMotion(child: CompanionApp(store: Store.open(folder))));
+  } catch (_) {
+    _instanceLock?.closeSync();
+    _instanceLock = null;
+    runApp(const CompanionApp(startupError: '无法打开本地数据。请检查应用数据目录是否可写。'));
+  }
+}
+
+class CompanionApp extends StatelessWidget {
+  const CompanionApp({
+    super.key,
+    this.store,
+    this.startupError,
+    this.client = const OpenAiClient(allowLoopback: kDebugMode),
+  });
+  final Store? store;
+  final String? startupError;
+  final ChatClient client;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: 'AI 伴侣',
+    locale: const Locale('zh', 'CN'),
+    supportedLocales: const [Locale('zh', 'CN')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    theme: companionTheme(),
+    home: store == null
+        ? Scaffold(body: Center(child: Text(startupError ?? '应用无法打开。')))
+        : _Desktop(store!, client),
+  );
+}
+
+class _LiveTurn {
+  _LiveTurn(this.partnerId, this.turn, this.input);
+  final int partnerId;
+  final Turn turn;
+  final String input;
+  late final bool brief = isBriefChat(input);
+  final text = StringBuffer();
+  final checkpoint = Stopwatch()..start();
+  StreamSubscription<String>? subscription;
+}
+
+class _Desktop extends StatefulWidget {
+  const _Desktop(this.store, this.client);
+  final Store store;
+  final ChatClient client;
+  @override
+  State<_Desktop> createState() => _DesktopState();
+}
+
+class _DesktopState extends State<_Desktop> {
+  final _scaffold = GlobalKey<ScaffoldState>();
+  final _input = TextEditingController();
+  final _composeFocus = FocusNode();
+  final _scroll = ScrollController(keepScrollOffset: false);
+  final _drafts = <int, String>{};
+  final _live = <int, _LiveTurn>{};
+  final _preparing = <int, String>{};
+  final _searchViews = <int, ChatSearchState>{};
+  final _sentMemories = <int, Map<int, Map<int, int>>>{};
+  final _expandedMemories = <int>{};
+  int? _partnerId;
+  int? _sessionId;
+  int _messageLimit = 60;
+  int _laterLimit = 60;
+  bool _awayFromLatest = false;
+  int? _messageAnchor;
+  bool _anchorFromMemory = false;
+  final _expandedReplies = <int>{};
+  Timer? _redrawTimer;
+  Store get _store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      final away = _scroll.hasClients && _scroll.position.extentAfter > 72;
+      if (away != _awayFromLatest) setState(() => _awayFromLatest = away);
+    });
+  }
+
+  @override
+  void dispose() {
+    _redrawTimer?.cancel();
+    for (final live in _live.values.toList()) {
+      _finish(live, 'interrupted', '应用关闭，请重试。', redraw: false);
+    }
+    _input.dispose();
+    _composeFocus.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _notice(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _switch(int? partner, int? session) {
+    if (session == _sessionId && partner == _partnerId) return;
+    if (_sessionId case final old?) {
+      if (_input.text.isEmpty) {
+        _drafts.remove(old);
+      } else {
+        _drafts[old] = _input.text;
+      }
+    }
+    setState(() {
+      _partnerId = partner;
+      _sessionId = session;
+      _messageLimit = 60;
+      _messageAnchor = null;
+      _awayFromLatest = false;
+      _input.text = _drafts.remove(session) ?? '';
+    });
+    _positionMessages();
+    if (session != null) _focusComposer();
+  }
+
+  void _focusComposer() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && _composeFocus.context != null) _composeFocus.requestFocus();
+  });
+
+  void _positionMessages({int? message, bool fromMemory = false}) {
+    if (message == null) {
+      if (_messageAnchor != null) {
+        setState(() {
+          _messageAnchor = null;
+          _messageLimit = 60;
+        });
+      }
+      _bottom();
+      return;
+    }
+    final session = _sessionId;
+    setState(() {
+      _messageAnchor = message;
+      _anchorFromMemory = fromMemory;
+      _messageLimit = 60;
+      _laterLimit = 60;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _scroll.hasClients &&
+          _sessionId == session &&
+          _messageAnchor == message) {
+        _scroll.jumpTo(0);
+      }
+    });
+  }
+
+  void _bottom({bool follow = false, int retries = 4}) {
+    final session = _sessionId;
+    final source = _messageAnchor;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_scroll.hasClients ||
+          _sessionId != session ||
+          _messageAnchor != source ||
+          (follow && _awayFromLatest)) {
+        return;
+      }
+      final newest = _scroll.position.maxScrollExtent;
+      if ((_scroll.offset - newest).abs() <= 1) return;
+      _scroll.jumpTo(newest);
+      if (retries > 0) _bottom(follow: true, retries: retries - 1);
+    });
+  }
+
+  void _openPartner(int id) {
+    try {
+      final sessions = _store.sessions(id);
+      _switch(
+        id,
+        sessions.isEmpty ? _store.newSession(id) : sessions.first['id'] as int,
+      );
+    } catch (_) {
+      _notice('无法打开伙伴的会话。');
+    }
+  }
+
+  Future<void> _partnerForm([Record? partner]) async {
+    final id = await showDialog<int>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PartnerForm(_store, partner: partner),
+    );
+    if (!mounted || id == null) return;
+    if (partner == null) {
+      _openPartner(id);
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _models(Record partner) async {
+    final modelId = partner['model_id'] as int?;
+    var id = await showDialog<int>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ModelForm(
+        _store,
+        widget.client,
+        model: modelId == null ? null : _store.model(modelId),
+        canSwitch: _store.models().isNotEmpty,
+      ),
+    );
+    if (!mounted) return;
+    if (id == showSavedModels) {
+      id = await showDialog<int>(
+        context: context,
+        builder: (_) => ModelPicker(_store, widget.client, modelId),
+      );
+      if (!mounted) return;
+    }
+    try {
+      if (id != null) {
+        _store.assignModel(partner['id'] as int, id == -1 ? null : id);
+      }
+      setState(() {});
+    } catch (_) {
+      _notice('配置已变化，请重新选择模型。');
+    }
+    _focusComposer();
+  }
+
+  Future<void> _memory(Record partner, {bool pending = false}) async {
+    final link = await showDialog<({int session, int message})>(
+      context: context,
+      builder: (_) => MemoryPage(_store, partner, pendingOnly: pending),
+    );
+    if (!mounted) return;
+    if (link != null) {
+      _switch(partner['id'] as int, link.session);
+      _positionMessages(message: link.message, fromMemory: true);
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _search(int partnerId) async {
+    final result = await showDialog<({int session, int message})>(
+      context: context,
+      builder: (_) => ChatSearchDialog(
+        store: _store,
+        partnerId: partnerId,
+        sessionId: _sessionId,
+        saved: _searchViews.putIfAbsent(partnerId, ChatSearchState.new),
+      ),
+    );
+    if (!mounted || result == null || _partnerId != partnerId) return;
+    _switch(partnerId, result.session);
+    _positionMessages(message: result.message);
+  }
+
+  Future<void> _saveMessage(Record partner, int session, int message) async {
+    try {
+      final id = partner['id'] as int;
+      final candidate = _store.candidate(id, session, message);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => MemoryForm(_store, id, memory: candidate),
+      );
+      if (confirmed == null && candidate['state'] == 'pending') {
+        _notice('候选已保存在记忆页，待确认。');
+      }
+      if (mounted) setState(() {});
+    } catch (_) {
+      _notice('无法将该消息保存为记忆。');
+    }
+  }
+
+  void _newSession(int partner) {
+    try {
+      _switch(partner, _store.newSession(partner));
+    } catch (_) {
+      _notice('无法新建会话。');
+    }
+  }
+
+  Future<void> _deleteSession(int partner, int session) async {
+    final confirmed = await confirmAction(
+      context,
+      '删除此会话？',
+      '该会话的消息将被删除。已经保存的记忆会保留，并解除与这些消息的关联。',
+    );
+    if (!mounted || !confirmed) return;
+    try {
+      if (_live[session] case final live?) _finish(live, 'cancelled', '已取消。');
+      _preparing.remove(session);
+      _store.deleteSession(partner, session);
+      _drafts.remove(session);
+      _forgetSentMemories(session);
+      if (_sessionId == session) {
+        final next = _store.sessions(partner).firstOrNull;
+        _input.clear();
+        _switch(partner, next?['id'] as int?);
+        _drafts.remove(session);
+      } else {
+        setState(() {});
+      }
+    } catch (_) {
+      _notice('无法删除会话。');
+    }
+  }
+
+  Future<void> _deletePartner(Record partner) async {
+    final id = partner['id'] as int;
+    final counts = _store.deletionCounts(id);
+    final confirmed = await confirmAction(
+      context,
+      '删除「${partner['name']}」？',
+      '将一起删除 ${counts.sessions} 个会话及其消息、${counts.memories} 条记忆和本地头像。',
+    );
+    if (!mounted || !confirmed) return;
+    try {
+      final sessions = _store.sessions(id);
+      for (final row in sessions) {
+        final session = row['id'] as int;
+        if (_live[session] case final live?) _finish(live, 'cancelled', '已取消。');
+        _preparing.remove(session);
+        _drafts.remove(session);
+      }
+      _store.deletePartner(id);
+      for (final row in sessions) {
+        _forgetSentMemories(row['id'] as int);
+      }
+      _searchViews.remove(id);
+      if (_partnerId == id) {
+        _input.clear();
+        _switch(null, null);
+      } else {
+        setState(() {});
+      }
+    } catch (_) {
+      _notice('无法删除伙伴。');
+    }
+  }
+
+  void _forgetSentMemories(int session) {
+    if (_sentMemories.remove(session) case final sent?) {
+      _expandedMemories.removeAll(sent.keys);
+    }
+  }
+
+  Future<void> _send([Record? retry]) async {
+    final partner = _partnerId;
+    final session = _sessionId;
+    if (partner == null ||
+        session == null ||
+        _live.containsKey(session) ||
+        _preparing.containsKey(session)) {
+      return;
+    }
+    final row = _store.partner(partner);
+    if (row == null) return;
+    final modelId = row['model_id'] as int?;
+    final model = modelId == null ? null : _store.model(modelId);
+    if (model == null) {
+      await _models(row);
+      return;
+    }
+    final input = _input.text.trim();
+    if (retry == null && input.isEmpty) return;
+    if (retry == null && input.length > 20000) {
+      _notice('消息最多 20000 个字符。');
+      return;
+    }
+    final attempt = newReference();
+    setState(() => _preparing[session] = attempt);
+    _LiveTurn? live;
+    try {
+      final reference = model['secret_ref'] as String;
+      final base = model['base'] as String;
+      final target = completionUrl(base, allowLoopback: kDebugMode);
+      final secret = await vault.read(key: reference) ?? '';
+      if (!mounted || _preparing[session] != attempt) return;
+      if (secret.isEmpty && target.scheme == 'https') {
+        throw const ChatProblem('auth', '找不到 API Key，请重新保存模型配置。');
+      }
+      final turn = retry == null
+          ? _store.beginTurn(partner, session, input)
+          : _store.retryTurn(partner, session, retry['id'] as int);
+      final turnInput = retry == null
+          ? input
+          : _store.userText(partner, session, turn.userId);
+      final current = _LiveTurn(partner, turn, turnInput);
+      live = current;
+      _live[session] = current;
+      if (retry == null) {
+        if (_drafts[session]?.trim() == input) _drafts.remove(session);
+        if (_sessionId == session &&
+            _messageAnchor == null &&
+            _awayFromLatest) {
+          _messageLimit += 2;
+        }
+        if (_sessionId == session && _input.text.trim() == input) {
+          _input.clear();
+        }
+      } else {
+        _sentMemories[session]?.remove(turn.assistantId);
+        _expandedMemories.remove(turn.assistantId);
+      }
+      final memories = _store.availableMemories(partner);
+      final prompt = assemblePrompt(
+        profile: persona(row),
+        input: turnInput,
+        history: _store.history(partner, session, turn.userId),
+        memories: memories,
+        window: model['window'] as int,
+      );
+      final sentVersions = {
+        for (final id in prompt.memoryIds)
+          id: _memoryVersion(
+            memories.firstWhere((memory) => memory['id'] == id),
+          ),
+      };
+      void recordMemories() {
+        if (!mounted || _live[session] != current) return;
+        final sent = _sentMemories.putIfAbsent(session, () => {});
+        setState(() => sent[turn.assistantId] = sentVersions);
+        if (_sessionId == session && _messageAnchor == null) {
+          _bottom(follow: true);
+        }
+      }
+
+      current.subscription = widget.client
+          .stream(
+            base: base,
+            model: model['model'] as String,
+            secret: secret,
+            messages: prompt.messages,
+            onAccepted: recordMemories,
+          )
+          .listen(
+            (text) => _fragment(current, text),
+            onError: (Object error) => _finish(
+              current,
+              'failed',
+              error is ChatProblem ? error.message : '模型请求失败，请重试。',
+            ),
+            onDone: () => _finish(current, 'complete', null),
+            cancelOnError: true,
+          );
+      if (retry == null &&
+          _sessionId == session &&
+          !_awayFromLatest &&
+          _messageAnchor == null) {
+        _bottom();
+      }
+    } catch (error) {
+      final message = error is ChatProblem
+          ? error.message
+          : '无法发送消息，请检查模型配置和本地存储。';
+      if (live == null) {
+        _notice(message);
+      } else {
+        _finish(live, 'failed', message);
+      }
+    } finally {
+      if (mounted && _preparing[session] == attempt) {
+        setState(() => _preparing.remove(session));
+      }
+    }
+  }
+
+  void _fragment(_LiveTurn live, String text) {
+    if (!mounted || _live[live.turn.sessionId] != live) return;
+    live.text.write(text);
+    if (live.brief) return;
+    if (live.checkpoint.elapsedMilliseconds >= 350) {
+      try {
+        _store.checkpoint(live.partnerId, live.turn, live.text.toString());
+        live.checkpoint.reset();
+      } catch (_) {
+        _finish(live, 'failed', '本地存储写入失败。');
+        return;
+      }
+    }
+    if (_redrawTimer?.isActive ?? false) return;
+    _redrawTimer = Timer(const Duration(milliseconds: 44), () {
+      if (!mounted) return;
+      setState(() {});
+      if (_sessionId == live.turn.sessionId && _messageAnchor == null) {
+        _bottom(follow: true);
+      }
+    });
+  }
+
+  void _finish(
+    _LiveTurn live,
+    String state,
+    String? reason, {
+    bool redraw = true,
+  }) {
+    if (_live[live.turn.sessionId] != live) return;
+    _live.remove(live.turn.sessionId);
+    unawaited(live.subscription?.cancel());
+    try {
+      final body = live.text.toString();
+      final rejected =
+          state == 'complete' && isStrayCodeReply(live.input, body);
+      _store.finish(
+        live.partnerId,
+        live.turn,
+        rejected || (live.brief && state != 'complete') ? '' : body,
+        rejected ? 'failed' : state,
+        error: rejected ? '这次回复偏离了闲聊内容，可以重试。' : reason,
+      );
+    } catch (_) {
+      if (redraw) _notice('无法写入回复状态，请检查磁盘后重新启动。');
+    }
+    if (mounted && redraw) {
+      setState(() {});
+      if (_sessionId == live.turn.sessionId && _messageAnchor == null) {
+        _bottom(follow: true);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final partner = _partnerId == null ? null : _store.partner(_partnerId!);
+    final id = partner?['id'] as int?;
+    final sessions = id == null ? const <Record>[] : _store.sessions(id);
+    final partners = _store.partners();
+    final recent =
+        partners.where((row) => row['recent_text'] != null).firstOrNull ??
+        partners.firstOrNull;
+    final narrow = MediaQuery.sizeOf(context).width < 790;
+    final sidebar = _sidebar(partners, sessions, partner, narrow);
+    return CallbackShortcuts(
+      bindings: {
+        if (id != null) ...{
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+              _search(id),
+          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+              _newSession(id),
+        },
+      },
+      child: Scaffold(
+        key: _scaffold,
+        drawer: narrow && partners.isNotEmpty
+            ? Drawer(width: 295, child: sidebar)
+            : null,
+        body: SafeArea(
+          child: NightSky(
+            chat: partner != null,
+            child: Row(
+              children: [
+                if (!narrow && partners.isNotEmpty) ...[
+                  SizedBox(width: 266, child: sidebar),
+                  const VerticalDivider(width: 1, color: border),
+                ],
+                Expanded(
+                  child: partner == null
+                      ? _welcome(recent, narrow)
+                      : Column(
+                          children: [
+                            _header(partner, narrow),
+                            const Divider(height: 1, color: Color(0x702e415c)),
+                            Expanded(child: _conversation(partner)),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _welcome(Record? recent, bool narrow) => Stack(
+    children: [
+      if (recent == null || narrow)
+        Positioned(
+          top: 24,
+          left: 28,
+          child: Row(
+            children: [
+              if (recent != null)
+                IconButton(
+                  tooltip: '伙伴和会话',
+                  onPressed: () => _scaffold.currentState!.openDrawer(),
+                  icon: const Icon(Icons.menu),
+                ),
+              const CompanionBrand(),
+            ],
+          ),
+        ),
+      Positioned.fill(
+        top: 72,
+        child: Align(
+          alignment: const Alignment(-1, -.32),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(
+              horizontal: narrow ? 32 : 82,
+              vertical: 18,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (recent != null) ...[
+                  PartnerAvatar(_store, recent, size: 72),
+                  const SizedBox(height: 18),
+                ],
+                Text(
+                  recent == null ? '创建你的第一个伙伴' : '继续和${recent['name']}聊天',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: ink,
+                    fontSize: narrow ? 29 : 38,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1,
+                    shadows: const [Shadow(color: canvas, blurRadius: 16)],
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  recent == null
+                      ? '取个名字，写下你希望对方有的性格和说话方式。'
+                      : recent['recent_text'] as String? ?? '从第一句问候开始。',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.6,
+                    color: Color(0xffdeeeff),
+                    shadows: [Shadow(color: canvas, blurRadius: 5)],
+                  ),
+                ),
+                const SizedBox(height: 29),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    textStyle: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 25,
+                      vertical: 17,
+                    ),
+                  ),
+                  onPressed: recent == null
+                      ? () => _partnerForm()
+                      : () {
+                          final id = recent['id'] as int;
+                          final session = recent['recent_session'] as int?;
+                          if (session == null) {
+                            _openPartner(id);
+                          } else {
+                            _switch(id, session);
+                          }
+                        },
+                  icon: Icon(
+                    recent == null
+                        ? Icons.add_rounded
+                        : Icons.arrow_forward_rounded,
+                    size: 20,
+                  ),
+                  label: Text(recent == null ? '创建伙伴' : '继续最近的会话'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _sidebar(
+    List<Record> partners,
+    List<Record> sessions,
+    Record? partner,
+    bool drawer,
+  ) {
+    void choose(VoidCallback run) {
+      if (drawer) _scaffold.currentState!.closeDrawer();
+      run();
+    }
+
+    const section = TextStyle(
+      fontWeight: FontWeight.w700,
+      fontSize: 13,
+      color: muted,
+    );
+    return Material(
+      color: drawer ? rail : const Color(0xbf06142b),
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(19, 18, 12, 14),
+              child: Row(
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: partner == null
+                        ? null
+                        : () => choose(() => _switch(null, null)),
+                    child: const CompanionBrand(),
+                  ),
+                  const Spacer(),
+                  IconButton.filledTonal(
+                    tooltip: '创建伙伴',
+                    onPressed: () => choose(() => _partnerForm()),
+                    icon: const Icon(Icons.person_add_alt_1_outlined, size: 19),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(9, 8, 8, 8),
+                    child: Text('伙伴', style: section),
+                  ),
+                  for (final row in partners)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                        ),
+                        selected: row['id'] == _partnerId,
+                        selectedTileColor: const Color(0xcf153c64),
+                        selectedColor: accent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: row['id'] == _partnerId
+                              ? const BorderSide(color: Color(0x555f83b9))
+                              : BorderSide.none,
+                        ),
+                        leading: PartnerAvatar(_store, row, size: 38),
+                        title: Text(
+                          row['name'] as String,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: Text(
+                          (row['recent_text'] as String?)?.replaceAll(
+                                RegExp(r'\s+'),
+                                ' ',
+                              ) ??
+                              '暂无对话',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: caption,
+                        ),
+                        onTap: () =>
+                            choose(() => _openPartner(row['id'] as int)),
+                      ),
+                    ),
+                  if (partner != null) ...[
+                    const Padding(
+                      padding: EdgeInsets.only(top: 14, bottom: 4),
+                      child: Divider(height: 1),
+                    ),
+                    Row(
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(left: 9),
+                          child: Text('会话', style: section),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: '新建会话',
+                          onPressed: () =>
+                              choose(() => _newSession(partner['id'] as int)),
+                          icon: const Icon(
+                            Icons.add_comment_outlined,
+                            size: 18,
+                          ),
+                        ),
+                      ],
+                    ),
+                    for (final row in sessions)
+                      ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.only(left: 9),
+                        selected: row['id'] == _sessionId,
+                        selectedTileColor: surface,
+                        selectedColor: accent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                          side: row['id'] == _sessionId
+                              ? const BorderSide(color: Color(0x555f83b9))
+                              : BorderSide.none,
+                        ),
+                        leading: Icon(
+                          row['id'] == _sessionId
+                              ? Icons.chat_bubble
+                              : Icons.chat_bubble_outline,
+                          size: 17,
+                        ),
+                        title: Text(
+                          row['title'] as String? ?? '新会话',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          (_drafts[row['id']]?.trim().isNotEmpty ?? false) &&
+                                  row['id'] != _sessionId
+                              ? '有未发送的草稿'
+                              : displayTime(row['last_activity'] as int),
+                          style: caption,
+                        ),
+                        onTap: () => choose(
+                          () => _switch(partner['id'] as int, row['id'] as int),
+                        ),
+                        trailing: IconButton(
+                          tooltip: '删除会话',
+                          onPressed: () => choose(
+                            () => _deleteSession(
+                              partner['id'] as int,
+                              row['id'] as int,
+                            ),
+                          ),
+                          icon: const Icon(Icons.delete_outline, size: 17),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header(Record? partner, bool narrow) {
+    final width = MediaQuery.sizeOf(context).width - (narrow ? 0 : 267);
+    final id = partner?['id'] as int?;
+    final modelId = partner?['model_id'] as int?;
+    final model = modelId == null ? null : _store.model(modelId);
+    final pending = id == null ? 0 : _store.pendingMemoryCount(id);
+    return Container(
+      height: 76,
+      color: const Color(0xba06152d),
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : pageGutter),
+      child: Row(
+        children: [
+          if (narrow)
+            IconButton(
+              tooltip: '伙伴和会话',
+              onPressed: () => _scaffold.currentState!.openDrawer(),
+              icon: const Icon(Icons.menu),
+            ),
+          if (partner != null) ...[
+            if (width >= 690)
+              TextButton.icon(
+                onPressed: () => _switch(null, null),
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('返回首页'),
+              )
+            else
+              IconButton(
+                tooltip: '返回首页',
+                onPressed: () => _switch(null, null),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
+            const SizedBox(width: 8),
+            if (width >= 575) ...[
+              PartnerAvatar(_store, partner, size: 47),
+              const SizedBox(width: 13),
+            ],
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    partner['name'] as String,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w600,
+                      color: ink,
+                    ),
+                  ),
+                  Tooltip(
+                    message: '打开模型设置',
+                    child: InkWell(
+                      onTap: () => _models(partner),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              model == null
+                                  ? '待配置模型'
+                                  : "${model['name']} · ${model['model']}",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: caption,
+                            ),
+                          ),
+                          const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            color: muted,
+                            size: 16,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: width < 575 ? 0 : 10),
+            IconButton(
+              tooltip: '搜索聊天',
+              onPressed: () => _search(id!),
+              icon: const Icon(Icons.search),
+            ),
+            const SizedBox(width: 5),
+            OutlinedButton.icon(
+              onPressed: () => _memory(partner),
+              icon: const Icon(Icons.hub_outlined, size: 19),
+              label: const Text('记忆'),
+            ),
+            if (pending > 0)
+              Tooltip(
+                message: '$pending 条记忆待确认',
+                child: TextButton(
+                  onPressed: () => _memory(partner, pending: true),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xffffd6a5),
+                  ),
+                  child: Text('$pending 条待确认'),
+                ),
+              ),
+            const SizedBox(width: 5),
+            PopupMenuButton<String>(
+              tooltip: '伙伴操作',
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'new', child: Text('新建会话')),
+                PopupMenuItem(value: 'model', child: Text('模型设置')),
+                PopupMenuItem(value: 'edit', child: Text('编辑人设')),
+                PopupMenuItem(value: 'delete', child: Text('删除伙伴')),
+              ],
+              onSelected: (value) {
+                switch (value) {
+                  case 'new':
+                    _newSession(id!);
+                  case 'model':
+                    unawaited(_models(partner));
+                  case 'edit':
+                    unawaited(_partnerForm(partner));
+                  case 'delete':
+                    unawaited(_deletePartner(partner));
+                }
+              },
+            ),
+          ] else
+            const Expanded(
+              child: Text(
+                '聊天',
+                style: TextStyle(
+                  color: ink,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 24,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _empty(
+    IconData icon,
+    String title,
+    String? detail, {
+    String? button,
+    VoidCallback? action,
+    IconData buttonIcon = Icons.add,
+  }) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 98,
+            height: 98,
+            margin: const EdgeInsets.only(bottom: 23),
+            decoration: BoxDecoration(
+              color: leaf,
+              border: Border.all(color: border),
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x22a9bcff),
+                  blurRadius: 22,
+                  offset: Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Icon(icon, size: 36, color: accent),
+          ),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              color: ink,
+            ),
+          ),
+          if (detail != null) ...[
+            const SizedBox(height: 9),
+            Text(
+              detail,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 14, color: muted, height: 1.5),
+            ),
+          ],
+          if (button != null) ...[
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: action,
+              icon: Icon(buttonIcon, size: 19),
+              label: Text(button),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+
+  Widget _conversation(Record partner) {
+    final session = _sessionId;
+    final id = partner['id'] as int;
+    if (session == null) {
+      return _empty(
+        Icons.chat_bubble_outline,
+        '还没有会话',
+        '为这个伙伴开启一段新对话。',
+        button: '新建会话',
+        action: () => _newSession(id),
+      );
+    }
+    final anchor = _messageAnchor;
+    final rows = _store.messages(
+      id,
+      session,
+      limit: _messageLimit + 1,
+      before: anchor,
+    );
+    final hasOlder = rows.length > _messageLimit;
+    final visible = hasOlder ? rows.skip(1).toList() : rows;
+    final later = anchor == null
+        ? const <Record>[]
+        : _store.messages(id, session, from: anchor, limit: _laterLimit + 1);
+    final hasLater = later.length > _laterLimit;
+    final live = _live[session];
+    final preparing = _preparing.containsKey(session);
+    Widget messageRow(Record message) {
+      final text = live?.turn.assistantId == message['id']
+          ? (live!.brief ? '' : live.text.toString())
+          : message['body'] as String;
+      return Center(
+        key: ValueKey(message['id'] as int),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: chatWidth),
+          child: _bubble(
+            partner,
+            message,
+            text,
+            canRetry: live == null && !preparing,
+            session: session,
+          ),
+        ),
+      );
+    }
+
+    Widget olderButton() => Center(
+      child: TextButton(
+        onPressed: () => setState(() => _messageLimit += 60),
+        child: const Text('加载更早的消息'),
+      ),
+    );
+
+    return Column(
+      children: [
+        if (partner['model_id'] == null || anchor != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: chatWidth),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: leaf,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        anchor == null
+                            ? Icons.info_outline
+                            : Icons.bookmark_outline,
+                        color: accent,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          anchor == null
+                              ? '配置模型后即可发送消息'
+                              : _anchorFromMemory
+                              ? '正在查看记忆来源'
+                              : '正在查看搜索结果',
+                        ),
+                      ),
+                      if (anchor == null)
+                        TextButton(
+                          onPressed: () => _models(partner),
+                          child: const Text('配置模型'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: visible.isEmpty && later.isEmpty
+              ? _empty(
+                  Icons.chat_bubble_outline_rounded,
+                  '开始对话',
+                  '发送一条消息给${partner['name']}。',
+                )
+              : Stack(
+                  children: [
+                    if (anchor == null)
+                      ListView.builder(
+                        key: ValueKey(session),
+                        controller: _scroll,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 20,
+                          horizontal: 18,
+                        ),
+                        itemCount: visible.length + (hasOlder ? 1 : 0),
+                        itemBuilder: (_, index) => hasOlder && index == 0
+                            ? olderButton()
+                            : messageRow(visible[index - (hasOlder ? 1 : 0)]),
+                      )
+                    else
+                      CustomScrollView(
+                        key: ValueKey((session, anchor)),
+                        controller: _scroll,
+                        center: const ValueKey('message-anchor'),
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(18, 20, 18, 0),
+                            sliver: SliverList.builder(
+                              itemCount: visible.length + (hasOlder ? 1 : 0),
+                              itemBuilder: (_, index) => index == visible.length
+                                  ? olderButton()
+                                  : messageRow(
+                                      visible[visible.length - 1 - index],
+                                    ),
+                            ),
+                          ),
+                          SliverPadding(
+                            key: const ValueKey('message-anchor'),
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 20,
+                              horizontal: 18,
+                            ),
+                            sliver: SliverList.builder(
+                              itemCount: later.length,
+                              itemBuilder: (_, index) =>
+                                  hasLater && index == _laterLimit
+                                  ? Center(
+                                      child: TextButton(
+                                        onPressed: () =>
+                                            setState(() => _laterLimit += 60),
+                                        child: const Text('加载之后的消息'),
+                                      ),
+                                    )
+                                  : messageRow(later[index]),
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (_awayFromLatest || anchor != null)
+                      Positioned(
+                        right: 20,
+                        bottom: 8,
+                        child: FilledButton.tonalIcon(
+                          onPressed: _positionMessages,
+                          icon: const Icon(Icons.arrow_downward, size: 16),
+                          label: const Text('回到最新'),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 9, 18, 19),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: chatWidth),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xe60b2040),
+                  border: Border.all(color: const Color(0x99568bbb)),
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x36030710),
+                      blurRadius: 22,
+                      offset: Offset(0, 7),
+                    ),
+                  ],
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(17, 10, 11, 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: CallbackShortcuts(
+                          bindings: {
+                            const SingleActivator(
+                              LogicalKeyboardKey.enter,
+                              control: true,
+                            ): () {
+                              final composing = _input.value.composing;
+                              if (!composing.isValid || composing.isCollapsed) {
+                                _send();
+                              }
+                            },
+                          },
+                          child: TextField(
+                            controller: _input,
+                            focusNode: _composeFocus,
+                            minLines: 1,
+                            maxLines: 6,
+                            style: bodyText,
+                            decoration: const InputDecoration(
+                              hintText: '输入消息…  Ctrl + Enter 发送',
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (live != null)
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              _finish(live, 'cancelled', '已取消，可重试。'),
+                          icon: const Icon(Icons.stop, size: 17),
+                          label: const Text('取消'),
+                        )
+                      else
+                        FilledButton.icon(
+                          onPressed: preparing ? null : () => _send(),
+                          icon: const Icon(Icons.send_rounded, size: 18),
+                          label: Text(preparing ? '准备中' : '发送'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _bubble(
+    Record partner,
+    Record row,
+    String text, {
+    required bool canRetry,
+    required int session,
+  }) {
+    final id = row['id'] as int;
+    final isUser = row['role'] == 'user';
+    final state = row['state'] as String;
+    final errored = state != 'streaming' && state != 'complete';
+    final strayCode =
+        !isUser && isStrayCodeReply(row['turn_input'] as String? ?? '', text);
+    final expanded = _expandedReplies.contains(id);
+    final highlighted = id == _messageAnchor;
+    final sent = _sentMemories[session]?[id];
+    final hasActions = text.isNotEmpty && state != 'streaming';
+    return _MessageChrome(
+      key: ValueKey(id),
+      builder: (showActions) {
+        final actions = AnimatedOpacity(
+          opacity: showActions ? 1 : 0,
+          alwaysIncludeSemantics: true,
+          duration: const Duration(milliseconds: 100),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: '复制消息',
+                icon: const Icon(Icons.content_copy_outlined, size: 16),
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: text))
+                        .then((_) => _notice('已复制消息。')),
+              ),
+              if (isUser)
+                IconButton(
+                  tooltip: '保存为记忆',
+                  icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                  onPressed: () => _saveMessage(partner, session, id),
+                ),
+            ],
+          ),
+        );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 15),
+          child: Align(
+            alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 670),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (isUser && hasActions) actions,
+                  if (!isUser) ...[
+                    PartnerAvatar(_store, partner, size: 34),
+                    const SizedBox(width: 10),
+                  ],
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 15,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isUser ? null : const Color(0xe70b213f),
+                        gradient: !isUser
+                            ? null
+                            : const LinearGradient(
+                                colors: [Color(0xf0185687), Color(0xf0354b91)],
+                              ),
+                        border: Border.all(
+                          color: highlighted
+                              ? lavender
+                              : const Color(0x3a9edaff),
+                          width: highlighted ? 2 : 1,
+                        ),
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(isUser ? 18 : 5),
+                          topRight: Radius.circular(isUser ? 5 : 18),
+                          bottomLeft: const Radius.circular(18),
+                          bottomRight: const Radius.circular(18),
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (text.isNotEmpty && (!strayCode || expanded))
+                            SelectableText(text, style: bodyText),
+                          if (strayCode)
+                            TextButton.icon(
+                              onPressed: () => setState(() {
+                                if (expanded) {
+                                  _expandedReplies.remove(id);
+                                } else {
+                                  _expandedReplies.add(id);
+                                }
+                              }),
+                              icon: Icon(
+                                expanded
+                                    ? Icons.expand_less
+                                    : Icons.expand_more,
+                                size: 17,
+                              ),
+                              label: Text(expanded ? '收起异常回复' : '查看原回复'),
+                            ),
+                          if (sent != null) ...[
+                            TextButton.icon(
+                              onPressed: () => setState(() {
+                                if (!_expandedMemories.remove(id)) {
+                                  _expandedMemories.add(id);
+                                }
+                              }),
+                              icon: Icon(
+                                _expandedMemories.contains(id)
+                                    ? Icons.expand_less
+                                    : Icons.expand_more,
+                                size: 17,
+                              ),
+                              label: const Text('已发送给模型的记忆'),
+                            ),
+                            if (_expandedMemories.contains(id))
+                              _memoryReferences(partner['id'] as int, sent),
+                          ],
+                          if (state == 'streaming')
+                            Padding(
+                              padding: EdgeInsets.only(
+                                top: text.isEmpty ? 0 : 7,
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox.square(
+                                    dimension: 12,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text('正在回复', style: caption),
+                                ],
+                              ),
+                            ),
+                          if (errored) ...[
+                            Text(
+                              row['error'] as String? ?? '回复未完成。',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                                fontSize: 13,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: canRetry ? () => _send(row) : null,
+                              child: const Text('重试'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (!isUser && hasActions) actions,
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  int _memoryVersion(Record memory) => Object.hash(
+    memory['type'],
+    memory['label'],
+    memory['body'],
+    memory['shared_from'],
+  );
+
+  Widget _memoryReferences(int partnerId, Map<int, int> versions) {
+    if (versions.isEmpty) return const Text('本次没有发送记忆。', style: caption);
+    final ids = versions.keys.toList();
+    final available = {
+      for (final memory in _store.availableMemories(partnerId, ids: ids))
+        memory['id'] as int: memory,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final id in ids)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: switch (available[id]) {
+              final memory? when _memoryVersion(memory) == versions[id] =>
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      [
+                        memory['label'] == ''
+                            ? memory['type']
+                            : memory['label'],
+                        if (memory['shared_from'] case final owner?)
+                          '来源伙伴 $owner',
+                      ].join(' · '),
+                      style: caption,
+                    ),
+                    Text(memory['body'] as String, style: bodyText),
+                  ],
+                ),
+              _ => const Text('该条记忆已不可用', style: caption),
+            },
+          ),
+      ],
+    );
+  }
+}
+
+class _MessageChrome extends StatefulWidget {
+  const _MessageChrome({required super.key, required this.builder});
+  final Widget Function(bool showActions) builder;
+
+  @override
+  State<_MessageChrome> createState() => _MessageChromeState();
+}
+
+class _MessageChromeState extends State<_MessageChrome> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hovered = true),
+    onExit: (_) => setState(() => _hovered = false),
+    child: Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      child: widget.builder(_hovered || _focused),
+    ),
+  );
+}

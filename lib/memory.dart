@@ -1,0 +1,1193 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'forms.dart';
+import 'memory_graph.dart';
+import 'store.dart';
+import 'theme.dart';
+
+const deletionNotice =
+    '原聊天记录仍会保留。旧会话可能从历史看到这条信息。若需移除对应聊天，请另行删除该会话。已发送请求的保留由模型服务管理。';
+
+String displayTime(int value) {
+  final time = DateTime.fromMillisecondsSinceEpoch(value);
+  String two(int number) => number.toString().padLeft(2, '0');
+  return '${time.year}-${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}';
+}
+
+class MemoryPage extends StatefulWidget {
+  const MemoryPage(
+    this.store,
+    this.partner, {
+    this.pendingOnly = false,
+    super.key,
+  });
+  final Store store;
+  final Record partner;
+  final bool pendingOnly;
+  @override
+  State<MemoryPage> createState() => _MemoryPageState();
+}
+
+final _lastViews = Expando<Map<int, bool>>();
+
+class _MemoryPageState extends State<MemoryPage> {
+  final _query = TextEditingController();
+  final _graphKey = GlobalKey();
+  bool _immersive = false;
+  final _checked = <int>{};
+  late bool _universe =
+      !widget.pendingOnly && (_lastViews[widget.store]?[_id] ?? false);
+  late String _status = widget.pendingOnly ? 'pending' : 'all';
+  String? _category;
+  bool _onlyPinned = false;
+  bool _recentFirst = true;
+  bool _reviewing = false;
+  int? _selectedId;
+  String? _feedback;
+  String? _error;
+  int get _id => widget.partner['id'] as int;
+  bool get _hasFilters =>
+      _query.text.trim().isNotEmpty ||
+      _category != null ||
+      _onlyPinned ||
+      _status != 'all';
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  List<Record> _matching() {
+    final results = widget.store
+        .availableMemories(_id, includePending: true, search: _query.text)
+        .where(
+          (row) =>
+              (_status == 'all' || row['state'] == _status) &&
+              (_category == null || row['type'] == _category) &&
+              (!_onlyPinned || row['pinned'] == 1),
+        )
+        .toList();
+    results.sort((a, b) {
+      if (!_recentFirst) {
+        final pin = (b['pinned'] as int).compareTo(a['pinned'] as int);
+        if (pin != 0) return pin;
+      }
+      final updated = (b['updated'] as int).compareTo(a['updated'] as int);
+      return updated == 0
+          ? (b['id'] as int).compareTo(a['id'] as int)
+          : updated;
+    });
+    return results;
+  }
+
+  void _view(bool universe) {
+    _universe = universe;
+    final views = _lastViews[widget.store] ??= {};
+    views[_id] = universe;
+  }
+
+  void _change(VoidCallback action) {
+    setState(() {
+      action();
+      final seen = _matching().map((row) => row['id'] as int).toSet();
+      if (!seen.contains(_selectedId)) _selectedId = null;
+      _checked.retainAll(seen);
+    });
+  }
+
+  void _clearFilters() => _change(() {
+    _query.clear();
+    _category = null;
+    _status = 'all';
+    _onlyPinned = false;
+    _reviewing = false;
+    _checked.clear();
+  });
+
+  void _selectStatus(String status) => _change(() {
+    _status = status;
+    if (status != 'pending') {
+      _reviewing = false;
+      _checked.clear();
+    }
+  });
+
+  Future<void> _edit([Record? memory]) async {
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => MemoryForm(widget.store, _id, memory: memory),
+    );
+    if (mounted) _change(() {});
+  }
+
+  Future<void> _delete([Record? memory]) async {
+    final clear = memory == null;
+    final confirmed = await confirmAction(
+      context,
+      clear ? '清空伙伴的记忆？' : '删除这条记忆？',
+      deletionNotice,
+      action: clear ? '清空' : '删除',
+    );
+    if (!mounted || !confirmed) return;
+    _update(() {
+      if (clear) {
+        widget.store.clearMemories(_id);
+      } else {
+        widget.store.deleteMemory(_id, memory['id'] as int);
+      }
+    });
+  }
+
+  void _update(VoidCallback action) {
+    try {
+      action();
+      _change(() => _error = null);
+    } catch (_) {
+      setState(() => _error = '无法更新记忆，请检查本地磁盘。');
+    }
+  }
+
+  bool _eligible(Record row) =>
+      row['partner_id'] == _id && row['state'] == 'pending';
+
+  List<Record> _pendingSelection() => _checked.isEmpty
+      ? const []
+      : _matching()
+            .where((row) => _eligible(row) && _checked.contains(row['id']))
+            .toList();
+
+  void _toggleReview() => _change(() {
+    _reviewing = !_reviewing;
+    _checked.clear();
+    if (_reviewing) {
+      _status = 'pending';
+      _view(false);
+    }
+  });
+
+  Future<void> _approveBatch() async {
+    final selected = _pendingSelection();
+    if (selected.isEmpty) return;
+    final approved = <Record>[];
+    final conflicts = <({Record incoming, Record existing})>[];
+    final failed = <Record>[];
+    for (final row in selected) {
+      try {
+        widget.store.saveMemory(
+          _id,
+          row['id'] as int,
+          row['type'] as String,
+          row['label'] as String,
+          row['body'] as String,
+          pinned: row['pinned'] == 1,
+        );
+        approved.add(row);
+      } on MemoryConflict catch (error) {
+        conflicts.add((incoming: row, existing: error.existing));
+      } catch (_) {
+        failed.add(row);
+      }
+    }
+    _change(() {
+      _checked.removeAll(approved.map((row) => row['id']));
+      _feedback =
+          '已确认 ${approved.length} 条，${conflicts.length + failed.length} 条需要检查。';
+    });
+    final review = await showDialog<Record>(
+      context: context,
+      builder: (context) => FormDialog(
+        title: '批量审核结果',
+        titleIcon: Icons.fact_check_outlined,
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (approved.isNotEmpty) ...[
+              Text(
+                '已确认 ${approved.length} 条',
+                style: const TextStyle(
+                  color: accent,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              for (final row in approved)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Text(_entryTitle(row), style: caption),
+                ),
+            ],
+            if (conflicts.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              const Text(
+                '同标签的值需要逐条确认',
+                style: TextStyle(color: lavender, fontWeight: FontWeight.w700),
+              ),
+              for (final item in conflicts)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.incoming['label'] as String,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 7),
+                      _ConflictValue('原值', item.existing['body'] as String),
+                      const SizedBox(height: 4),
+                      _ConflictValue(
+                        '候选',
+                        item.incoming['body'] as String,
+                        proposed: true,
+                      ),
+                      TextButton.icon(
+                        onPressed: () => Navigator.pop(context, item.incoming),
+                        icon: const Icon(Icons.arrow_forward, size: 15),
+                        label: const Text('审阅此条'),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (failed.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text('保存失败 ${failed.length} 条，仍处于待确认。', style: caption),
+              for (final row in failed) Text(_entryTitle(row), style: caption),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('完成'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && review != null) await _edit(review);
+  }
+
+  Future<void> _deleteBatch() async {
+    final selected = _pendingSelection();
+    if (selected.isEmpty) return;
+    final confirmed = await confirmAction(
+      context,
+      '删除选中的 ${selected.length} 条候选？',
+      deletionNotice,
+    );
+    if (!mounted || !confirmed) return;
+    var removed = 0;
+    for (final row in selected) {
+      try {
+        final id = row['id'] as int;
+        widget.store.deleteMemory(_id, id);
+        _checked.remove(id);
+        removed++;
+      } catch (_) {
+        // Other selected candidates can still be removed.
+      }
+    }
+    _change(
+      () => _feedback = '已删除 $removed 条，${selected.length - removed} 条需要重试。',
+    );
+  }
+
+  String _entryTitle(Record row) {
+    final label = row['label'] as String;
+    final body = (row['body'] as String).replaceAll(RegExp(r'\s+'), ' ');
+    final preview = body.characters.take(35).toString();
+    return label.isEmpty ? preview : label;
+  }
+
+  Widget _card(
+    Record memory, {
+    VoidCallback? close,
+    bool picker = false,
+    bool inInspector = false,
+  }) {
+    final keyword = _query.text.trim();
+    if (memory['partner_id'] != _id) {
+      return _MemoryCard(memory, keyword: keyword, inInspector: inInspector);
+    }
+    final id = memory['id'] as int;
+    final message = memory['source_id'] as int?;
+    return _MemoryCard(
+      memory,
+      keyword: keyword,
+      inInspector: inInspector,
+      checked: picker && _eligible(memory) ? _checked.contains(id) : null,
+      onCheck: (selected) => setState(() {
+        if (selected == true) {
+          _checked.add(id);
+        } else {
+          _checked.remove(id);
+        }
+      }),
+      source: message == null
+          ? null
+          : () {
+              final session = widget.store.sourceSession(_id, message);
+              if (session == null) {
+                close?.call();
+                setState(() => _error = '来源会话已删除。');
+                return;
+              }
+              close?.call();
+              Navigator.pop(context, (session: session, message: message));
+            },
+      edit: () {
+        close?.call();
+        _edit(memory);
+      },
+      pin: () {
+        close?.call();
+        _update(() => widget.store.pinMemory(_id, id, memory['pinned'] != 1));
+      },
+      delete: () {
+        close?.call();
+        _delete(memory);
+      },
+    );
+  }
+
+  Widget _inspector(
+    Record selected,
+    List<Record> entries,
+    ValueChanged<Record> choose, {
+    VoidCallback? close,
+    VoidCallback? dismiss,
+  }) {
+    final related = <({Record memory, String reason})>[];
+    for (final other in entries) {
+      if (other['id'] == selected['id']) continue;
+      if (memoryRelationReason(selected, other) case final reason?) {
+        related.add((memory: other, reason: reason));
+      }
+      if (related.length == 8) break;
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '记忆详情',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (close != null || dismiss != null)
+                IconButton(
+                  tooltip: '关闭详情',
+                  onPressed: dismiss ?? close,
+                  icon: const Icon(Icons.close, size: 18),
+                ),
+            ],
+          ),
+          _card(selected, close: close, inInspector: true),
+          if (related.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.only(top: 4, bottom: 5),
+              child: Text('相关记忆', style: caption),
+            ),
+            for (final item in related)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  _entryTitle(item.memory),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(item.reason, style: caption),
+                trailing: const Icon(Icons.chevron_right, size: 16),
+                onTap: () => choose(item.memory),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _toolbar(bool isolated) => LayoutBuilder(
+    builder: (_, constraints) {
+      final privacy = isolated
+          ? '记忆隔离中 · 仅当前伙伴可用'
+          : '共享已开启 · 与其他关闭隔离的伙伴互通已确认记忆';
+      final query = TextField(
+        controller: _query,
+        onChanged: (_) => _change(() {}),
+        decoration: InputDecoration(
+          hintText: '搜索正文或标签',
+          prefixIcon: const Icon(Icons.search, size: 19),
+          isDense: true,
+          filled: true,
+          fillColor: rail,
+          suffixIcon: _query.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: '清除关键词',
+                  onPressed: () => _change(_query.clear),
+                  icon: const Icon(Icons.close, size: 17),
+                ),
+        ),
+      );
+      final views = SegmentedButton<bool>(
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? leaf : rail,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? ink : muted,
+          ),
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          visualDensity: VisualDensity.compact,
+        ),
+        segments: const [
+          ButtonSegment(
+            value: false,
+            icon: Icon(Icons.view_list_outlined, size: 17),
+            label: Text('列表'),
+          ),
+          ButtonSegment(
+            value: true,
+            icon: Icon(Icons.hub_outlined, size: 17),
+            label: Text('宇宙'),
+          ),
+        ],
+        selected: {_universe},
+        onSelectionChanged: (selected) => _change(() {
+          _view(selected.single);
+          _reviewing = false;
+          _checked.clear();
+        }),
+      );
+      final settings = PopupMenuButton<String>(
+        tooltip: '记忆管理',
+        icon: const Icon(Icons.more_horiz, size: 21),
+        onSelected: (action) {
+          if (action == 'isolation') {
+            _update(() => widget.store.setMemoryIsolation(_id, !isolated));
+          } else {
+            _delete();
+          }
+        },
+        itemBuilder: (_) => [
+          CheckedPopupMenuItem(
+            value: 'isolation',
+            checked: isolated,
+            child: const Text('隔离记忆'),
+          ),
+          PopupMenuItem(
+            value: 'clear',
+            enabled: widget.store.deletionCounts(_id).memories > 0,
+            child: const Text('清空本伙伴记忆'),
+          ),
+        ],
+      );
+      final privacyStatus = Tooltip(
+        message: privacy,
+        child: Semantics(
+          label: privacy,
+          excludeSemantics: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isolated ? Icons.lock_outline : Icons.group_outlined,
+                color: lavender,
+                size: 17,
+              ),
+              if (constraints.maxWidth >= 630) ...[
+                const SizedBox(width: 6),
+                Text(isolated ? '记忆隔离中' : '共享已开启', style: caption),
+              ],
+            ],
+          ),
+        ),
+      );
+      final compact = constraints.maxWidth < 410;
+      return Column(
+        children: [
+          if (compact) query,
+          Row(
+            children: [
+              if (!compact) ...[
+                Expanded(child: query),
+                const SizedBox(width: 10),
+              ],
+              views,
+              if (compact) const Spacer() else const SizedBox(width: 12),
+              privacyStatus,
+              settings,
+            ],
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _filterBar(int pending) => LayoutBuilder(
+    builder: (_, constraints) => Wrap(
+      spacing: 6,
+      runSpacing: 1,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final (value, label) in [
+          ('all', '全部'),
+          ('pending', pending == 0 ? '待确认' : '待确认 $pending'),
+          ('confirmed', '已确认'),
+        ])
+          ChoiceChip(
+            label: Text(label),
+            selected: _status == value,
+            onSelected: (_) => _selectStatus(value),
+            selectedColor: leaf,
+            backgroundColor: Colors.transparent,
+            labelStyle: TextStyle(color: _status == value ? ink : muted),
+            side: BorderSide.none,
+            showCheckmark: false,
+            visualDensity: VisualDensity.compact,
+          ),
+        if (constraints.maxWidth < 730)
+          _compactFilters()
+        else ...[
+          DropdownButton<String>(
+            value: _category ?? 'all',
+            isDense: true,
+            underline: const SizedBox.shrink(),
+            items: [
+              const DropdownMenuItem(value: 'all', child: Text('全部类别')),
+              for (final category in memoryTypes)
+                DropdownMenuItem(value: category, child: Text(category)),
+            ],
+            onChanged: (value) =>
+                _change(() => _category = value == 'all' ? null : value),
+          ),
+          FilterChip(
+            label: const Text('置顶'),
+            selected: _onlyPinned,
+            onSelected: (value) => _change(() => _onlyPinned = value),
+            selectedColor: leaf,
+            backgroundColor: Colors.transparent,
+            side: BorderSide.none,
+            visualDensity: VisualDensity.compact,
+          ),
+          if (!_universe)
+            DropdownButton<bool>(
+              value: _recentFirst,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              items: const [
+                DropdownMenuItem(value: true, child: Text('最近更新')),
+                DropdownMenuItem(value: false, child: Text('置顶优先')),
+              ],
+              onChanged: (value) => _change(() => _recentFirst = value!),
+            ),
+        ],
+        if (_hasFilters)
+          TextButton(onPressed: _clearFilters, child: const Text('清除筛选')),
+      ],
+    ),
+  );
+
+  Widget _compactFilters() => PopupMenuButton<String>(
+    tooltip: '更多筛选',
+    icon: Icon(
+      Icons.tune_rounded,
+      color: _category != null || _onlyPinned || !_recentFirst
+          ? lavender
+          : muted,
+      size: 19,
+    ),
+    onSelected: (option) => _change(() {
+      switch (option) {
+        case 'pin':
+          _onlyPinned = !_onlyPinned;
+        case 'recent':
+          _recentFirst = true;
+        case 'pinnedFirst':
+          _recentFirst = false;
+        default:
+          _category = option == 'all' ? null : option;
+      }
+    }),
+    itemBuilder: (_) => [
+      CheckedPopupMenuItem(
+        value: 'all',
+        checked: _category == null,
+        child: const Text('全部类别'),
+      ),
+      for (final category in memoryTypes)
+        CheckedPopupMenuItem(
+          value: category,
+          checked: category == _category,
+          child: Text(category),
+        ),
+      const PopupMenuDivider(),
+      CheckedPopupMenuItem(
+        value: 'pin',
+        checked: _onlyPinned,
+        child: const Text('置顶'),
+      ),
+      if (!_universe) ...[
+        const PopupMenuDivider(),
+        CheckedPopupMenuItem(
+          value: 'recent',
+          checked: _recentFirst,
+          child: const Text('最近更新'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'pinnedFirst',
+          checked: !_recentFirst,
+          child: const Text('置顶优先'),
+        ),
+      ],
+    ],
+  );
+
+  void _pickNode(Record selected, List<Record> entries, {required bool wide}) {
+    setState(() => _selectedId = selected['id'] as int);
+    if (wide) return;
+    var current = selected;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: surface,
+      builder: (sheet) => FractionallySizedBox(
+        heightFactor: .68,
+        child: StatefulBuilder(
+          builder: (_, update) => _inspector(current, entries, (record) {
+            update(() => current = record);
+            if (mounted) setState(() => _selectedId = record['id'] as int);
+          }, close: () => Navigator.pop(sheet)),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isolated = widget.store.partner(_id)?['memory_isolated'] != 0;
+    final entries = _matching();
+    final pending = widget.store.pendingMemoryCount(_id);
+    final name = widget.partner['name'] as String;
+    final marked = _pendingSelection();
+    final graph = LayoutBuilder(
+      key: _graphKey,
+      builder: (_, constraints) {
+        final wide = constraints.maxWidth >= 850;
+        final selected = entries
+            .where((row) => row['id'] == _selectedId)
+            .firstOrNull;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: MemoryGraph(
+                partnerName: name,
+                immersive: _immersive,
+                onToggleView: () => setState(() => _immersive = !_immersive),
+                memories: entries,
+                avatar: PartnerAvatar(widget.store, widget.partner, size: 42),
+                selectedId: _selectedId,
+                highlightMatches: _query.text.trim().isNotEmpty,
+                onResetSelection: () => setState(() => _selectedId = null),
+                onOpen: (row) => _pickNode(row, entries, wide: wide),
+              ),
+            ),
+            if (wide && selected != null) ...[
+              const SizedBox(width: 12),
+              Container(
+                width: 294,
+                decoration: BoxDecoration(
+                  color: rail,
+                  borderRadius: BorderRadius.circular(panelRadius),
+                ),
+                child: _inspector(
+                  selected,
+                  entries,
+                  (row) => _pickNode(row, entries, wide: true),
+                  dismiss: () => setState(() => _selectedId = null),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+    if (_immersive) {
+      return Dialog.fullscreen(
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                setState(() => _immersive = false),
+          },
+          child: Focus(autofocus: true, child: graph),
+        ),
+      );
+    }
+    return FormDialog(
+      title: '$name的记忆',
+      titleIcon: Icons.hub_outlined,
+      width: 1120,
+      scrollBody: false,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _toolbar(isolated),
+          const SizedBox(height: 2),
+          _filterBar(pending),
+          if (_feedback != null || _error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text(
+                _error ?? _feedback!,
+                style: caption.copyWith(
+                  color: _error == null
+                      ? accent
+                      : Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+          const SizedBox(height: 7),
+          if (entries.isEmpty && (!_universe || _hasFilters))
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_outlined,
+                        color: lavender,
+                        size: 26,
+                      ),
+                      const SizedBox(height: 9),
+                      Text(_hasFilters ? '没有符合筛选条件的记忆' : '还没有记忆'),
+                      if (_hasFilters)
+                        TextButton(
+                          onPressed: _clearFilters,
+                          child: const Text('清除筛选条件'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (_universe)
+            Expanded(child: graph)
+          else
+            Expanded(
+              child: ListView.builder(
+                itemCount: entries.length,
+                itemBuilder: (_, index) =>
+                    _card(entries[index], picker: _reviewing),
+              ),
+            ),
+        ],
+      ),
+      actions: [
+        if (pending > 0 || _reviewing)
+          TextButton(
+            onPressed: _toggleReview,
+            child: Text(_reviewing ? '退出多选' : '多选审核'),
+          ),
+        if (_reviewing) ...[
+          TextButton(
+            onPressed: marked.isEmpty ? null : _deleteBatch,
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: const Text('删除所选'),
+          ),
+          FilledButton(
+            onPressed: marked.isEmpty ? null : _approveBatch,
+            child: Text('确认所选 ${marked.length}'),
+          ),
+        ] else
+          FilledButton.icon(
+            onPressed: _edit,
+            icon: const Icon(Icons.add, size: 19),
+            label: const Text('新增记忆'),
+          ),
+      ],
+    );
+  }
+}
+
+class _MemoryCard extends StatelessWidget {
+  const _MemoryCard(
+    this.memory, {
+    this.edit,
+    this.pin,
+    this.delete,
+    this.source,
+    this.checked,
+    this.onCheck,
+    this.inInspector = false,
+    required this.keyword,
+  });
+  final Record memory;
+  final VoidCallback? edit;
+  final VoidCallback? pin;
+  final VoidCallback? delete;
+  final VoidCallback? source;
+  final bool? checked;
+  final ValueChanged<bool?>? onCheck;
+  final bool inInspector;
+  final String keyword;
+
+  TextSpan _highlight(String content, TextStyle style) {
+    if (keyword.isEmpty) return TextSpan(text: content, style: style);
+    final matches = RegExp(
+      RegExp.escape(keyword),
+      caseSensitive: false,
+    ).allMatches(content);
+    final parts = <TextSpan>[];
+    var cursor = 0;
+    for (final match in matches) {
+      parts.add(TextSpan(text: content.substring(cursor, match.start)));
+      parts.add(
+        TextSpan(
+          text: match.group(0),
+          style: const TextStyle(
+            color: Color(0xFF090F21),
+            backgroundColor: lavender,
+          ),
+        ),
+      );
+      cursor = match.end;
+    }
+    parts.add(TextSpan(text: content.substring(cursor)));
+    return TextSpan(style: style, children: parts);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = memory['state'] == 'pending';
+    final pinned = memory['pinned'] == 1;
+    final shared = memory['shared_from'] as String?;
+    final sourceId = memory['source_id'];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: inInspector
+          ? EdgeInsets.zero
+          : const EdgeInsets.fromLTRB(13, 5, 9, 10),
+      decoration: inInspector
+          ? null
+          : BoxDecoration(
+              color: checked == true
+                  ? leaf
+                  : pending
+                  ? Color.alphaBlend(lavender.withValues(alpha: .065), rail)
+                  : rail,
+              borderRadius: BorderRadius.circular(13),
+            ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (checked != null)
+            Checkbox(value: checked, onChanged: onCheck, semanticLabel: '选择候选'),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 3,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text.rich(
+                              _highlight(
+                                "${memory['type']}${memory['label'] == '' ? '' : " · ${memory['label']}"}",
+                                const TextStyle(
+                                  color: accent,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            if (pending)
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: lavender.withValues(alpha: .12),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  child: Text(
+                                    '待确认',
+                                    style: TextStyle(
+                                      color: lavender,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (pin != null)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: pinned ? '取消置顶' : '置顶',
+                        onPressed: pin,
+                        icon: Icon(
+                          pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                          size: 17,
+                          color: pinned ? lavender : muted,
+                        ),
+                      ),
+                    if (edit != null && delete != null)
+                      PopupMenuButton<String>(
+                        tooltip: '记忆操作',
+                        icon: const Icon(
+                          Icons.more_horiz,
+                          size: 19,
+                          color: muted,
+                        ),
+                        onSelected: (value) =>
+                            value == 'edit' ? edit!() : delete!(),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'edit', child: Text('编辑')),
+                          PopupMenuItem(value: 'delete', child: Text('删除')),
+                        ],
+                      ),
+                  ],
+                ),
+                SelectableText.rich(
+                  _highlight(memory['body'] as String, bodyText),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  [
+                    if (!pending) '已确认',
+                    displayTime(memory['updated'] as int),
+                    if (shared != null)
+                      '共享自 $shared'
+                    else if (sourceId == null)
+                      '无关联消息'
+                    else
+                      '来自聊天消息 #$sourceId',
+                  ].join(' · '),
+                  style: caption,
+                ),
+                if (source != null || (pending && edit != null))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (pending && edit != null)
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 34),
+                              foregroundColor: lavender,
+                              backgroundColor: lavender.withValues(alpha: .13),
+                            ),
+                            onPressed: edit,
+                            child: const Text('审阅并确认'),
+                          ),
+                        if (source != null)
+                          TextButton.icon(
+                            onPressed: source,
+                            icon: const Icon(Icons.arrow_outward, size: 14),
+                            label: const Text('查看来源'),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConflictValue extends StatelessWidget {
+  const _ConflictValue(this.label, this.body, {this.proposed = false});
+
+  final String label;
+  final String body;
+  final bool proposed;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: proposed
+          ? Color.alphaBlend(lavender.withValues(alpha: .1), rail)
+          : rail,
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: Text(
+      '$label · $body',
+      style: bodyText.copyWith(color: proposed ? lavender : muted),
+    ),
+  );
+}
+
+class MemoryForm extends StatefulWidget {
+  const MemoryForm(this.store, this.partnerId, {this.memory, super.key});
+  final Store store;
+  final int partnerId;
+  final Record? memory;
+  @override
+  State<MemoryForm> createState() => _MemoryFormState();
+}
+
+class _MemoryFormState extends State<MemoryForm> {
+  final _form = GlobalKey<FormState>();
+  late String _type = widget.memory?['type'] as String? ?? memoryTypes.first;
+  late final _tag = TextEditingController(
+    text: widget.memory?['label'] as String?,
+  );
+  late final _body = TextEditingController(
+    text: widget.memory?['body'] as String?,
+  );
+  late bool _pinned = widget.memory?['pinned'] == 1;
+  String? _error;
+  bool get _pending => widget.memory?['state'] == 'pending';
+
+  @override
+  void dispose() {
+    _tag.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save({bool confirm = true, int? replace}) async {
+    if (!_form.currentState!.validate()) return;
+    try {
+      widget.store.saveMemory(
+        widget.partnerId,
+        widget.memory?['id'] as int?,
+        _type,
+        _tag.text,
+        _body.text,
+        confirmed: confirm,
+        pinned: _pinned,
+        replaceId: replace,
+      );
+      Navigator.pop(context, true);
+    } on MemoryConflict catch (error) {
+      if (!mounted) return;
+      final old = error.existing;
+      final useNew = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('该标签已有一条已确认记忆'),
+          content: SizedBox(
+            width: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  _ConflictValue('原值', old['body'] as String),
+                  const SizedBox(height: 7),
+                  _ConflictValue('新值', _body.text.trim(), proposed: true),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('保留旧值'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('使用新值'),
+            ),
+          ],
+        ),
+      );
+      if (mounted && useNew == true) await _save(replace: old['id'] as int);
+    } catch (_) {
+      setState(() => _error = '无法保存记忆，请检查本地磁盘。');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FormDialog(
+    title: widget.memory == null
+        ? '新增记忆'
+        : _pending
+        ? '确认候选记忆'
+        : '编辑记忆',
+    titleIcon: _pending ? Icons.fact_check_outlined : Icons.bookmark_border,
+    body: Form(
+      key: _form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _type,
+            decoration: const InputDecoration(labelText: '类型'),
+            items: memoryTypes
+                .map((type) => DropdownMenuItem(value: type, child: Text(type)))
+                .toList(),
+            onChanged: (type) => setState(() => _type = type!),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _tag,
+            decoration: const InputDecoration(
+              labelText: '标签（选填）',
+              helperText: '给互斥事实使用同一个标签',
+            ),
+            validator: (value) => checkText(value, 80),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _body,
+            minLines: 3,
+            maxLines: 8,
+            decoration: const InputDecoration(labelText: '正文'),
+            validator: (value) => checkText(value, 4000, required: true),
+          ),
+          const SizedBox(height: 6),
+          CheckboxListTile(
+            value: _pinned,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('置顶'),
+            onChanged: (value) => setState(() => _pinned = value ?? false),
+          ),
+          if (_error != null)
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      if (_pending)
+        OutlinedButton(
+          onPressed: () => _save(confirm: false),
+          child: const Text('留待确认'),
+        ),
+      FilledButton(onPressed: _save, child: Text(_pending ? '确认并保存' : '保存记忆')),
+    ],
+  );
+}

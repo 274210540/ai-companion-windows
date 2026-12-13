@@ -1,0 +1,503 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:companion/chat.dart';
+import 'package:companion/main.dart';
+import 'package:companion/memory_graph.dart';
+import 'package:companion/store.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _ControlledChat implements ChatClient {
+  final requests = <List<PromptMessage>>[];
+  final replies = <StreamController<String>>[];
+  final acceptances = <void Function()?>[];
+  int cancellations = 0;
+
+  @override
+  Stream<String> stream({
+    required String base,
+    required String model,
+    required String secret,
+    required List<PromptMessage> messages,
+    void Function()? onAccepted,
+  }) {
+    requests.add(messages);
+    acceptances.add(onAccepted);
+    final controller = StreamController<String>(
+      onCancel: () {
+        cancellations++;
+      },
+    );
+    replies.add(controller);
+    return controller.stream;
+  }
+}
+
+void main() {
+  testWidgets(
+    'welcome resumes the last chat and pending review opens directly',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('companion-resume-');
+      final store = Store.open(folder);
+      addTearDown(() {
+        store.close();
+        folder.deleteSync(recursive: true);
+      });
+      final id = store.savePartner(null, {'name': '阿沐', 'description': '自然。'});
+      final session = store.newSession(id);
+      final turn = store.beginTurn(id, session, '晚安');
+      store.finish(id, turn, '明天见。', 'complete');
+      store.newSession(id);
+      store.saveMemory(id, null, '基本信息', '称呼', '小青');
+      store.saveMemory(id, null, '喜好／雷点', '', '喜欢散步', confirmed: false);
+      await tester.pumpWidget(CompanionApp(store: store));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('继续最近的会话'));
+      expect(find.text('明天见。'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '待发送内容');
+      await tap(find.byTooltip('返回首页'));
+      expect(find.byType(TextField), findsNothing);
+      expect(store.sessions(id), hasLength(2));
+      await tap(find.text('继续最近的会话'));
+      expect(find.text('待发送内容'), findsOneWidget);
+      expect(find.text('明天见。'), findsOneWidget);
+      await tap(find.text('新会话'));
+      expect(find.text('有未发送的草稿'), findsOneWidget);
+      await tap(find.text('晚安').last);
+      expect(find.text('待发送内容'), findsOneWidget);
+      await tap(find.text('1 条待确认'));
+      expect(find.text('审阅并确认'), findsOneWidget);
+      await tap(find.text('宇宙'));
+      expect(find.text('1 条记忆'), findsOneWidget);
+      final graph = find.byType(MemoryGraph);
+      final original = tester.state(graph);
+      final height = tester.getSize(graph).height;
+      await tap(find.byTooltip('展开记忆宇宙'));
+      expect(tester.getSize(graph).height, greaterThan(height));
+      expect(tester.state(graph), same(original));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(graph).height, height);
+      expect(tester.state(graph), same(original));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('search resumes for a partner after locating an old reply', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('companion-search-');
+    final store = Store.open(folder);
+    addTearDown(() {
+      store.close();
+      folder.deleteSync(recursive: true);
+    });
+    tester.view.physicalSize = const Size(1100, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final a = store.savePartner(null, {'name': '阿沐', 'description': '自然。'});
+    final b = store.savePartner(null, {'name': '阿青', 'description': '自然。'});
+    final old = store.newSession(a);
+    final latest = store.newSession(a);
+    final foreign = store.newSession(b);
+    final target = store.beginTurn(a, old, '定位前一条');
+    store.finish(a, target, '茶？%_旧目标', 'complete');
+    final after = store.beginTurn(a, old, '定位后一条');
+    store.finish(a, after, '前后的上下文都保留。', 'complete');
+    for (var index = 0; index < 31; index++) {
+      final turn = store.beginTurn(a, latest, '第 $index 条');
+      store.finish(a, turn, '茶？%_新消息 $index', 'complete');
+    }
+    final foreignTurn = store.beginTurn(b, foreign, '另一位伙伴的会话');
+    store.finish(b, foreignTurn, '茶？%_其他伙伴', 'complete');
+    await tester.pumpWidget(CompanionApp(store: store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('阿沐'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '最新会话的草稿');
+    final search = find.byTooltip('搜索聊天');
+    final searchInput = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byType(TextField),
+    );
+    final results = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byType(ListView),
+    );
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    await tester.enterText(searchInput, '不该保留的旧查询');
+    await tester.enterText(searchInput, '茶？%_');
+    await tester.tap(find.text('仅伙伴'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final resultScroll = tester.widget<ListView>(results).controller!;
+    resultScroll.jumpTo(resultScroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+    resultScroll.jumpTo(resultScroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('其他伙伴'), findsNothing);
+    final savedOffset = resultScroll.offset;
+    await tester.tap(find.textContaining('旧目标', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.text('正在查看搜索结果'), findsOneWidget);
+    final highlighted = find.widgetWithText(SelectableText, '茶？%_旧目标');
+    expect(highlighted.hitTestable(), findsOneWidget);
+    final afterTarget = find.widgetWithText(SelectableText, '定位后一条');
+    expect(afterTarget.hitTestable(), findsOneWidget);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 200));
+    await tester.pumpAndSettle();
+    final beforeTarget = find.widgetWithText(SelectableText, '定位前一条');
+    expect(beforeTarget.hitTestable(), findsOneWidget);
+
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(searchInput).controller!.text, '茶？%_');
+    expect(tester.widget<ListView>(results).controller!.offset, savedOffset);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('阿青'));
+    await tester.pumpAndSettle();
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(searchInput).controller!.text, isEmpty);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('阿沐'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '最新会话的草稿',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('reply references follow sent requests and current permissions', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('companion-references-');
+    final store = Store.open(folder);
+    addTearDown(() {
+      store.close();
+      folder.deleteSync(recursive: true);
+    });
+    tester.view.physicalSize = const Size(1100, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final viewer = store.savePartner(null, {
+      'name': '阿沐',
+      'description': '自然。',
+    });
+    final owner = store.savePartner(null, {'name': '阿青', 'description': '自然。'});
+    store.setMemoryIsolation(viewer, false);
+    store.setMemoryIsolation(owner, false);
+    final reference = store.saveMemory(
+      owner,
+      null,
+      memoryTypes.first,
+      '茶叶',
+      '阿青喜欢的绿茶',
+      pinned: true,
+    );
+    final model = store.saveModel(
+      null,
+      '测试',
+      'https://example.test/v1',
+      'mock',
+      8192,
+      'reference',
+    );
+    store.assignModel(viewer, model);
+    FlutterSecureStorage.setMockInitialValues({'reference': 'fixture'});
+    final client = _ControlledChat();
+    await tester.pumpWidget(CompanionApp(store: store, client: client));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('阿沐'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '最近想聊聊喝茶的事。');
+    await tester.tap(find.text('发送'));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(client.requests.single.first['content'], contains('阿青喜欢的绿茶'));
+    final references = find.text('已发送给模型的记忆');
+    expect(references, findsNothing);
+    client.acceptances.single!.call();
+    client.replies.single.addError(
+      const ChatProblem('disconnected', '回复意外中断。'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(references);
+    await tester.pumpAndSettle();
+    expect(find.text('阿青喜欢的绿茶'), findsOneWidget);
+    store.saveMemory(owner, reference, memoryTypes.first, '茶叶', '阿青喜欢的红茶');
+    await tester.tap(references);
+    await tester.pumpAndSettle();
+    await tester.tap(references);
+    await tester.pumpAndSettle();
+    expect(find.text('该条记忆已不可用'), findsOneWidget);
+    expect(find.text('阿青喜欢的红茶'), findsNothing);
+    store.setMemoryIsolation(owner, true);
+    await tester.tap(references);
+    await tester.pumpAndSettle();
+    await tester.tap(references);
+    await tester.pumpAndSettle();
+    expect(find.text('该条记忆已不可用'), findsOneWidget);
+    expect(find.text('阿青喜欢的绿茶'), findsNothing);
+    await tester.tap(find.text('重试'));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(client.requests.last.first['content'], isNot(contains('阿青喜欢的绿茶')));
+    expect(client.requests.last.first['content'], isNot(contains('阿青喜欢的红茶')));
+    client.replies.last.addError(const ChatProblem('network', '连接失败。'));
+    await tester.pumpAndSettle();
+    expect(references, findsNothing);
+    final session = store.sessions(viewer).single['id'] as int;
+    expect(store.messages(viewer, session), hasLength(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('narrow drawer and live replies preserve the reading position', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('companion-reading-');
+    final store = Store.open(folder);
+    addTearDown(() {
+      store.close();
+      folder.deleteSync(recursive: true);
+    });
+    final partner = store.savePartner(null, {
+      'name': '阿沐',
+      'description': '自然。',
+    });
+    final model = store.saveModel(
+      null,
+      '测试',
+      'https://example.test/v1',
+      'mock',
+      8192,
+      'reading',
+    );
+    store.assignModel(partner, model);
+    final session = store.newSession(partner);
+    for (var index = 0; index < 12; index++) {
+      final turn = store.beginTurn(partner, session, '过往消息 $index');
+      store.finish(partner, turn, '我在好好听。', 'complete');
+    }
+    FlutterSecureStorage.setMockInitialValues({'reading': 'fixture'});
+    tester.view.physicalSize = const Size(750, 650);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final client = _ControlledChat();
+    await tester.pumpWidget(CompanionApp(store: store, client: client));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('伙伴和会话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('阿沐'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '想继续聊聊');
+    await tester.tap(find.text('发送'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final scroller = find.byWidgetPredicate(
+      (widget) => widget is ListView && widget.controller != null,
+    );
+    final controller = tester.widget<ListView>(scroller).controller!;
+    controller.jumpTo(controller.position.maxScrollExtent - 240);
+    await tester.pump();
+    final viewport = tester.getRect(scroller).deflate(24);
+    final anchor = find
+        .byWidgetPredicate(
+          (widget) =>
+              widget is SelectableText &&
+              (widget.data ?? '').startsWith('过往消息'),
+        )
+        .evaluate()
+        .map((element) => find.byWidget(element.widget))
+        .firstWhere((finder) => viewport.contains(tester.getCenter(finder)));
+    final anchorText = tester.widget<SelectableText>(anchor).data!;
+    final reading = find.widgetWithText(SelectableText, anchorText);
+    final before = tester.getCenter(reading).dy;
+    client.replies.single.add(List.filled(6, '这里继续显示新回复。').join('\n'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(tester.getCenter(reading).dy, closeTo(before, 2));
+    expect(find.text('回到最新'), findsOneWidget);
+    await tester.tap(find.text('回到最新'));
+    await tester.pump();
+    await tester.pump();
+    expect(controller.position.extentAfter, lessThan(2));
+    unawaited(client.replies.single.close());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'desktop creates partner, configures model, cancels and retries a chat',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('companion-widget-');
+      final store = Store.open(folder);
+      addTearDown(() {
+        store.close();
+        folder.deleteSync(recursive: true);
+      });
+      tester.view.physicalSize = const Size(1200, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = _ControlledChat();
+      await tester.pumpWidget(CompanionApp(store: store, client: client));
+      await tester.pumpAndSettle();
+      expect(store.partners(), isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, '创建伙伴'));
+      await tester.pumpAndSettle();
+      final textFields = find.byType(TextFormField);
+      expect(textFields, findsNWidgets(2));
+      const description = '温和，习惯用短句。\n\n和我一起长大，叫我小松。';
+      await tester.enterText(textFields.at(0), '阿沐');
+      await tester.enterText(textFields.at(1), description);
+      await tester.tap(find.widgetWithText(FilledButton, '保存伙伴'));
+      await tester.pumpAndSettle();
+      final partner = store.partners().single['id'] as int;
+      final session = store.sessions(partner).single['id'] as int;
+      await tester.enterText(find.byType(TextField), '配置前的草稿');
+      await tester.tap(find.text('配置模型'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('DeepSeek').last);
+      await tester.pumpAndSettle();
+      expect(textFields, findsNWidgets(2));
+      expect(find.text('API Base URL'), findsNothing);
+      await tester.tap(find.byTooltip('选择常用模型'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('deepseek-flash').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(textFields.at(1), 'mock-only');
+      await tester.tap(find.widgetWithText(FilledButton, '保存配置'));
+      await tester.pumpAndSettle();
+      final model = store.model(store.partner(partner)!['model_id'] as int)!;
+      expect(model['base'], 'https://api.deepseek.com');
+      expect(model['model'], 'deepseek-flash');
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '配置前的草稿',
+      );
+
+      await tester.tap(find.byTooltip('伙伴操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('模型设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('已有配置'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('自定义').last);
+      await tester.pumpAndSettle();
+      expect(find.text('API Base URL'), findsOneWidget);
+      await tester.enterText(textFields.at(0), 'https://example.test/v1');
+      await tester.enterText(textFields.at(1), 'another-model');
+      await tester.tap(find.text('保存配置'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('服务地址已更换'), findsOneWidget);
+      expect(
+        store.model(model['id'] as int)!['base'],
+        'https://api.deepseek.com',
+      );
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '我喜欢茉莉花茶');
+      await tester.tap(find.text('发送'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(client.requests.single.last['content'], '我喜欢茉莉花茶');
+      expect(client.requests.single.first['content'], contains(description));
+      expect(client.requests.single.first['content'], isNot(contains('茉莉花茶')));
+      client.replies.single.add('收到');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.text('收到'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(client.cancellations, 1);
+      expect(store.messages(partner, session).last['state'], 'cancelled');
+      expect(store.messages(partner, session).last['body'], '收到');
+      await tester.tap(find.text('重试'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      client.replies.last.add('好，我知道了。');
+      unawaited(client.replies.last.close());
+      await tester.pumpAndSettle();
+      expect(store.messages(partner, session), hasLength(2));
+      expect(store.messages(partner, session).last['body'], '好，我知道了。');
+      expect(store.memories(partner), hasLength(1));
+
+      await tester.enterText(find.byType(TextField), 'hello');
+      await tester.tap(find.text('发送'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      const code = '@AfterAll\nstatic void clean() {\n  Demo.reset();\n}';
+      client.replies.last.add(code);
+      unawaited(client.replies.last.close());
+      await tester.pumpAndSettle();
+      expect(store.messages(partner, session).last['state'], 'failed');
+      expect(store.messages(partner, session).last['body'], isEmpty);
+      expect(find.text(code), findsNothing);
+      await tester.tap(find.text('记忆'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('记忆隔离中'), findsOneWidget);
+      await tester.tap(find.byTooltip('记忆管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is CheckedPopupMenuItem<String> &&
+              widget.value == 'isolation',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(store.partner(partner)!['memory_isolated'], 0);
+      await tester.tap(find.text('待确认 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('宇宙'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('列表'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('审阅并确认'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认并保存'));
+      await tester.pumpAndSettle();
+      expect(
+        store.memories(partner, confirmed: true).single['body'],
+        '我喜欢茉莉花茶',
+      );
+      await tester.tap(find.widgetWithText(ChoiceChip, '已确认'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看来源'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在查看记忆来源'), findsOneWidget);
+      expect(
+        find.widgetWithText(SelectableText, '我喜欢茉莉花茶').hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('回到最新'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在查看记忆来源'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+}
