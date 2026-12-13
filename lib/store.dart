@@ -77,7 +77,7 @@ class Store {
   Store._(this.directory, this._db);
   final Directory directory;
   final Database _db;
-  static const _schemaVersion = 2;
+  static const _schemaVersion = 3;
 
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
@@ -91,6 +91,13 @@ class Store {
           db.select('PRAGMA user_version').single.values.single as int;
       if (version > _schemaVersion) throw StateError('数据库需要更高版本的应用。');
       if (version < _schemaVersion) {
+        if (version > 0) {
+          final backup = p.join(
+            directory.path,
+            'companion-v$version-${DateTime.now().microsecondsSinceEpoch}.sqlite3.bak',
+          );
+          db.execute('VACUUM INTO ?', [backup]);
+        }
         store._transaction(() {
           if (version == 0) db.execute(_initialSchema);
           if (version < 2) {
@@ -98,6 +105,12 @@ class Store {
               ALTER TABLE partners ADD COLUMN memory_isolated INTEGER NOT NULL
                 DEFAULT 1 CHECK(memory_isolated IN (0, 1))
             ''');
+          }
+          if (version < 3) {
+            db.execute(_providerSchema);
+            if (db.select('PRAGMA foreign_key_check').isNotEmpty) {
+              throw StateError('模型绑定迁移校验失败。');
+            }
           }
           db.execute('PRAGMA user_version = $_schemaVersion');
         });
@@ -113,6 +126,57 @@ class Store {
   }
 
   void close() => _db.close();
+
+  // v2 gave each model a different reference, even for the same account.
+  Future<void> groupLegacyProviders(
+    Future<String?> Function(String) read,
+  ) async {
+    final rows = _db.select('''
+      SELECT id, base, secret_ref FROM api_providers WHERE kind='legacy'
+      AND base IN (SELECT base FROM api_providers WHERE kind='legacy'
+        GROUP BY base HAVING COUNT(*) > 1) ORDER BY id
+    ''');
+    final groups = <(String, String), int>{};
+    final aliases = <int, int>{};
+    for (final row in rows) {
+      final id = row['id'] as int;
+      try {
+        final key = await read(row['secret_ref'] as String);
+        if (key == null || key.isEmpty) continue;
+        final first = groups.putIfAbsent((
+          row['base'] as String,
+          key,
+        ), () => id);
+        if (id != first) aliases[id] = first;
+      } catch (_) {
+        // If a key is unavailable, preserve its independent reference.
+        continue;
+      }
+    }
+    if (aliases.isEmpty) return;
+    _transaction(() {
+      for (final pair in aliases.entries) {
+        final from = catalog(pair.key).single;
+        final match = catalog(pair.value)
+            .where((m) => m['model'] == from['model'])
+            .firstOrNull;
+        if (match == null) {
+          _db.execute('UPDATE provider_models SET provider_id=? WHERE id=?', [
+            pair.value,
+            from['id'],
+          ]);
+        } else {
+          if (match['window'] != from['window']) continue;
+          _db.execute(
+            'UPDATE partner_model_bindings SET model_id=? WHERE model_id=?',
+            [match['id'], from['id']],
+          );
+        }
+        deleteProvider(pair.key);
+      }
+    });
+  }
+
   int get _now => DateTime.now().millisecondsSinceEpoch;
   T _transaction<T>(T Function() run) {
     _db.execute('BEGIN IMMEDIATE');
@@ -127,54 +191,120 @@ class Store {
   }
 
   List<Record> partners() => _db.select('''
-    SELECT p.*, recent.body AS recent_text, recent.session_id AS recent_session FROM partners p
+    SELECT p.*, recent.body AS recent_text, recent.session_id AS recent_session FROM partner_profiles p
     LEFT JOIN messages recent ON recent.id = (
       SELECT m.id FROM messages m JOIN sessions s ON s.id = m.session_id
       WHERE s.partner_id = p.id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1
     )
     ORDER BY COALESCE(recent.created, p.updated) DESC, p.id DESC
   ''');
-  Record? partner(int id) =>
-      _db.select('SELECT * FROM partners WHERE id = ?', [id]).firstOrNull;
-  List<Record> models() => _db.select('SELECT * FROM models ORDER BY name, id');
-  Record? model(int id) =>
-      _db.select('SELECT * FROM models WHERE id = ?', [id]).firstOrNull;
+  Record? partner(int id) => _db.select(
+    'SELECT * FROM partner_profiles WHERE id = ?',
+    [id],
+  ).firstOrNull;
+  List<Record> providers() => _db.select('''
+    SELECT p.*, COUNT(m.id) AS total, COALESCE(SUM(m.enabled),0) AS active,
+      (SELECT COUNT(*) FROM partner_model_bindings b JOIN provider_models pm ON b.model_id=pm.id
+        WHERE pm.provider_id=p.id) AS partners
+    FROM api_providers p LEFT JOIN provider_models m ON m.provider_id=p.id
+    GROUP BY p.id ORDER BY p.name,p.id
+  ''');
 
-  int saveModel(
+  List<Record> catalog(int providerId) => _db.select(
+    'SELECT * FROM provider_models WHERE provider_id=? ORDER BY enabled DESC, model',
+    [providerId],
+  );
+
+  Record? model(int id) => _db
+      .select(
+        '''
+    SELECT m.id, m.provider_id, m.model, m.window, p.name, p.base, p.secret_ref
+    FROM provider_models m JOIN api_providers p ON p.id=m.provider_id
+    WHERE m.id=? AND p.enabled=1 AND m.enabled=1
+  ''',
+        [id],
+      )
+      .firstOrNull;
+
+  int saveProvider({
     int? id,
-    String name,
-    String base,
-    String modelName,
-    int window,
-    String secret,
-  ) {
-    if (name.trim().isEmpty ||
-        modelName.trim().isEmpty ||
-        window < 1024 ||
-        window > 2000000) {
-      throw ArgumentError('模型参数有误。');
+    required String name,
+    required String kind,
+    required String base,
+    required String reference,
+    required bool enabled,
+    required Iterable<CatalogModel> models,
+    int? checkedAt,
+  }) => _transaction(() {
+    if (name.trim().isEmpty || reference.isEmpty || base.isEmpty) {
+      throw ArgumentError('供应商信息不完整');
     }
-    final values = [name.trim(), base, modelName.trim(), window, secret];
+    final row = [
+      name.trim(),
+      kind,
+      base,
+      reference,
+      enabled ? 1 : 0,
+      checkedAt,
+    ];
     if (id == null) {
       _db.execute(
-        'INSERT INTO models(name, base, model, window, secret_ref) VALUES (?, ?, ?, ?, ?)',
-        values,
+        'INSERT INTO api_providers(name,kind,base,secret_ref,enabled,checked_at) VALUES (?,?,?,?,?,?)',
+        row,
       );
-      return _db.lastInsertRowId;
+    } else {
+      _db.execute(
+        'UPDATE api_providers SET name=?,kind=?,base=?,secret_ref=?,enabled=?,checked_at=? WHERE id=?',
+        [...row, id],
+      );
+      if (_db.updatedRows == 0) throw StateError('供应商不存在');
     }
-    _db.execute(
-      'UPDATE models SET name = ?, base = ?, model = ?, window = ?, secret_ref = ? WHERE id = ?',
-      [...values, id],
-    );
-    return id;
-  }
+    final providerId = id ?? _db.lastInsertRowId;
+    for (final m in models) {
+      if (m.id.trim().isEmpty || m.id.length > 160) {
+        throw ArgumentError('模型 ID 无效');
+      }
+      _db.execute(
+        '''
+        INSERT INTO provider_models(provider_id,model,display_name,window,enabled,source,capabilities,fetched_at)
+        VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(provider_id,model) DO UPDATE SET display_name=excluded.display_name,
+          window=excluded.window, enabled=excluded.enabled, source=excluded.source,
+          capabilities=excluded.capabilities, fetched_at=excluded.fetched_at
+      ''',
+        [
+          providerId,
+          m.id,
+          m.name,
+          m.window,
+          m.enabled ? 1 : 0,
+          m.source,
+          jsonEncode(m.capabilities),
+          m.fetchedAt,
+        ],
+      );
+    }
+    return providerId;
+  });
+
+  void deleteProvider(int id) =>
+      _db.execute('DELETE FROM api_providers WHERE id=?', [id]);
 
   void assignModel(int id, int? modelId) {
-    _db.execute('UPDATE partners SET model_id = ?, updated = ? WHERE id = ?', [
-      modelId,
-      _now,
-      id,
-    ]);
+    if (modelId == null) {
+      _db.execute('DELETE FROM partner_model_bindings WHERE partner_id=?', [
+        id,
+      ]);
+      return;
+    }
+    if (model(modelId) == null) throw StateError('供应商或模型未启用');
+    _db.execute(
+      '''
+      INSERT INTO partner_model_bindings(partner_id,model_id,updated_at) VALUES (?,?,?)
+      ON CONFLICT(partner_id) DO UPDATE SET model_id=excluded.model_id,updated_at=excluded.updated_at
+    ''',
+      [id, modelId, _now],
+    );
   }
 
   File avatarFile(String path) =>
@@ -721,3 +851,65 @@ CREATE INDEX messages_by_session ON messages(session_id, id);
 CREATE INDEX memories_by_partner ON memories(partner_id, updated, id);
 CREATE INDEX memory_source ON memories(source_id);
 ''';
+
+// Preserve the legacy tables until a user has verified the migrated credentials.
+const _providerSchema = '''
+CREATE TABLE api_providers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, base TEXT NOT NULL,
+  secret_ref TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+  kind TEXT NOT NULL, checked_at INTEGER
+);
+CREATE TABLE provider_models (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider_id INTEGER NOT NULL REFERENCES api_providers(id) ON DELETE CASCADE,
+  model TEXT NOT NULL, display_name TEXT NOT NULL,
+  window INTEGER NOT NULL CHECK(window BETWEEN 1024 AND 2000000),
+  enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+  source TEXT NOT NULL, capabilities TEXT NOT NULL DEFAULT '{}', fetched_at INTEGER,
+  UNIQUE(provider_id, model)
+);
+CREATE TABLE partner_model_bindings (
+  partner_id INTEGER PRIMARY KEY REFERENCES partners(id) ON DELETE CASCADE,
+  model_id INTEGER NOT NULL REFERENCES provider_models(id) ON DELETE CASCADE,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX bindings_by_model ON partner_model_bindings(model_id);
+CREATE VIEW partner_profiles AS
+  SELECT p.id,p.name,p.persona,p.avatar,p.updated,p.memory_isolated,b.model_id
+  FROM partners p LEFT JOIN partner_model_bindings b ON b.partner_id=p.id;
+INSERT INTO api_providers(id,name,base,secret_ref,enabled,kind)
+  SELECT id,name,base,secret_ref,1,'legacy' FROM models;
+INSERT INTO provider_models(id,provider_id,model,display_name,window,enabled,source)
+  SELECT id,id,model,model,window,1,'legacy' FROM models;
+INSERT INTO partner_model_bindings(partner_id,model_id,updated_at)
+  SELECT id,model_id,updated FROM partners WHERE model_id IS NOT NULL;
+''';
+
+class CatalogModel {
+  CatalogModel(
+    this.id, {
+    String? name,
+    this.window = 8192,
+    this.enabled = false,
+    this.source = 'manual',
+    this.capabilities = const {},
+    this.fetchedAt,
+  }) : name = name ?? id;
+
+  final String id, name, source;
+  final int window;
+  final int? fetchedAt;
+  bool enabled;
+  Map<String, bool> capabilities;
+  factory CatalogModel.fromRow(Record row) => CatalogModel(
+    row['model'] as String,
+    name: row['display_name'] as String,
+    window: row['window'] as int,
+    enabled: row['enabled'] == 1,
+    source: row['source'] as String,
+    capabilities: Map<String, bool>.from(
+      jsonDecode(row['capabilities'] as String) as Map,
+    ),
+    fetchedAt: row['fetched_at'] as int?,
+  );
+}

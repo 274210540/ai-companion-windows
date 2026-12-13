@@ -10,6 +10,20 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+class _CatalogFixture extends OpenAiCatalog {
+  int calls = 0;
+  @override
+  Future<List<CatalogModel>> fetch(String base, String secret) async {
+    expect(base, 'https://api.deepseek.com');
+    expect(secret, 'synthetic-only');
+    calls++;
+    return [
+      for (final id in ['alpha', 'beta', if (calls > 1) 'gamma'])
+        CatalogModel(id, source: 'remote', fetchedAt: calls),
+    ];
+  }
+}
+
 class _ControlledChat implements ChatClient {
   final requests = <List<PromptMessage>>[];
   final replies = <StreamController<String>>[];
@@ -37,6 +51,54 @@ class _ControlledChat implements ChatClient {
 }
 
 void main() {
+  testWidgets(
+    'catalog refresh keeps explicit selections and hides credentials',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('provider-ui-');
+      final store = Store.open(folder);
+      addTearDown(() {
+        store.close();
+        folder.deleteSync(recursive: true);
+      });
+      FlutterSecureStorage.setMockInitialValues({});
+      final fixture = _CatalogFixture();
+      await tester.pumpWidget(CompanionApp(store: store, catalog: fixture));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('系统设置'));
+      await tap(find.text('添加供应商'));
+      await tester.enterText(
+        find.byKey(const ValueKey('api-key')),
+        'synthetic-only',
+      );
+      await tap(find.text('获取模型列表'));
+      await tap(find.text('beta'));
+      await tap(find.text('刷新模型列表'));
+      await tap(find.text('保存供应商'));
+      expect(fixture.calls, 2);
+      final provider = store.providers().single;
+      expect(provider['active'], 1);
+      expect(provider['total'], 3);
+      expect(provider.values, isNot(contains('synthetic-only')));
+      final models = store.catalog(provider['id'] as int);
+      expect(models.first['model'], 'beta');
+      expect(models.first['enabled'], 1);
+      await tap(find.byTooltip('管理供应商'));
+      final keyField = tester.widget<TextField>(
+        find.byKey(const ValueKey('api-key')),
+      );
+      expect(keyField.controller!.text, isEmpty);
+      expect(keyField.obscureText, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'welcome resumes the last chat and pending review opens directly',
     (tester) async {
@@ -212,14 +274,20 @@ void main() {
       '阿青喜欢的绿茶',
       pinned: true,
     );
-    final model = store.saveModel(
-      null,
-      '测试',
-      'https://example.test/v1',
-      'mock',
-      8192,
-      'reference',
-    );
+    final model =
+        store
+                .catalog(
+                  store.saveProvider(
+                    name: '测试',
+                    kind: '自定义',
+                    base: 'https://example.test/v1',
+                    reference: 'reference',
+                    enabled: true,
+                    models: [CatalogModel('mock', window: 8192, enabled: true)],
+                  ),
+                )
+                .single['id']
+            as int;
     store.assignModel(viewer, model);
     FlutterSecureStorage.setMockInitialValues({'reference': 'fixture'});
     final client = _ControlledChat();
@@ -280,14 +348,20 @@ void main() {
       'name': '阿沐',
       'description': '自然。',
     });
-    final model = store.saveModel(
-      null,
-      '测试',
-      'https://example.test/v1',
-      'mock',
-      8192,
-      'reading',
-    );
+    final model =
+        store
+                .catalog(
+                  store.saveProvider(
+                    name: '测试',
+                    kind: '自定义',
+                    base: 'https://example.test/v1',
+                    reference: 'reading',
+                    enabled: true,
+                    models: [CatalogModel('mock', window: 8192, enabled: true)],
+                  ),
+                )
+                .single['id']
+            as int;
     store.assignModel(partner, model);
     final session = store.newSession(partner);
     for (var index = 0; index < 12; index++) {
@@ -373,21 +447,30 @@ void main() {
       final partner = store.partners().single['id'] as int;
       final session = store.sessions(partner).single['id'] as int;
       await tester.enterText(find.byType(TextField), '配置前的草稿');
-      await tester.tap(find.text('配置模型'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('DeepSeek').last);
-      await tester.pumpAndSettle();
-      expect(textFields, findsNWidgets(2));
-      expect(find.text('API Base URL'), findsNothing);
-      await tester.tap(find.byTooltip('选择常用模型'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('deepseek-flash').last);
-      await tester.pumpAndSettle();
-      await tester.enterText(textFields.at(1), 'mock-only');
-      await tester.tap(find.widgetWithText(FilledButton, '保存配置'));
-      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('选择聊天模型'));
+      await tap(find.text('前往系统设置'));
+      await tap(find.text('添加供应商'));
+      await tester.enterText(
+        find.byKey(const ValueKey('api-key')),
+        'mock-only',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, '手动添加模型 ID'),
+        'deepseek-flash',
+      );
+      await tap(find.text('添加模型'));
+      await tap(find.text('保存供应商'));
+      await tap(find.byTooltip('关闭'));
+      expect(find.text('API Key'), findsNothing);
+      await tap(find.byType(DropdownButtonFormField<int>));
+      await tap(find.text('DeepSeek').last);
+      await tap(find.text('deepseek-flash'));
       final model = store.model(store.partner(partner)!['model_id'] as int)!;
       expect(model['base'], 'https://api.deepseek.com');
       expect(model['model'], 'deepseek-flash');
@@ -396,28 +479,26 @@ void main() {
         '配置前的草稿',
       );
 
-      await tester.tap(find.byTooltip('伙伴操作'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('模型设置'));
-      await tester.pumpAndSettle();
-      expect(find.text('已有配置'), findsOneWidget);
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('自定义').last);
-      await tester.pumpAndSettle();
-      expect(find.text('API Base URL'), findsOneWidget);
-      await tester.enterText(textFields.at(0), 'https://example.test/v1');
-      await tester.enterText(textFields.at(1), 'another-model');
-      await tester.tap(find.text('保存配置'));
-      await tester.pumpAndSettle();
+      await tap(find.byTooltip('选择伙伴模型'));
+      expect(find.text('API Key'), findsNothing);
+      expect(find.textContaining('https://'), findsNothing);
+      await tap(find.byTooltip('关闭'));
+      await tap(find.text('返回首页'));
+      await tap(find.text('系统设置'));
+      await tap(find.byTooltip('管理供应商'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'API Base URL'),
+        'https://example.test/v1',
+      );
+      await tap(find.text('保存供应商'));
       expect(find.textContaining('服务地址已更换'), findsOneWidget);
       expect(
         store.model(model['id'] as int)!['base'],
         'https://api.deepseek.com',
       );
-      await tester.tap(find.byTooltip('关闭'));
-      await tester.pumpAndSettle();
-
+      await tap(find.byTooltip('关闭').last);
+      await tap(find.byTooltip('关闭'));
+      await tap(find.text('继续最近的会话'));
       await tester.enterText(find.byType(TextField), '我喜欢茉莉花茶');
       await tester.tap(find.text('发送'));
       await tester.pump();

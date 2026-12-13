@@ -164,7 +164,10 @@ List<PromptMessage> buildPrompt({
   );
 }
 
-Uri completionUrl(String base, {bool allowLoopback = false}) {
+Uri completionUrl(String base, {bool allowLoopback = false}) =>
+    _endpoint(base, ['chat', 'completions'], allowLoopback);
+
+Uri _endpoint(String base, List<String> suffix, bool allowLoopback) {
   final uri = Uri.tryParse(base.trim());
   if (uri == null ||
       uri.host.isEmpty ||
@@ -181,16 +184,107 @@ Uri completionUrl(String base, {bool allowLoopback = false}) {
       !(allowLoopback && loopback && uri.scheme == 'http')) {
     throw const ChatProblem('url', 'API Base URL 必须使用 HTTPS。');
   }
-  if (RegExp(r'/chat/completions/?$').hasMatch(uri.path)) {
-    throw const ChatProblem('url', '请填写 API 前缀，应用会自动追加 /chat/completions。');
+  if (RegExp(r'/(?:chat/completions|models)/?$').hasMatch(uri.path)) {
+    throw const ChatProblem(
+      'url',
+      '请填写 API 前缀，去掉末尾的 /models 或 /chat/completions。',
+    );
   }
   return uri.replace(
     pathSegments: [
       ...uri.pathSegments.where((part) => part.isNotEmpty),
-      'chat',
-      'completions',
+      ...suffix,
     ],
   );
+}
+
+class OpenAiCatalog {
+  const OpenAiCatalog({
+    this.allowLoopback = false,
+    this.timeout = const Duration(seconds: 15),
+  });
+  final bool allowLoopback;
+  final Duration timeout;
+
+  Future<List<CatalogModel>> fetch(String base, String secret) async {
+    final url = _endpoint(base, ['models'], allowLoopback);
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      return await _read(client, url, secret).timeout(timeout);
+    } on ChatProblem {
+      rethrow;
+    } on TimeoutException {
+      throw const ChatProblem('timeout', '获取目录超时，请重试。');
+    } on SocketException {
+      throw const ChatProblem('network', '无法连接供应商，请检查网络和地址。');
+    } catch (_) {
+      throw const ChatProblem('catalog', '目录响应无法解析，请检查地址或手动添加模型 ID。');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<List<CatalogModel>> _read(
+    HttpClient client,
+    Uri url,
+    String secret,
+  ) async {
+    final request = await client.getUrl(url);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    if (secret.isNotEmpty) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $secret');
+    }
+    final response = await request.close();
+    if ([404, 405, 501].contains(response.statusCode)) {
+      throw const ChatProblem('unsupported', '未找到模型目录接口，请核对地址或手动添加模型 ID。');
+    }
+    if (response.statusCode != 200) throw await _httpProblem(response, timeout);
+    final bytes = <int>[];
+    await for (final part in response) {
+      if (bytes.length + part.length > 4 * 1024 * 1024) {
+        throw const ChatProblem('size', '目录过大，请手动添加模型 ID。');
+      }
+      bytes.addAll(part);
+    }
+    final result = jsonDecode(utf8.decode(bytes));
+    if (result is! Map || result['data'] is! List || result['error'] != null) {
+      throw const FormatException();
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final catalog = <String, CatalogModel>{};
+    for (final item in result['data'] as List) {
+      if (item is! Map || item['id'] is! String) throw const FormatException();
+      final id = (item['id'] as String).trim();
+      if (id.isEmpty ||
+          id.length > 160 ||
+          id.contains(RegExp(r'[\x00-\x1F]')) ||
+          (secret.isNotEmpty && id.contains(secret))) {
+        throw const FormatException();
+      }
+      final window = item['context_window'];
+      final caps = item['capabilities'];
+      catalog[id] = CatalogModel(
+        id,
+        source: 'remote',
+        fetchedAt: now,
+        window: window is int && window >= 1024 && window <= 2000000
+            ? window
+            : 8192,
+        capabilities: {
+          for (final key in [
+            'text',
+            'streaming',
+            'tool_calling',
+            'vision',
+            'audio',
+          ])
+            if (caps is Map && caps[key] is bool) key: caps[key] as bool,
+        },
+      );
+    }
+    return catalog.values.toList();
+  }
 }
 
 abstract interface class ChatClient {

@@ -160,6 +160,9 @@ void main() {
     final id = store.saveMemory(partner, null, '基本信息', '', '已保留的私人记忆');
     store.close();
     final db = sqlite3.open(p.join(folder.path, 'companion.sqlite3'));
+    db.execute(
+      'DROP VIEW partner_profiles; DROP TABLE partner_model_bindings; DROP TABLE provider_models; DROP TABLE api_providers;',
+    );
     db.execute('ALTER TABLE partners DROP COLUMN memory_isolated');
     db.execute('PRAGMA user_version = 1');
     db.close();
@@ -281,14 +284,20 @@ void main() {
     store = Store.open(folder);
     final avatar = store.avatarFile(store.partner(id)!['avatar'] as String);
     expect(avatar.readAsBytesSync(), [1, 2, 3]);
-    final profileId = store.saveModel(
-      null,
-      '测试',
-      'https://example.test/v1',
-      'chat',
-      4096,
-      'key-reference',
-    );
+    final profileId =
+        store
+                .catalog(
+                  store.saveProvider(
+                    name: '测试',
+                    kind: '自定义',
+                    base: 'https://example.test/v1',
+                    reference: 'key-reference',
+                    enabled: true,
+                    models: [CatalogModel('chat', window: 4096, enabled: true)],
+                  ),
+                )
+                .single['id']
+            as int;
     store.assignModel(id, profileId);
     expect(
       personaDescription(persona(store.partner(id)!)),

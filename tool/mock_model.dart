@@ -7,6 +7,28 @@ Future<void> main() async {
   await for (final request in server) {
     try {
       final response = request.response;
+      if (request.method == 'GET' && request.uri.path == '/v1/models') {
+        response.headers.contentType = ContentType.json;
+        response.write(
+          jsonEncode({
+            'data': [
+              for (final id in [
+                'mock',
+                'mock-401',
+                'mock-429',
+                'mock-disconnect',
+                'mock-slow',
+              ])
+                {
+                  'id': id,
+                  'capabilities': {'text': true, 'streaming': true},
+                },
+            ],
+          }),
+        );
+        await response.close();
+        continue;
+      }
       if (request.method != 'POST' ||
           request.uri.path != '/v1/chat/completions') {
         response.statusCode = HttpStatus.notFound;

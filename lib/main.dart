@@ -11,6 +11,7 @@ import 'chat.dart';
 import 'chat_search.dart';
 import 'forms.dart';
 import 'memory.dart';
+import 'providers.dart';
 import 'sky_motion.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -33,7 +34,9 @@ Future<void> main() async {
       runApp(const CompanionApp(startupError: '已有一个 AI 伴侣窗口在运行。'));
       return;
     }
-    runApp(SkyMotion(child: CompanionApp(store: Store.open(folder))));
+    final store = Store.open(folder);
+    await store.groupLegacyProviders((ref) => vault.read(key: ref));
+    runApp(SkyMotion(child: CompanionApp(store: store)));
   } catch (_) {
     _instanceLock?.closeSync();
     _instanceLock = null;
@@ -46,9 +49,11 @@ class CompanionApp extends StatelessWidget {
     super.key,
     this.store,
     this.startupError,
+    this.catalog = const OpenAiCatalog(allowLoopback: kDebugMode),
     this.client = const OpenAiClient(allowLoopback: kDebugMode),
   });
   final Store? store;
+  final OpenAiCatalog catalog;
   final String? startupError;
   final ChatClient client;
 
@@ -62,7 +67,7 @@ class CompanionApp extends StatelessWidget {
     theme: companionTheme(),
     home: store == null
         ? Scaffold(body: Center(child: Text(startupError ?? '应用无法打开。')))
-        : _Desktop(store!, client),
+        : _Desktop(store!, client, catalog),
   );
 }
 
@@ -78,7 +83,8 @@ class _LiveTurn {
 }
 
 class _Desktop extends StatefulWidget {
-  const _Desktop(this.store, this.client);
+  const _Desktop(this.store, this.client, this.catalog);
+  final OpenAiCatalog catalog;
   final Store store;
   final ChatClient client;
   @override
@@ -232,25 +238,31 @@ class _DesktopState extends State<_Desktop> {
     }
   }
 
-  Future<void> _models(Record partner) async {
-    final modelId = partner['model_id'] as int?;
-    var id = await showDialog<int>(
+  Future<void> _settings() async {
+    await showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (_) => ModelForm(
-        _store,
-        widget.client,
-        model: modelId == null ? null : _store.model(modelId),
-        canSwitch: _store.models().isNotEmpty,
-      ),
+      builder: (_) => SystemSettings(_store, widget.client, widget.catalog),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _models(Record partner) async {
+    final partnerId = partner['id'] as int;
+    final id = await showDialog<int>(
+      context: context,
+      builder: (_) => ModelPicker(_store, partner['model_id'] as int?),
     );
     if (!mounted) return;
-    if (id == showSavedModels) {
-      id = await showDialog<int>(
-        context: context,
-        builder: (_) => ModelPicker(_store, widget.client, modelId),
-      );
-      if (!mounted) return;
+    if (id == -2) {
+      await _settings();
+      if (mounted &&
+          _partnerId == partnerId &&
+          _store.providers().any(
+            (p) => p['enabled'] == 1 && p['active'] != 0,
+          )) {
+        await _models(_store.partner(partnerId)!);
+      }
+      return;
     }
     try {
       if (id != null) {
@@ -397,6 +409,7 @@ class _DesktopState extends State<_Desktop> {
     final modelId = row['model_id'] as int?;
     final model = modelId == null ? null : _store.model(modelId);
     if (model == null) {
+      if (modelId != null) _notice('供应商或模型不可用，请重新选择。');
       await _models(row);
       return;
     }
@@ -415,8 +428,16 @@ class _DesktopState extends State<_Desktop> {
       final target = completionUrl(base, allowLoopback: kDebugMode);
       final secret = await vault.read(key: reference) ?? '';
       if (!mounted || _preparing[session] != attempt) return;
+      final latest = _store.model(modelId!);
+      if (latest == null ||
+          latest['secret_ref'] != reference ||
+          latest['base'] != base ||
+          _store.partner(partner)?['model_id'] != modelId) {
+        _notice('模型配置已变化，请重新发送。');
+        return;
+      }
       if (secret.isEmpty && target.scheme == 'https') {
-        throw const ChatProblem('auth', '找不到 API Key，请重新保存模型配置。');
+        throw const ChatProblem('auth', '缺少凭据，请在系统设置中更新供应商。');
       }
       final turn = retry == null
           ? _store.beginTurn(partner, session, input)
@@ -613,6 +634,15 @@ class _DesktopState extends State<_Desktop> {
 
   Widget _welcome(Record? recent, bool narrow) => Stack(
     children: [
+      Positioned(
+        top: 20,
+        right: 24,
+        child: OutlinedButton.icon(
+          onPressed: _settings,
+          icon: const Icon(Icons.settings_outlined, size: 18),
+          label: const Text('系统设置'),
+        ),
+      ),
       if (recent == null || narrow)
         Positioned(
           top: 24,
@@ -932,7 +962,7 @@ class _DesktopState extends State<_Desktop> {
                     ),
                   ),
                   Tooltip(
-                    message: '打开模型设置',
+                    message: '选择伙伴模型',
                     child: InkWell(
                       onTap: () => _models(partner),
                       child: Row(
@@ -941,7 +971,7 @@ class _DesktopState extends State<_Desktop> {
                           Flexible(
                             child: Text(
                               model == null
-                                  ? '待配置模型'
+                                  ? (modelId == null ? '选择模型' : '模型不可用，请重新选择')
                                   : "${model['name']} · ${model['model']}",
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -988,7 +1018,6 @@ class _DesktopState extends State<_Desktop> {
               tooltip: '伙伴操作',
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'new', child: Text('新建会话')),
-                PopupMenuItem(value: 'model', child: Text('模型设置')),
                 PopupMenuItem(value: 'edit', child: Text('编辑人设')),
                 PopupMenuItem(value: 'delete', child: Text('删除伙伴')),
               ],
@@ -996,8 +1025,6 @@ class _DesktopState extends State<_Desktop> {
                 switch (value) {
                   case 'new':
                     _newSession(id!);
-                  case 'model':
-                    unawaited(_models(partner));
                   case 'edit':
                     unawaited(_partnerForm(partner));
                   case 'delete':
@@ -1137,7 +1164,9 @@ class _DesktopState extends State<_Desktop> {
 
     return Column(
       children: [
-        if (partner['model_id'] == null || anchor != null)
+        if (partner['model_id'] == null ||
+            _store.model(partner['model_id'] as int) == null ||
+            anchor != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
             child: Center(
@@ -1165,7 +1194,9 @@ class _DesktopState extends State<_Desktop> {
                       Expanded(
                         child: Text(
                           anchor == null
-                              ? '配置模型后即可发送消息'
+                              ? (partner['model_id'] == null
+                                    ? '请选择已接入的模型'
+                                    : '当前模型不可用，请重新选择')
                               : _anchorFromMemory
                               ? '正在查看记忆来源'
                               : '正在查看搜索结果',
@@ -1174,7 +1205,7 @@ class _DesktopState extends State<_Desktop> {
                       if (anchor == null)
                         TextButton(
                           onPressed: () => _models(partner),
-                          child: const Text('配置模型'),
+                          child: const Text('选择聊天模型'),
                         ),
                     ],
                   ),
