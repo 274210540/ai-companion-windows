@@ -15,6 +15,7 @@ import 'chat_search.dart';
 import 'forms.dart';
 import 'context_panel.dart';
 import 'composer.dart';
+import 'device_panel.dart';
 import 'queue_dialog.dart';
 import 'memory.dart';
 import 'permissions.dart';
@@ -90,6 +91,7 @@ class _LiveTurn {
   int? modelId;
   int? revision;
   LocalTask? task;
+  DeviceSession? device;
   String? progress;
 }
 
@@ -164,7 +166,10 @@ class _DesktopState extends State<_Desktop> {
       case 'hidden':
         _hidden = true;
         _store.tools.cancel();
-        for (final turn in _live.values.where((t) => t.task != null).toList()) {
+        for (final turn
+            in _live.values
+                .where((t) => t.task != null || t.device != null)
+                .toList()) {
           _finish(turn, 'cancelled', '窗口已隐藏，电脑任务已停止。');
         }
       case 'visible':
@@ -345,6 +350,7 @@ class _DesktopState extends State<_Desktop> {
   @override
   void dispose() {
     _contactTimer?.cancel();
+    _store.tools.cancel();
     _os.setMethodCallHandler(null);
     _drop.setMethodCallHandler(null);
     _redrawTimer?.cancel();
@@ -743,11 +749,58 @@ class _DesktopState extends State<_Desktop> {
     unawaited(_send(null, first, partner));
   }
 
+  Future<void> _useDevice(
+    Capability capability,
+    int partner,
+    int session,
+  ) async {
+    if (_hidden ||
+        _live.containsKey(session) ||
+        _preparing.containsKey(session)) {
+      _notice('请等本轮回复完成。');
+      return;
+    }
+    final runtime = _store.tools;
+    if (!runtime.enabledFor(partner, capability)) {
+      _notice('请在系统和伙伴权限中开启${capability.title}。');
+      await _settings(2);
+      return;
+    }
+    final d = runtime.device(
+      partner,
+      capability,
+      (target, impact, stop) =>
+          approveLocal(context, _store, partner, target, impact, stop),
+    );
+    final modelId = _store.partner(partner)?['model_id'] as int?;
+    final model = modelId == null ? null : _store.model(modelId);
+    final input = _input.text.trim();
+    try {
+      final data = await showDialog<DeviceView>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => DevicePanel(d, model, input),
+      );
+      if (data != null &&
+          mounted &&
+          d.valid &&
+          _sessionId == session &&
+          input == _input.text.trim() &&
+          _store.partner(partner)?['model_id'] == modelId) {
+        await _send(null, null, null, null, data);
+      }
+    } finally {
+      if (_live[session]?.device != d) d.stop();
+      if (mounted) setState(() {});
+    }
+  }
+
   Future<void> _send([
     Record? retry,
     Record? queued,
     int? owner,
     LocalTask? task,
+    DeviceView? view,
   ]) async {
     final partner = owner ?? _partnerId;
     final session = queued?['session_id'] as int? ?? _sessionId;
@@ -787,7 +840,7 @@ class _DesktopState extends State<_Desktop> {
       _notice('已保存到共享总记忆。');
       return;
     }
-    if (retry == null && task == null && queued == null) {
+    if (retry == null && task == null && queued == null && view == null) {
       final at = DateTime.now();
       final request = reminderFrom(input, at);
       if (request?.kind == 'remind') {
@@ -865,6 +918,7 @@ class _DesktopState extends State<_Desktop> {
           ? input
           : _store.userText(partner, session, turn.userId);
       final current = _LiveTurn(partner, turn, turnInput)
+        ..device = view?.device
         ..task = task
         ..modelId = modelId
         ..revision = _store.analysisRevision(partner);
@@ -919,7 +973,28 @@ class _DesktopState extends State<_Desktop> {
 
       final client = widget.client;
       final Stream<String> reply;
-      if (task != null) {
+      if (view != null) {
+        if (client is! OpenAiClient ||
+            !view.device.valid ||
+            view.device.partner != partner) {
+          throw const ChatProblem('tool', '本次任务授权已失效。');
+        }
+        if (estimatePrompt(prompt.messages) +
+                utf8.encode(view.request.contextData ?? '').length +
+                700 >
+            (model['window'] as int)) {
+          throw const ChatProblem('context', '资料较长，请精简后重新分享或选择更大的上下文窗口。');
+        }
+        current.progress = '本轮分享 · ${view.device.capability.title}';
+        reply = client.stream(
+          base: base,
+          model: model['model'] as String,
+          secret: secret,
+          messages: prompt.messages,
+          onAccepted: recordMemories,
+          task: view.request,
+        );
+      } else if (task != null) {
         if (client is! OpenAiClient) {
           throw const ChatProblem('tool', '模型客户端不支持工具调用。');
         }
@@ -1111,6 +1186,7 @@ class _DesktopState extends State<_Desktop> {
     if (_live[live.turn.sessionId] != live) return;
     _live.remove(live.turn.sessionId);
     live.task?.cancel();
+    live.device?.stop();
     unawaited(live.subscription?.cancel());
     try {
       final body = live.text.toString();
@@ -2147,6 +2223,7 @@ class _DesktopState extends State<_Desktop> {
           preparing: preparing,
           online: live != null,
           tools: () => _permissions(id),
+          device: (c) => _useDevice(c, id, session),
           local: () async {
             if (live != null || preparing || _input.text.trim().isEmpty) {
               _notice('请先写好问题，并等当前回复结束。');

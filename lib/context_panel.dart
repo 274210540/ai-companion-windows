@@ -37,8 +37,14 @@ class PartnerContext extends StatelessWidget {
     final summary = personaDescription(persona(partner));
     final scopes = store.tools.enabled
         ? store.tools.resources
-              .where((r) => store.tools.selectTask(id, r['id'] as int) != null)
-              .length
+                  .where(
+                    (r) => store.tools.selectTask(id, r['id'] as int) != null,
+                  )
+                  .length +
+              [Capability.desktop, Capability.browser]
+                  .where((c) => store.tools.enabledFor(id, c))
+                  .expand(store.tools.scopes)
+                  .length
         : 0;
     Widget heading(IconData icon, String name) => Padding(
       padding: const EdgeInsets.only(top: 21, bottom: 10),
@@ -193,7 +199,7 @@ class PartnerContext extends StatelessWidget {
             ),
           heading(LucideIcons.shieldCheck, '能力与任务'),
           line(
-            '${store.tools.mode(id).title} · ${store.tools.enabled ? (scopes == 0 ? "暂无可用目录" : "本轮可选 $scopes 项授权") : "总开关已关闭"}',
+            '${store.tools.mode(id).title} · ${store.tools.enabled ? (scopes == 0 ? "暂无目录、应用或网站授权" : "本轮可选 $scopes 项授权") : "总开关已关闭"}',
           ),
           if (task != null) line('${task["action"]} · ${task["decision"]}'),
           const SizedBox(height: 10),

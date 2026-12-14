@@ -38,3 +38,10 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+add_custom_target(companion_bridge
+  COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
+          -File "${CMAKE_CURRENT_SOURCE_DIR}/../bridge/build.ps1"
+          -Destination "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} companion_bridge)

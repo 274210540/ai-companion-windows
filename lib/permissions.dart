@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 
 import 'local_files.dart';
+import 'bridge.dart';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,6 +35,70 @@ class _AccessPanelState extends State<AccessPanel> {
   DemoTool _action = DemoTool.read;
   bool _running = false;
   String? _feedback;
+  Future<void> _grantApp() async {
+    final host = DeviceHost();
+    try {
+      final data = await host.request({'op': 'windows'});
+      if (!mounted) return;
+      final options = (data['windows'] as List).cast<Map<String, dynamic>>();
+      final app = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (ctx) => FormDialog(
+          title: '选择正在运行的应用',
+          body: Column(
+            children: [
+              const Text('仅选择可信应用。敏感、提权、终端和浏览器窗口会被排除。', style: caption),
+              if (options.isEmpty) const Text('请先打开普通应用，再重新选择。'),
+              for (final opt in options)
+                ListTile(
+                  title: Text(opt['title']),
+                  subtitle: Text(opt['file']),
+                  onTap: () => Navigator.pop(ctx, opt),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      );
+      if (app == null ||
+          !mounted ||
+          !await confirmAction(
+            context,
+            '允许协助此应用？',
+            '${app["file"]}\n\n授权持续到手动撤销或程序文件变更。使用时还需选择具体窗口，点击和输入逐次批准。',
+            action: '授权',
+          )) {
+        return;
+      }
+      final check = DeviceHost();
+      try {
+        final result = await check.request({...app, 'op': 'grant'});
+        if (mounted && runtime.enabled && runtime.allowed(Capability.desktop)) {
+          setState(() {
+            runtime.setScope(
+              Capability.desktop,
+              app['file'],
+              true,
+              fingerprint: result['hash'],
+            );
+            _feedback = null;
+          });
+        }
+      } finally {
+        check.close();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _feedback = e.toString());
+    } finally {
+      host.close();
+    }
+  }
+
   Future<void> _grant(String scope) async {
     try {
       final folder = await getDirectoryPath(confirmButtonText: '选择授权目录');
@@ -78,7 +143,8 @@ class _AccessPanelState extends State<AccessPanel> {
       if (!await confirmAction(
             context,
             '启用完整权限？',
-            '当前演示范围 · ${scope.isEmpty ? "无" : scope}。模式持续至手动更改。仅在系统授权范围内免去低风险询问，修改及外部操作每次确认。\n长期授权（至撤销）\n${runtime.resources.map((r) => "${taskScopes[r['scope']]} · ${r['root']}").join("\n")}',
+            '当前演示范围 · ${scope.isEmpty ? "无" : scope}。模式持续至手动更改。仅在系统授权范围内免去低风险询问，修改及外部操作每次确认。\n长期授权（至撤销）\n${[for (final c in Capability.values)
+              for (final scope in runtime.scopes(c)) "${c.title} · ${scope['target']}"].join("\n")}\n${runtime.resources.map((r) => "${taskScopes[r['scope']]} · ${r['root']}").join("\n")}',
             action: '确认启用',
           ) ||
           !mounted) {
@@ -184,7 +250,7 @@ class _AccessPanelState extends State<AccessPanel> {
         ],
         const SizedBox(height: 16),
         const Text(
-          '文件和 Git 仅在聊天中选择本轮工具后可用。其余能力及下方演练仅使用内置示例。',
+          '请在聊天输入框下方选择工具。授权仅限已选资源，权限演练仍使用内置示例。',
           style: TextStyle(color: accent, fontSize: 13, height: 1.55),
         ),
         const SizedBox(height: 12),
@@ -196,7 +262,7 @@ class _AccessPanelState extends State<AccessPanel> {
             subtitle: Text(
               id == null
                   ? c.detail
-                  : '${blocked.contains(c.name) ? "对此伙伴关闭" : "跟随系统"} · ${runtime.enabled && runtime.allowed(c) && runtime.scoped(c) ? "示例已授权" : "系统未授权"}',
+                  : '${blocked.contains(c.name) ? "对此伙伴关闭" : "跟随系统"} · ${runtime.enabled && runtime.allowed(c) ? "系统已开启" : "系统未开启"}',
               style: caption,
             ),
             value: id == null ? runtime.allowed(c) : !blocked.contains(c.name),
@@ -213,6 +279,41 @@ class _AccessPanelState extends State<AccessPanel> {
               }
             }),
           ),
+          if (c == Capability.screen && id == null && runtime.allowed(c))
+            CheckboxListTile(
+              value: runtime.scopes(c).isNotEmpty,
+              title: const Text('允许逐次确认后附带截图', style: bodyText),
+              subtitle: const Text('默认只分享核对过的 OCR 文字。', style: caption),
+              onChanged: (v) =>
+                  setState(() => runtime.setScope(c, 'image', v == true)),
+            ),
+          if (c == Capability.desktop) ...[
+            for (final item in runtime.scopes(c))
+              ListTile(
+                title: Text(item['target'] as String, style: caption),
+                trailing: id == null
+                    ? TextButton(
+                        onPressed: () => setState(
+                          () => runtime.setScope(
+                            c,
+                            item['target'] as String,
+                            false,
+                          ),
+                        ),
+                        child: const Text('撤销'),
+                      )
+                    : null,
+              ),
+            if (id == null && runtime.enabled && runtime.allowed(c))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: _grantApp,
+                  icon: const Icon(LucideIcons.plus, size: 16),
+                  label: const Text('授权运行中的应用'),
+                ),
+              ),
+          ],
           if (c == Capability.files || c == Capability.commands) ...[
             for (final item in runtime.resources.where(
               (r) => (r['scope'] == 'files') == (c == Capability.files),

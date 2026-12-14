@@ -108,9 +108,13 @@ class ToolRuntime {
     [partner, partner],
   );
 
+  final _devices = <DeviceSession>{};
   int _revision = 0;
   void cancel() {
     _revision++;
+    for (final device in _devices.toList()) {
+      device.stop();
+    }
     for (final task in _active.values) {
       if (!task.isCompleted) task.complete(ToolResult.cancelled);
     }

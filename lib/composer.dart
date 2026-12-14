@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+import 'store.dart';
 
 class Composer extends StatelessWidget {
   const Composer({
@@ -23,7 +24,9 @@ class Composer extends StatelessWidget {
     required this.removeFile,
     required this.tools,
     required this.local,
+    required this.device,
   });
+  final ValueChanged<Capability> device;
   final TextEditingController input;
   final FocusNode focus;
   final VoidCallback send, enqueue, openQueue, cancel, addFiles, tools, local;
@@ -169,6 +172,14 @@ class Composer extends StatelessWidget {
                               child: Text('用文件或 Git 发送本轮问题'),
                             ),
                             PopupMenuItem(
+                              value: 'screen',
+                              child: Text('分享指定窗口 · OCR'),
+                            ),
+                            PopupMenuItem(
+                              value: 'desktop',
+                              child: Text('应用协助'),
+                            ),
+                            PopupMenuItem(
                               value: 'tools',
                               child: Text('伙伴权限与工具演练'),
                             ),
@@ -182,7 +193,9 @@ class Composer extends StatelessWidget {
                             ),
                           ],
                           onSelected: (action) {
-                            if (action == 'local') {
+                            if (['screen', 'desktop'].contains(action)) {
+                              device(Capability.values.byName(action));
+                            } else if (action == 'local') {
                               local();
                             } else if (action == 'tools') {
                               tools();

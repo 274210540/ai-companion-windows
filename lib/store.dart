@@ -9,6 +9,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'memory_candidate.dart';
 import 'local_files.dart';
+import 'bridge.dart';
+part 'device_runtime.dart';
 part 'local_tasks.dart';
 part 'insights.dart';
 part 'tool_runtime.dart';
@@ -84,7 +86,7 @@ class Store {
   Store._(this.directory, this._db);
   final Directory directory;
   final Database _db;
-  static const _schemaVersion = 8;
+  static const _schemaVersion = 9;
 
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
@@ -127,6 +129,7 @@ class Store {
           }
           if (version < 7) db.execute(_localSchema);
           if (version < 8) db.execute(_proactiveSchema);
+          if (version < 9) db.execute(_deviceSchema);
           db.execute('PRAGMA user_version = $_schemaVersion');
         });
       }
