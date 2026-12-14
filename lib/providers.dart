@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat.dart';
+import 'contact_panel.dart';
 import 'forms.dart';
 import 'memory.dart';
 import 'permissions.dart';
@@ -37,7 +38,18 @@ Future<bool> _forget(String reference) async {
 }
 
 class SystemSettings extends StatefulWidget {
-  const SystemSettings(this.store, this.client, this.catalog, {super.key});
+  const SystemSettings(
+    this.store,
+    this.client,
+    this.catalog, {
+    super.key,
+    this.openContact,
+    this.changeContact,
+    this.initialSection = 0,
+  });
+  final void Function(Record)? openContact;
+  final VoidCallback? changeContact;
+  final int initialSection;
   final Store store;
   final ChatClient client;
   final OpenAiCatalog catalog;
@@ -47,7 +59,7 @@ class SystemSettings extends StatefulWidget {
 
 class _SystemSettingsState extends State<SystemSettings> {
   String? _notice;
-  int _section = 0;
+  late int _section = widget.initialSection;
   bool get _shared => _section == 1;
   String? _category;
   final _query = TextEditingController();
@@ -302,11 +314,18 @@ class _SystemSettingsState extends State<SystemSettings> {
             section(2, 'AI 能力与权限', LucideIcons.shieldCheck),
             section(0, '模型供应商', LucideIcons.server),
             section(1, '共享总记忆', LucideIcons.sparkles),
+            section(3, '主动消息', LucideIcons.bell),
           ];
           final page = SingleChildScrollView(
             key: ValueKey(_section),
             primary: false,
-            child: _section == 2
+            child: _section == 3
+                ? ContactPanel(
+                    widget.store,
+                    open: widget.openContact,
+                    change: widget.changeContact,
+                  )
+                : _section == 2
                 ? AccessPanel(widget.store)
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -487,7 +506,7 @@ class _SystemSettingsState extends State<SystemSettings> {
         },
       ),
       actions: [
-        if (_section == 2)
+        if (_section >= 2)
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('完成'),

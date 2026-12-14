@@ -1,0 +1,468 @@
+part of 'store.dart';
+
+const _proactiveSchema = """
+CREATE TABLE IF NOT EXISTS contact_options(name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS contact_pauses(partner_id INTEGER PRIMARY KEY REFERENCES partners ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS contact_rules(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,partner_id INTEGER NOT NULL REFERENCES partners ON DELETE CASCADE,
+ session_id INTEGER NOT NULL REFERENCES sessions ON DELETE CASCADE,
+ kind TEXT NOT NULL,body TEXT NOT NULL,due INTEGER NOT NULL,period INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL,origin TEXT NOT NULL,source INTEGER UNIQUE REFERENCES messages ON DELETE SET NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS due_rules ON contact_rules(state,due);
+CREATE TABLE IF NOT EXISTS contact_inbox(
+ message_id INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+ rule_id INTEGER REFERENCES contact_rules ON DELETE SET NULL,kind TEXT NOT NULL,reason TEXT NOT NULL,
+ occurrence INTEGER NOT NULL,delivered INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0,UNIQUE(rule_id,occurrence));
+CREATE INDEX IF NOT EXISTS contact_sent ON contact_inbox(delivered);
+""";
+const contactLabels = {
+  'remind': '定时提醒',
+  'follow': '后续关心',
+  'hello': '定时问候',
+  'review': '周期回顾',
+  'task': '电脑任务通知',
+};
+const contactDefaults = <String, int>{
+  'enabled': 0,
+  'pause': 0,
+  'until': 0,
+  'remind': 1,
+  'follow': 0,
+  'hello': 0,
+  'review': 0,
+  'task': 0,
+  'quiet': 1,
+  'start': 1350,
+  'end': 480,
+  'limit': 1,
+  'gap': 6,
+  'notify': 0,
+  'preview': 0,
+  'tray': 0,
+  'compose': 0,
+};
+String clockLabel(int value) =>
+    '${(value ~/ 60).toString().padLeft(2, "0")}:${(value % 60).toString().padLeft(2, "0")}';
+String localLabel(int stamp) {
+  final d = DateTime.fromMillisecondsSinceEpoch(stamp);
+  return '${_day(d)} ${clockLabel(d.hour * 60 + d.minute)}';
+}
+
+typedef Suggestion = ({String kind, String body, DateTime? time, bool direct});
+
+int? _number(String? text) {
+  if (text == null || text.isEmpty) return null;
+  final digit = int.tryParse(text);
+  if (digit != null) return digit;
+  const words = '零一二三四五六七八九';
+  if (text == '两') return 2;
+  if (text.length == 1 && words.contains(text)) return words.indexOf(text);
+  final pair = text.split('十');
+  if (pair.length != 2) return null;
+  final a = pair.first.isEmpty ? 1 : words.indexOf(pair.first);
+  final b = pair.last.isEmpty ? 0 : words.indexOf(pair.last);
+  return a > 0 && b >= 0 ? a * 10 + b : null;
+}
+
+Suggestion? reminderFrom(String text, DateTime now) {
+  if (text.length > 320 ||
+      credentialText.hasMatch(text) ||
+      RegExp(r'不要|别提醒|不用|取消|不必|假如|假设|如果|扮演|小说|例如|比如|[?？]|提醒我吗|能不能')
+          .hasMatch(text)) {
+    return null;
+  }
+  final direct =
+      text.contains('提醒我') ||
+      RegExp(r'(?:点|上午|下午|早上|明天|后天|分钟后|小时后|[:：]\d{2}).{0,6}(?:叫我|喊我)')
+          .hasMatch(text);
+  final follow = RegExp(
+    r'问问我|(?:明天|周.|星期.|后天|结束后).{0,15}问我|跟进|回访|检查进度|我打算|我的目标|我计划|我们约好|面试结束',
+  ).hasMatch(text);
+  if (!direct && !follow) return null;
+  DateTime? time;
+  const numbers = r'[\d一二三四五六七八九十两零]+';
+  final relative = RegExp('($numbers)(分钟|小时|天)(?:以|之)?后').firstMatch(text);
+  if (relative != null) {
+    final n = _number(relative[1]);
+    if (n != null && n > 0 && n <= 10080) {
+      time = now.add(
+        Duration(
+          minutes:
+              n *
+              (relative[2] == '分钟'
+                  ? 1
+                  : relative[2] == '小时'
+                  ? 60
+                  : 1440),
+        ),
+      );
+    }
+  } else {
+    final clock = RegExp(
+      '(上午|早上|中午|下午|傍晚|晚上|今晚|凌晨)?\\s*($numbers)(?:[:：](\\d{2})|[点时](半|$numbers)?分?)',
+    ).firstMatch(text);
+    if (clock != null) {
+      var hour = _number(clock[2]);
+      final minute = clock[4] == '半' ? 30 : _number(clock[3] ?? clock[4]) ?? 0;
+      final period = clock[1] ?? '';
+      if (hour != null && hour < 24 && minute < 60) {
+        if (hour < 12 && RegExp(r'下午|中午|晚上|今晚|傍晚').hasMatch(period)) hour += 12;
+        if (hour == 12 && period == '凌晨') hour = 0;
+        var day = eventDate(text, now);
+        final weekday = RegExp(r'(?:周|星期)([一二三四五六日天])').firstMatch(text);
+        if (day == null && weekday != null) {
+          final target = min(7, 1 + '一二三四五六日天'.indexOf(weekday[1]!));
+          day = _day(
+            DateTime(now.year, now.month, now.day + (target - now.weekday) % 7),
+          );
+        }
+        final specific = day != null && day.length == 10
+            ? DateTime.tryParse(day)
+            : null;
+        final unparsed = RegExp(
+          r'下周|周[一二三四五六日天]|星期|下月|下个|年|月|号|每天|每周|以后|后天|下次|明早|明晚',
+        ).hasMatch(text);
+        if (specific != null || day == null && !unparsed) {
+          final d = specific ?? now;
+          time = DateTime(d.year, d.month, d.day, hour, minute);
+        }
+      }
+    }
+  }
+  if (time != null && !time.isAfter(now)) time = null;
+  final suffix = text.split(RegExp('提醒我|叫我|喊我')).last.trim();
+  return (
+    kind: direct ? 'remind' : 'follow',
+    body: suffix.isEmpty ? text : suffix,
+    time: time,
+    direct:
+        direct &&
+        time != null &&
+        !RegExp('每周|每天|每月|大概|左右|或是|或者|可能|也许|提前|不要记').hasMatch(text),
+  );
+}
+
+extension Contacts on Store {
+  Map<String, int> get contactOptions => {
+    ...contactDefaults,
+    for (final row in _db.select('SELECT * FROM contact_options'))
+      row['name'] as String: row['value'] as int,
+  };
+  void option(String name, int value) {
+    if (!contactDefaults.containsKey(name) ||
+        value < 0 ||
+        switch (name) {
+          'limit' => value < 1 || value > 10,
+          'gap' => value > 24,
+          'start' || 'end' => value >= 1440,
+          'until' => false,
+          _ => value > 1,
+        }) {
+      throw ArgumentError();
+    }
+    _db.execute('INSERT OR REPLACE INTO contact_options VALUES(?,?)', [
+      name,
+      value,
+    ]);
+  }
+
+  bool silenced(int id) => _db.select(
+    'SELECT 1 FROM contact_pauses WHERE partner_id=?',
+    [id],
+  ).isNotEmpty;
+  void silence(int id, bool on) => _db.execute(
+    on
+        ? 'INSERT OR IGNORE INTO contact_pauses VALUES(?)'
+        : 'DELETE FROM contact_pauses WHERE partner_id=?',
+    [id],
+  );
+  List<Record> get rules => _db.select("""SELECT r.*,p.name FROM contact_rules r JOIN partners p ON r.partner_id=p.id
+ WHERE r.state!='sent' ORDER BY r.state='pending' DESC,r.due,r.id""");
+  List<Record> get inbox => _db.select(
+    """SELECT i.*,m.session_id,m.body,s.partner_id,p.name FROM contact_inbox i JOIN messages m ON m.id=i.message_id
+ JOIN sessions s ON s.id=m.session_id JOIN partners p ON p.id=s.partner_id ORDER BY delivered DESC,i.message_id DESC LIMIT 100""",
+  );
+  String? precedingContact(int partner, int session, int userMessage) {
+    if (!_ownsSession(partner, session)) return null;
+    return _db
+            .select(
+              """SELECT m.body FROM messages m JOIN contact_inbox i ON i.message_id=m.id
+    WHERE m.id=(SELECT max(id) FROM messages WHERE session_id=? AND id<?)""",
+              [session, userMessage],
+            )
+            .firstOrNull?['body']
+        as String?;
+  }
+
+  int get unread =>
+      _db
+              .select('SELECT count(*) n FROM contact_inbox WHERE seen=0')
+              .single['n']
+          as int;
+  void seen(int session) => _db.execute(
+    'UPDATE contact_inbox SET seen=1 WHERE message_id IN (SELECT id FROM messages WHERE session_id=?)',
+    [session],
+  );
+  void stateOfRule(int id, bool active) => _db.execute(
+    "UPDATE contact_rules SET state=? WHERE id=? AND state IN ('on','paused')",
+    [active ? 'on' : 'paused', id],
+  );
+  void removeRule(int id) =>
+      _db.execute('DELETE FROM contact_rules WHERE id=?', [id]);
+  int schedule(
+    int partner,
+    int session,
+    String kind,
+    String body,
+    DateTime due, {
+    int? source,
+    int? replace,
+    bool pending = false,
+    int period = 0,
+    String origin = '手动设置',
+  }) {
+    if (!contactLabels.containsKey(kind) ||
+        !_ownsSession(partner, session) ||
+        body.trim().isEmpty ||
+        body.length > 400 ||
+        credentialText.hasMatch(body) ||
+        ![0, 1, 7].contains(period)) {
+      throw ArgumentError('请核对伙伴、时间和提醒内容，勿包含凭据。');
+    }
+    final stamp = due.millisecondsSinceEpoch;
+    final duplicate = _db.select(
+      """SELECT id FROM contact_rules WHERE partner_id=? AND kind=? AND body=? AND (due/60000)=(?/60000) AND state!='sent' AND id!=?""",
+      [partner, kind, body.trim(), stamp, replace ?? -1],
+    );
+    if (duplicate.isNotEmpty) {
+      if (replace != null) throw ArgumentError('同时间已有相同提醒。');
+      return duplicate.first['id'] as int;
+    }
+    if (replace != null) {
+      _db.execute(
+        "UPDATE contact_rules SET kind=?,body=?,due=?,period=?,state='on',origin=? WHERE id=? AND partner_id=? AND session_id=?",
+        [kind, body.trim(), stamp, period, origin, replace, partner, session],
+      );
+      if (_db.updatedRows != 1) throw StateError('提醒已变更。');
+      return replace;
+    }
+    _db.execute(
+      'INSERT INTO contact_rules(partner_id,session_id,kind,body,due,period,state,origin,source,created) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      [
+        partner,
+        session,
+        kind,
+        body.trim(),
+        stamp,
+        period,
+        pending ? 'pending' : 'on',
+        origin,
+        source,
+        _now,
+      ],
+    );
+    return _db.lastInsertRowId;
+  }
+
+  String createFromChat(
+    int partner,
+    int session,
+    String input,
+    DateTime at,
+  ) => _transaction(() {
+    if (!_ownsSession(partner, session)) throw StateError('会话无效');
+    final n = _db.select(
+      'SELECT coalesce(max(turn_id),0)+1 n FROM messages WHERE session_id=?',
+      [session],
+    ).single['n'];
+    _db.execute(
+      "INSERT INTO messages(session_id,turn_id,role,body,state,created) VALUES(?,?,'user',?,'complete',?)",
+      [session, n, input, _now],
+    );
+    final user = _db.lastInsertRowId;
+    final receipt = suggestContact(
+      partner,
+      (sessionId: session, userId: user, assistantId: 0),
+      input,
+      at,
+    );
+    if (receipt == null) throw StateError('提醒未开启');
+    _db.execute(
+      "INSERT INTO messages(session_id,turn_id,role,body,state,created) VALUES(?,?,'assistant',?,'complete',?)",
+      [session, n, receipt, _now],
+    );
+    return receipt;
+  });
+  String? suggestContact(int partner, Turn turn, String text, DateTime at) {
+    final options = contactOptions;
+    if (options['enabled'] != 1 || silenced(partner)) return null;
+    final item = reminderFrom(text, at);
+    if (item == null ||
+        options[item.kind] != 1 ||
+        _db.select('SELECT id FROM contact_rules WHERE source=?', [
+          turn.userId,
+        ]).isNotEmpty) {
+      return null;
+    }
+    final due = item.time ?? DateTime(at.year, at.month, at.day + 1, 9);
+    schedule(
+      partner,
+      turn.sessionId,
+      item.kind,
+      item.body,
+      due,
+      source: turn.userId,
+      pending: !item.direct,
+      origin: item.direct ? '聊天中明确要求' : '对话建议',
+    );
+    return item.direct
+        ? '已设置提醒 · ${localLabel(due.millisecondsSinceEpoch)}'
+        : '时间或意图待确认，请在主动消息中核对。';
+  }
+
+  bool quiet(DateTime at, Map<String, int> cfg) {
+    if (cfg['quiet'] != 1) return false;
+    final minute = at.hour * 60 + at.minute;
+    final start = cfg['start']!, end = cfg['end']!;
+    return start < end
+        ? minute >= start && minute < end
+        : minute >= start || minute < end;
+  }
+
+  Record? dueContact(DateTime at) {
+    final cfg = contactOptions;
+    final now = at.millisecondsSinceEpoch;
+    if (cfg['enabled'] != 1 ||
+        cfg['pause'] == 1 ||
+        cfg['until']! > now ||
+        quiet(at, cfg)) {
+      return null;
+    }
+    final day = DateTime(at.year, at.month, at.day).millisecondsSinceEpoch;
+    final stats = _db
+        .select(
+          """SELECT max(delivered) last,count(case when delivered>=? then 1 end) n FROM contact_inbox WHERE kind!='remind'""",
+          [day],
+        )
+        .single;
+    final recent = stats['last'] as int?;
+    final limited =
+        (stats['n'] as int) >= cfg['limit']! ||
+        recent != null && now - recent < cfg['gap']! * 3600000;
+    final rows = _db.select(
+      """SELECT r.*,p.name,p.model_id FROM contact_rules r JOIN partner_profiles p ON r.partner_id=p.id
+    WHERE r.state='on' AND r.due<=? AND NOT EXISTS(SELECT 1 FROM contact_pauses WHERE partner_id=r.partner_id)
+    AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.session_id=r.session_id AND m.state='streaming')
+    ORDER BY r.kind='remind' DESC,r.due,r.id""",
+      [now],
+    );
+    for (final row in rows) {
+      final kind = row['kind'];
+      if (cfg[kind] != 1) continue;
+      if (kind != 'remind') {
+        if (limited) continue;
+        final last = _db.select(
+          """SELECT i.seen,i.delivered FROM contact_inbox i JOIN messages m ON m.id=i.message_id
+       JOIN sessions s ON s.id=m.session_id WHERE s.partner_id=? AND i.kind=? ORDER BY delivered DESC LIMIT 2""",
+          [row['partner_id'], kind],
+        );
+        if (last.length == 2 &&
+            last.every((r) => r['seen'] == 0) &&
+            now - (last.first['delivered'] as int) < 48 * 3600000) {
+          continue;
+        }
+      }
+      return row;
+    }
+    return null;
+  }
+
+  Record? deliver(
+    Record expected,
+    DateTime at,
+    String text,
+  ) => _transaction(() {
+    final r = dueContact(at);
+    if (r == null ||
+        [
+          'id',
+          'kind',
+          'due',
+          'body',
+          'model_id',
+          'partner_id',
+          'session_id',
+          'period',
+        ].any((k) => r[k] != expected[k]) ||
+        text.trim().isEmpty) {
+      return null;
+    }
+    final now = at.millisecondsSinceEpoch;
+    // Negative turn identifiers keep initiated messages separate from user/assistant pairs.
+    _db.execute(
+      """INSERT INTO messages(session_id,turn_id,role,body,state,created)
+    SELECT ?,MIN(0,coalesce(min(turn_id),0))-1,'assistant',?,'complete',? FROM messages WHERE session_id=?""",
+      [r['session_id'], text, now, r['session_id']],
+    );
+    final message = _db.lastInsertRowId;
+    final reason =
+        '${contactLabels[r["kind"]]} · ${r["origin"]} · ${localLabel(r["due"] as int)}';
+    _db.execute(
+      'INSERT INTO contact_inbox(message_id,rule_id,kind,reason,occurrence,delivered) VALUES(?,?,?,?,?,?)',
+      [message, r['id'], r['kind'], reason, r['due'], now],
+    );
+    final days = r['period'] as int;
+    if (days == 0) {
+      _db.execute("UPDATE contact_rules SET state='sent' WHERE id=?", [
+        r['id'],
+      ]);
+    } else {
+      var next = DateTime.fromMillisecondsSinceEpoch(r['due'] as int);
+      do {
+        next = DateTime(
+          next.year,
+          next.month,
+          next.day + days,
+          next.hour,
+          next.minute,
+        );
+      } while (!next.isAfter(at));
+      _db.execute('UPDATE contact_rules SET due=? WHERE id=?', [
+        next.millisecondsSinceEpoch,
+        r['id'],
+      ]);
+    }
+    return {...r, 'message_id': message, 'text': text, 'reason': reason};
+  });
+  void snooze(int message, DateTime at) {
+    final row = _db
+        .select(
+          '''SELECT r.* FROM contact_rules r JOIN contact_inbox i ON i.rule_id=r.id WHERE i.message_id=?''',
+          [message],
+        )
+        .firstOrNull;
+    if (row == null) throw StateError('原提醒已删除。');
+    schedule(
+      row['partner_id'] as int,
+      row['session_id'] as int,
+      'remind',
+      row['body'] as String,
+      at.add(const Duration(minutes: 10)),
+      origin: '稍后提醒',
+    );
+    _db.execute('UPDATE contact_inbox SET seen=1 WHERE message_id=?', [
+      message,
+    ]);
+  }
+}
+
+String contactFallback(Record row) {
+  final text = row['body'];
+  return switch (row['kind']) {
+    'remind' => '到约好的时间了，提醒你一下。\n$text',
+    'follow' => '上次你提到「$text」，最近进展怎么样？',
+    'hello' => '$text',
+    'review' => '一起回顾一下吧。\n$text',
+    _ => text as String,
+  };
+}

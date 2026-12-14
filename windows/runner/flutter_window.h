@@ -6,6 +6,8 @@
 
 #include <memory>
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -23,6 +25,11 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  bool SetTray(bool enable);
+  bool keep_running_ = false;
+  bool tray_visible_ = false;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> notifications_;
+
   // The project to run.
   flutter::DartProject project_;
 

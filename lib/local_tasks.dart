@@ -24,6 +24,7 @@ class LocalTask {
   final Record resource;
   final int partner, model, revision;
   final stopped = Completer<void>();
+  bool _used = false;
   void cancel() {
     if (!stopped.isCompleted) stopped.complete();
   }
@@ -128,6 +129,8 @@ extension RealTasks on ToolRuntime {
     required void Function(String) report,
     Duration timeout = const Duration(seconds: 60),
   }) async {
+    if (task._used) throw const LocalFailure('本轮授权已经使用。');
+    task._used = true;
     if (_store._closed ||
         _db.select(
           "SELECT 1 FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.id=? AND m.role='assistant' AND m.state='streaming' AND s.partner_id=?",
@@ -199,7 +202,7 @@ extension RealTasks on ToolRuntime {
         ]);
         basis = '未获批准';
         final ok = await Future.any([
-          approve('$target${search ? "\\n查找 · $query" : ""}', stop.future),
+          approve('$target${search ? "\n查找 · $query" : ""}', stop.future),
           stop.future.then((_) => false),
         ]);
         check();
@@ -261,6 +264,26 @@ extension RealTasks on ToolRuntime {
             id,
           ],
         );
+        final cfg = _store.contactOptions;
+        if (cfg['enabled'] == 1 &&
+            cfg['task'] == 1 &&
+            !_store.silenced(task.partner) &&
+            (result == ToolResult.completed || result == ToolResult.failed)) {
+          final session = _db.select(
+            'SELECT session_id FROM messages WHERE id=?',
+            [message],
+          ).firstOrNull;
+          if (session != null) {
+            _store.schedule(
+              task.partner,
+              session['session_id'] as int,
+              'task',
+              '$name · ${result.title}',
+              DateTime.now(),
+              origin: '电脑任务 #$id',
+            );
+          }
+        }
       }
     }
   }

@@ -13,6 +13,7 @@ part 'local_tasks.dart';
 part 'insights.dart';
 part 'tool_runtime.dart';
 part 'outbox.dart';
+part 'proactive.dart';
 
 typedef Record = Map<String, Object?>;
 typedef Turn = ({int sessionId, int userId, int assistantId});
@@ -83,7 +84,7 @@ class Store {
   Store._(this.directory, this._db);
   final Directory directory;
   final Database _db;
-  static const _schemaVersion = 7;
+  static const _schemaVersion = 8;
 
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
@@ -125,6 +126,7 @@ class Store {
             db.execute(_outboxSchema);
           }
           if (version < 7) db.execute(_localSchema);
+          if (version < 8) db.execute(_proactiveSchema);
           db.execute('PRAGMA user_version = $_schemaVersion');
         });
       }
@@ -223,7 +225,7 @@ class Store {
     SELECT p.*, recent.body AS recent_text, recent.session_id AS recent_session FROM partner_profiles p
     LEFT JOIN messages recent ON recent.id = (
       SELECT m.id FROM messages m JOIN sessions s ON s.id = m.session_id
-      WHERE s.partner_id = p.id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1
+      WHERE s.partner_id = p.id AND (m.role='user' OR m.turn_id<0) ORDER BY m.id DESC LIMIT 1
     )
     ORDER BY COALESCE(recent.created, p.updated) DESC, p.id DESC
   ''');
@@ -427,7 +429,7 @@ class Store {
 
   List<Record> recentChats() => _db.select("""
     SELECT s.id,s.partner_id,p.name,MAX(m.created) AS last_activity,
-      (SELECT u.body FROM messages u WHERE u.session_id=s.id AND u.role='user' ORDER BY u.id LIMIT 1) AS title
+      (SELECT u.body FROM messages u WHERE u.session_id=s.id AND (u.role='user' OR u.turn_id<0) ORDER BY u.id LIMIT 1) AS title
     FROM sessions s JOIN partners p ON s.partner_id=p.id JOIN messages m ON m.session_id=s.id
     GROUP BY s.id ORDER BY last_activity DESC,s.id DESC LIMIT 50""");
   List<Record> sessions(int partnerId) => _db.select(
@@ -480,7 +482,7 @@ class Store {
   }) {
     final rows = _db.select(
       '''
-      SELECT m.*, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM messages m
+      SELECT m.*, (SELECT reason FROM contact_inbox WHERE message_id=m.id) AS proactive, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM messages m
       JOIN sessions s ON s.id = m.session_id
       LEFT JOIN messages original ON m.role = 'assistant' AND original.session_id = m.session_id
         AND original.turn_id = m.turn_id AND original.role = 'user'

@@ -61,6 +61,23 @@ void main() {
     }
   }
 
+  test('one-shot approval expires and cannot be replayed', () async {
+    final turn = db.beginTurn(partner, session, '查看目录');
+    final task = engine.selectTask(partner, grant)!;
+    Future<String> attempt() => engine.execute(
+      task,
+      turn.assistantId,
+      'list_files',
+      {'path': ''},
+      report: (_) {},
+      timeout: const Duration(milliseconds: 20),
+      approve: (_, stop) => stop.then((_) => true),
+    );
+    await expectLater(attempt(), throwsA(isA<LocalFailure>()));
+    expect(engine.runs().single['decision'], '已超时');
+    await expectLater(attempt(), throwsA(isA<LocalFailure>()));
+    expect(engine.runs(), hasLength(1));
+  });
   test('text access, citation, permission gates and revocation', () async {
     File(p.join(root.path, '周记.md')).writeAsStringSync('晴天\n去看海');
     File(p.join(root.path, 'private.txt'))
@@ -111,6 +128,17 @@ void main() {
     expect(engine.selectTask(partner, grant), isNull);
     expect(engine.runs().toString(), isNot(contains('晴天')));
   });
+  test(
+    'result can trigger a private task notice, with no tool output copied',
+    () async {
+      db.option('enabled', 1);
+      db.option('task', 1);
+      File(p.join(root.path, 'note.md')).writeAsStringSync('private note body');
+      await run('read_text', {'path': 'note.md'});
+      expect(db.rules.single['kind'], 'task');
+      expect(db.rules.single['body'], isNot(contains('private note body')));
+    },
+  );
   test('directory junction and replaced grant are not followed', () async {
     final outside = Directory(p.join(dir.path, 'other'))..createSync();
     File(p.join(outside.path, 'outside.md')).writeAsStringSync('outside');
