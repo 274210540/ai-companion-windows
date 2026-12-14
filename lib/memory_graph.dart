@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
-import 'dart:ui' as ui show Image, FragmentProgram, FragmentShader;
+import 'dart:ui' as ui show FragmentProgram, FragmentShader, Gradient;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -131,23 +131,40 @@ const _turn = 2 * math.pi;
 const _home = (yaw: .13, pitch: -.12, zoom: 1.0, pan: Offset.zero);
 
 class _Orbit {
-  _Orbit(this.index, this.radius, this.color, this.inclination, this.angle) {
+  _Orbit(this.index, this.radius, this.inclination, this.angle) {
     ring = List.generate(145, (step) => at(step * _turn / 144));
     anchor = at(const [2.67, .30, 2.92, .63, 3.80][index]);
   }
 
   final int index;
   final double radius, inclination, angle;
-  final Color color;
+  Color get color => app.orbitColors[index];
+  late final core = const [
+    Color(0xff8cf2e2),
+    Color(0xffffd5a1),
+    Color(0xff8ad4ff),
+    Color(0xffffb7d5),
+    Color(0xffcec4ff),
+  ][index];
+  late final deep = const [
+    Color(0xff12485b),
+    Color(0xff6e383c),
+    Color(0xff163675),
+    Color(0xff5e2854),
+    Color(0xff332b6b),
+  ][index];
+  late final rim = const [
+    Color(0xffd8fff8),
+    Color(0xfffff2dc),
+    Color(0xffe3f5ff),
+    Color(0xffffeaf3),
+    Color(0xfff0ecff),
+  ][index];
   late final globe = RadialGradient(
     center: const Alignment(-.46, -.55),
     radius: .9,
-    colors: [
-      Color.lerp(color, Colors.white, .74)!,
-      color,
-      Color.lerp(color, const Color(0xff171b35), .68)!,
-    ],
-    stops: const [0, .39, 1],
+    colors: [rim, core, deep, core],
+    stops: const [0, .28, .78, 1],
   ).createShader(const Rect.fromLTWH(-1, -1, 2, 2));
   late final glow = RadialGradient(
     colors: [color.withValues(alpha: .43), color.withValues(alpha: 0)],
@@ -175,11 +192,11 @@ class _Orbit {
 }
 
 final _orbits = [
-  _Orbit(0, 98, Color(0xff8adbc9), .81, -.29),
-  _Orbit(1, 142, Color(0xffe6c094), .98, .16),
-  _Orbit(2, 185, Color(0xff9ec8fc), .67, -.15),
-  _Orbit(3, 228, Color(0xfff0a8c9), .91, .25),
-  _Orbit(4, 269, app.lavender, .69, -.08),
+  _Orbit(0, 98, .81, -.29),
+  _Orbit(1, 142, .98, .16),
+  _Orbit(2, 185, .67, -.15),
+  _Orbit(3, 228, .91, .25),
+  _Orbit(4, 269, .69, -.08),
 ];
 
 class _Node {
@@ -359,9 +376,7 @@ class _Frame {
   static bool verticalControlsFor(Size size) =>
       size.height >= 128 && compactFor(size);
 
-  static Offset originFor(Size size) => size.center(
-    verticalControlsFor(size) ? const Offset(-19, 0) : Offset.zero,
-  );
+  static Offset originFor(Size size) => size.center(Offset.zero);
 
   // Shallow desktop panels need more horizontal scene area at the same camera depth.
   static Offset fitFor(Size size) => Offset(
@@ -561,24 +576,12 @@ class _MemoryGraphState extends State<MemoryGraph>
   }
 
   int? _batch;
-  final _textures = const AssetImage('assets/planets.png')
-      .resolve(ImageConfiguration.empty);
-  ImageInfo? _atlas;
+  bool _coreHovered = false;
   ui.FragmentShader? _surface;
-  late final _listener = ImageStreamListener((image, synchronous) {
-    _atlas?.dispose();
-    _surface?.setImageSampler(
-      0,
-      image.image,
-      filterQuality: FilterQuality.medium,
-    );
-    setState(() => _atlas = image);
-  });
 
   @override
   void initState() {
     super.initState();
-    _textures.addListener(_listener);
     _loadScene();
     _loadSurface();
   }
@@ -588,17 +591,9 @@ class _MemoryGraphState extends State<MemoryGraph>
       final program = await ui.FragmentProgram.fromAsset('shaders/planet.frag');
       if (!mounted) return;
       final shader = program.fragmentShader();
-      if (_atlas case final info?) {
-        shader.setImageSampler(
-          0,
-          info.image,
-          filterQuality: FilterQuality.medium,
-        );
-      }
       setState(() => _surface = shader);
     } catch (error) {
-      // The original atlas remains usable on devices without runtime shaders.
-      debugPrint('使用静态星球贴图：$error');
+      debugPrint('使用渐变星体：$error');
     }
   }
 
@@ -643,9 +638,7 @@ class _MemoryGraphState extends State<MemoryGraph>
   void dispose() {
     _clock?.removeListener(_advance);
     _seconds.dispose();
-    _textures.removeListener(_listener);
     _surface?.dispose();
-    _atlas?.dispose();
     if (_batch != null) {
       SchedulerBinding.instance.cancelFrameCallbackWithId(_batch!);
     }
@@ -823,8 +816,15 @@ class _MemoryGraphState extends State<MemoryGraph>
                           fit: StackFit.expand,
                           children: [
                             RepaintBoundary(
+                              child: CustomPaint(painter: _OrbitPainter(frame)),
+                            ),
+                            RepaintBoundary(
                               child: CustomPaint(
-                                painter: _OrbitPainter(frame, _atlas?.image),
+                                painter: _Halo(
+                                  frame.origin,
+                                  frame.avatarDiameter / 2,
+                                  _clock,
+                                ),
                               ),
                             ),
                             RepaintBoundary(
@@ -839,12 +839,7 @@ class _MemoryGraphState extends State<MemoryGraph>
                             _identity(frame),
                             RepaintBoundary(
                               child: CustomPaint(
-                                painter: _Planets(
-                                  frame,
-                                  _atlas?.image,
-                                  _surface,
-                                  _clock != null,
-                                ),
+                                painter: _Planets(frame, _surface),
                               ),
                             ),
                             for (final MapEntry(key: index, value: box)
@@ -882,61 +877,67 @@ class _MemoryGraphState extends State<MemoryGraph>
               Positioned(
                 top: 8,
                 right: _Frame.compactFor(size) ? 62 : 12,
-                child: IconButton(
-                  tooltip: widget.immersive ? '退出沉浸视图' : '展开记忆宇宙',
-                  onPressed: widget.onToggleView,
-                  style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xa6101a30),
-                  ),
-                  icon: Icon(
-                    widget.immersive
-                        ? LucideIcons.minimize
-                        : LucideIcons.maximize,
-                    color: app.ink,
+                child: app.GlassSurface(
+                  radius: 12,
+                  blur: 16,
+                  color: app.glassComposer,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: IconButton(
+                      tooltip: widget.immersive ? '退出沉浸视图' : '展开记忆宇宙',
+                      onPressed: widget.onToggleView,
+                      icon: Icon(
+                        widget.immersive
+                            ? LucideIcons.minimize
+                            : LucideIcons.maximize,
+                        color: app.ink,
+                      ),
+                    ),
                   ),
                 ),
               ),
             Positioned(
               bottom: 10,
               right: 12,
-              child: Material(
-                color: app.surface.withValues(alpha: .93),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: app.border),
-                ),
-                child: Flex(
-                  direction: _Frame.verticalControlsFor(size)
-                      ? Axis.vertical
-                      : Axis.horizontal,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (selected != null)
+              child: app.GlassSurface(
+                radius: 12,
+                blur: 16,
+                color: app.glassComposer,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Flex(
+                    direction: _Frame.verticalControlsFor(size)
+                        ? Axis.vertical
+                        : Axis.horizontal,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (selected != null)
+                        _control(
+                          size,
+                          '聚焦选中',
+                          LucideIcons.locate,
+                          () => _focus(selected, size),
+                        ),
                       _control(
                         size,
-                        '聚焦选中',
-                        LucideIcons.locate,
-                        () => _focus(selected, size),
+                        '缩小脑图',
+                        LucideIcons.minus,
+                        () => _magnify(.8, size, size.center(Offset.zero)),
                       ),
-                    _control(
-                      size,
-                      '缩小脑图',
-                      LucideIcons.minus,
-                      () => _magnify(.8, size, size.center(Offset.zero)),
-                    ),
-                    _control(
-                      size,
-                      '重置视角',
-                      LucideIcons.focus,
-                      () => _moveTo(_home),
-                    ),
-                    _control(
-                      size,
-                      '放大脑图',
-                      LucideIcons.plus,
-                      () => _magnify(1.25, size, size.center(Offset.zero)),
-                    ),
-                  ],
+                      _control(
+                        size,
+                        '重置视角',
+                        LucideIcons.focus,
+                        () => _moveTo(_home),
+                      ),
+                      _control(
+                        size,
+                        '放大脑图',
+                        LucideIcons.plus,
+                        () => _magnify(1.25, size, size.center(Offset.zero)),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -983,46 +984,72 @@ class _MemoryGraphState extends State<MemoryGraph>
       top: at.dy - diameter / 2,
       width: diameter,
       height: diameter,
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xfffff9e3), Color(0xffffdb98), Color(0xffd78757)],
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Color(0x55ffb972),
-              blurRadius: 22,
-              spreadRadius: 3,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _coreHovered = true),
+        onExit: (_) => setState(() => _coreHovered = false),
+        child: AnimatedScale(
+          duration: const Duration(milliseconds: 160),
+          scale: _coreHovered && _clock != null ? 1.04 : 1,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: app.moonRing,
+              boxShadow: [
+                BoxShadow(
+                  color: _coreHovered
+                      ? const Color(0x9a8cd8ff)
+                      : const Color(0x528cd8ff),
+                  blurRadius: 18,
+                ),
+              ],
             ),
-            BoxShadow(color: Color(0x88ffc77a), blurRadius: 8, spreadRadius: 1),
-          ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(1.2),
-          child: IconButton(
-            tooltip: '回到全景',
-            onPressed: _overview,
-            style: IconButton.styleFrom(
-              foregroundColor: app.ink,
-              backgroundColor: const Color(0xff151e3c),
-              shape: const CircleBorder(),
-              padding: const EdgeInsets.all(4),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            icon: ClipOval(
-              child: SizedBox.square(
-                dimension: diameter - 11,
-                child:
-                    widget.avatar ??
-                    Icon(
-                      LucideIcons.smile,
-                      size: diameter * .45,
-                      color: app.accent,
+            child: Padding(
+              padding: const EdgeInsets.all(1.4),
+              child: IconButton(
+                tooltip: '回到全景',
+                onPressed: _overview,
+                style: IconButton.styleFrom(
+                  foregroundColor: app.ink,
+                  backgroundColor: const Color(0xff151e3c),
+                  shape: const CircleBorder(),
+                  padding: const EdgeInsets.all(2.5),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: CustomPaint(
+                  foregroundPainter: const _CoreSheen(),
+                  child: ClipOval(
+                    child: SizedBox.square(
+                      dimension: diameter - 7.8,
+                      child: widget.avatar == null
+                          ? DecoratedBox(
+                              decoration: const BoxDecoration(
+                                gradient: RadialGradient(
+                                  center: Alignment(-.5, -.4),
+                                  radius: 1,
+                                  colors: [
+                                    Color(0xff528fc2),
+                                    Color(0xff3f397c),
+                                    Color(0xff101f42),
+                                  ],
+                                ),
+                              ),
+                              child: Center(
+                                child: Text(
+                                  widget.partnerName.characters.firstOrNull ??
+                                      '✦',
+                                  style: TextStyle(
+                                    fontSize: diameter * .39,
+                                    color: app.ink,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : FittedBox(fit: BoxFit.cover, child: widget.avatar),
                     ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1041,37 +1068,34 @@ class _MemoryGraphState extends State<MemoryGraph>
       child: Align(
         alignment: frame.compact ? Alignment.centerLeft : Alignment.center,
         child: IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xe910192e),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0x456479ae)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Flex(
-                direction: frame.compact ? Axis.horizontal : Axis.vertical,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      widget.partnerName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: app.ink,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+          child: app.GlassSurface(
+            radius: frame.compact ? 20 : 12,
+            blur: 12,
+            color: const Color(0xab071326),
+            edge: app.hairlineStrong,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Flex(
+              direction: frame.compact ? Axis.horizontal : Axis.vertical,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.partnerName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: app.ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (frame.compact) const SizedBox(width: 7),
-                  Text(
-                    '${_scene.nodes.length} 条记忆',
-                    style: const TextStyle(color: app.muted, fontSize: 11),
-                  ),
-                ],
-              ),
+                ),
+                if (frame.compact) const SizedBox(width: 7),
+                Text(
+                  '${_scene.nodes.length} 条记忆',
+                  style: const TextStyle(color: app.muted, fontSize: 11),
+                ),
+              ],
             ),
           ),
         ),
@@ -1088,13 +1112,24 @@ class _MemoryGraphState extends State<MemoryGraph>
           onPressed: () => _expand(orbit, size),
           style: OutlinedButton.styleFrom(
             foregroundColor: orbit.color,
-            backgroundColor: app.canvas,
+            backgroundColor: app.glassComposer,
+            shape: const StadiumBorder(),
             textStyle: Theme.of(context).textTheme.labelSmall
                 ?.copyWith(fontSize: 11, fontWeight: FontWeight.w600),
             padding: const EdgeInsets.symmetric(horizontal: 5),
-            side: BorderSide(color: orbit.color.withValues(alpha: .68)),
+            side: BorderSide(color: orbit.color.withValues(alpha: .34)),
           ),
-          child: Text('${orbit.title}  ${_scene.counts[orbit.index]}'),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                app.starDot(orbit.color, size: 5),
+                const SizedBox(width: 5),
+                Text('${orbit.title}  ${_scene.counts[orbit.index]}'),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1102,13 +1137,11 @@ class _MemoryGraphState extends State<MemoryGraph>
 }
 
 class _OrbitPainter extends CustomPainter {
-  const _OrbitPainter(this.frame, this.atlas);
-  final ui.Image? atlas;
+  const _OrbitPainter(this.frame);
   final _Frame frame;
 
   @override
   bool shouldRepaint(_OrbitPainter old) =>
-      old.atlas != atlas ||
       old.frame.view != frame.view ||
       old.frame.size != frame.size ||
       old.frame.scene != frame.scene ||
@@ -1139,12 +1172,20 @@ class _OrbitPainter extends CustomPainter {
         previousDepth = project.depth;
       }
       stroke
-        ..color = orbit.color.withValues(alpha: occupied ? .33 : .08)
-        ..strokeWidth = .75;
+        ..color = orbit.color.withValues(alpha: occupied ? .16 : .06)
+        ..strokeWidth = .7;
       canvas.drawPath(rear, stroke);
+      if (occupied) {
+        canvas.drawPath(
+          front,
+          stroke
+            ..color = orbit.color.withValues(alpha: .08)
+            ..strokeWidth = 2.6,
+        );
+      }
       stroke
-        ..color = orbit.color.withValues(alpha: occupied ? .62 : .13)
-        ..strokeWidth = .95;
+        ..color = orbit.color.withValues(alpha: occupied ? .42 : .09)
+        ..strokeWidth = .9;
       canvas.drawPath(front, stroke);
       if (frame.clusters[orbit.index] case final cluster?) {
         final anchor = frame.screen(orbit.anchor);
@@ -1153,37 +1194,125 @@ class _OrbitPainter extends CustomPainter {
         }
       }
     }
-    _sunlight(canvas);
   }
+}
 
-  static final _corona = const RadialGradient(
-    colors: [
-      Color(0xaaffd395),
-      Color(0x76ffc99e),
-      Color(0x27db92d6),
-      Color(0x006866e1),
-    ],
-    stops: [0, .20, .52, 1],
-  ).createShader(const Rect.fromLTWH(-1, -1, 2, 2));
+void _glint(Canvas canvas, Offset at, double r, Color color) {
+  final path = Path()
+    ..moveTo(0, -r)
+    ..quadraticBezierTo(0, 0, r * .78, 0)
+    ..quadraticBezierTo(0, 0, 0, r)
+    ..quadraticBezierTo(0, 0, -r * .78, 0)
+    ..quadraticBezierTo(0, 0, 0, -r);
+  canvas.drawPath(path.shift(at), Paint()..color = color);
+}
 
-  void _sunlight(Canvas canvas) {
-    final radius = frame.avatarDiameter * .537;
+// Only the halo ticks when the graph is empty or entirely clustered.
+class _Halo extends CustomPainter {
+  _Halo(this.at, this.r, this.clock) : super(repaint: clock);
+  final Offset at;
+  final double r;
+  final ValueListenable<double>? clock;
+  static const _cold = RadialGradient(
+    colors: [Color(0x385ac4ff), Color(0x005ac4ff)],
+  );
+  static const _warm = RadialGradient(
+    colors: [Color(0x57ffe8c8), Color(0x297fd8ff), Color(0x007fd8ff)],
+    stops: [.35, .67, 1],
+  );
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = clock?.value ?? 0;
+    final pulse = 1 + .07 * math.sin(t * _turn / 8);
     canvas.save();
-    canvas.translate(frame.origin.dx, frame.origin.dy);
-    canvas.scale(radius * 4.2);
-    canvas.drawCircle(Offset.zero, 1, Paint()..shader = _corona);
-    canvas.restore();
-    if (atlas case final image?) {
-      canvas.drawImageRect(
-        image,
-        const Rect.fromLTWH(1040, 528, 451, 451),
-        Rect.fromCircle(center: frame.origin, radius: radius),
-        Paint()
-          ..blendMode = BlendMode.screen
-          ..filterQuality = FilterQuality.medium,
+    canvas.translate(at.dx, at.dy);
+    for (final (gradient, radius) in [
+      (_cold, r * 4.4 * pulse),
+      (_warm, r * 2.1 * pulse),
+    ]) {
+      final rect = Rect.fromCircle(center: Offset.zero, radius: radius);
+      canvas.drawOval(rect, Paint()..shader = gradient.createShader(rect));
+    }
+    final track = Rect.fromCircle(center: Offset.zero, radius: r * 1.36);
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .75
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0x968cd8ff), Color(0x27f8fcff), Color(0x878cd8ff)],
+      ).createShader(track);
+    canvas.drawCircle(Offset.zero, r * 1.16, stroke);
+    canvas.drawOval(track, stroke..strokeWidth = .55);
+    for (var i = 0; i < 4; i++) {
+      _glint(
+        canvas,
+        Offset.fromDirection((i + .5) * math.pi / 2 - t * _turn / 90, r * 1.36),
+        i.isEven ? 4 : 2.6,
+        i.isEven ? app.warmGold : app.ink,
       );
     }
+    canvas.rotate(-math.pi / 10);
+    final ellipse = Rect.fromLTRB(-1.65 * r, -.42 * r, 1.65 * r, .42 * r);
+    canvas.drawOval(
+      ellipse,
+      stroke
+        ..strokeWidth = 1.1
+        ..shader = const SweepGradient(
+          colors: [
+            Color(0x9bffe3bb),
+            Color(0x258cd8ff),
+            Color(0xb78cd8ff),
+            Color(0x15ffe3bb),
+            Color(0x9bffe3bb),
+          ],
+        ).createShader(ellipse),
+    );
+    canvas.restore();
   }
+
+  @override
+  bool shouldRepaint(_Halo old) =>
+      old.at != at || old.r != r || old.clock != clock;
+}
+
+class _CoreSheen extends CustomPainter {
+  const _CoreSheen();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final disc = Offset.zero & size;
+    canvas.drawOval(
+      disc,
+      Paint()
+        ..shader = const RadialGradient(
+          center: Alignment(-.34, -.72),
+          radius: .68,
+          colors: [Color(0x3cffffff), Color(0x00ffffff)],
+        ).createShader(disc),
+    );
+    canvas.save();
+    canvas.clipPath(Path()..addOval(disc));
+    canvas.translate(disc.center.dx, disc.center.dy);
+    canvas.rotate(-math.pi / 10);
+    canvas.drawArc(
+      Rect.fromCenter(
+        center: Offset(0, size.height * .12),
+        width: size.width * 1.65,
+        height: size.height * .57,
+      ),
+      0,
+      math.pi,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .8
+        ..color = const Color(0x4effeac7),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_CoreSheen old) => false;
 }
 
 class _GraphPainter extends CustomPainter {
@@ -1226,10 +1355,19 @@ class _GraphPainter extends CustomPainter {
       }
       stroke
         ..color = app.lavender.withValues(
-          alpha: emphasized ? .89 : (active == null ? .18 : .08),
+          alpha: emphasized ? 1 : (active == null ? .18 : .08),
         )
-        ..strokeWidth = emphasized ? 1.65 : .7;
+        ..strokeWidth = emphasized ? 1.4 : .7;
+      if (emphasized) {
+        stroke.shader = ui.Gradient.linear(
+          a.center,
+          b.center,
+          const [app.lavender, app.accent, Color(0xb69ce6ff)],
+          const [0, .5, 1],
+        );
+      }
       canvas.drawPath(path, stroke);
+      stroke.shader = null;
     }
   }
 
@@ -1317,7 +1455,7 @@ class _GraphPainter extends CustomPainter {
       }
       used.add(rect.inflate(3));
       final surface = RRect.fromRectAndRadius(rect, const Radius.circular(7));
-      canvas.drawRRect(surface, Paint()..color = const Color(0xcc0c1527));
+      canvas.drawRRect(surface, Paint()..color = const Color(0xcc071326));
       canvas.drawRRect(
         surface,
         Paint()
@@ -1369,27 +1507,12 @@ class _GraphPainter extends CustomPainter {
 }
 
 class _Planets extends CustomPainter {
-  // Source rectangles correspond to the five orbiting planets in the 1536 × 1024 atlas.
-  static const _discs = [
-    Rect.fromLTWH(32, 29, 442, 442),
-    Rect.fromLTWH(541, 27, 446, 446),
-    Rect.fromLTWH(1053, 27, 445, 445),
-    Rect.fromLTWH(31, 531, 441, 447),
-    Rect.fromLTWH(533, 530, 447, 447),
-  ];
-
-  const _Planets(this.frame, this.atlas, this.surface, this.animate);
+  const _Planets(this.frame, this.surface);
   final _Frame frame;
-  final ui.Image? atlas;
   final ui.FragmentShader? surface;
-  final bool animate;
-
   @override
   bool shouldRepaint(_Planets old) =>
-      old.frame != frame ||
-      old.surface != surface ||
-      old.atlas != atlas ||
-      old.animate != animate;
+      old.frame != frame || old.surface != surface;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1426,13 +1549,21 @@ class _Planets extends CustomPainter {
     void rings(double start) {
       canvas.save();
       canvas.rotate(tilt);
+      stroke.shader = SweepGradient(
+        colors: [
+          node.orbit.core,
+          node.orbit.rim,
+          color.withValues(alpha: .24),
+          node.orbit.core,
+        ],
+      ).createShader(const Rect.fromLTRB(-1.6, -.52, 1.6, .52));
       for (final (width, weight, alpha) in const [
-        (1.42, .16, .60),
-        (1.57, .045, .92),
-        (1.69, .065, .60),
+        (1.48, .19, .24),
+        (1.54, .085, .48),
+        (1.64, .035, .94),
       ]) {
         stroke
-          ..color = Color.lerp(color, app.ink, .52)!.withValues(alpha: alpha)
+          ..color = Colors.white.withValues(alpha: alpha)
           ..strokeWidth = weight;
         canvas.drawArc(
           Rect.fromLTRB(-width, -width * .31, width, width * .31),
@@ -1442,87 +1573,116 @@ class _Planets extends CustomPainter {
           stroke,
         );
       }
+      stroke.shader = null;
+      for (var i = 0; i < 5; i++) {
+        final a = .2 + i * 1.25;
+        if ((a < math.pi) == (start == 0)) {
+          canvas.drawCircle(
+            Offset(1.57 * math.cos(a), .48 * math.sin(a)),
+            .044,
+            fill..color = node.orbit.rim,
+          );
+        }
+      }
       canvas.restore();
     }
 
     if (node.pinned) rings(math.pi);
     const disc = Rect.fromLTWH(-1, -1, 2, 2);
-    final image = atlas;
-    if (node.pending || image == null) {
+    if (node.pending || surface == null || radius < 7) {
       canvas.drawCircle(
         Offset.zero,
         1,
         fill
           ..shader = node.orbit.globe
           ..color = Colors.white.withValues(
-            alpha: node.pending ? .32 : opacity,
+            alpha: node.pending ? .29 : opacity,
           ),
       );
+      fill.shader = null;
+      canvas.drawArc(
+        disc.deflate(.13),
+        3.7,
+        .96,
+        false,
+        stroke
+          ..strokeWidth = .8 / radius
+          ..color = node.orbit.rim.withValues(alpha: .68),
+      );
+      if (node.pending) _glint(canvas, Offset.zero, .47, node.orbit.rim);
     } else {
-      canvas.save();
-      // Turn the lit hemisphere toward this partner's central star.
-      canvas.rotate((frame.origin - center).direction + math.pi * .75);
-      canvas.clipPath(Path()..addOval(disc));
-      final source = _discs[node.orbit.index];
-      final shader = surface;
-      if (shader != null && animate && radius >= 7) {
-        final seconds = frame.seconds;
-        final period = 54 + node.id % 7 * 7;
+      final dir = (frame.origin - center).direction;
+      final period = 54 + node.id % 7 * 7;
+      final shader = surface!;
+      shader
+        ..setFloat(0, _turn * (frame.seconds % period) / period)
+        ..setFloat(1, node._phase)
+        ..setFloat(2, opacity)
+        ..setFloat(3, emphasized ? 1 : 0)
+        ..setFloat(4, math.cos(dir))
+        ..setFloat(5, math.sin(dir));
+      var index = 6;
+      for (final tint in [node.orbit.core, node.orbit.deep, node.orbit.rim]) {
         shader
-          ..setFloat(0, source.center.dx / image.width)
-          ..setFloat(1, source.center.dy / image.height)
-          ..setFloat(2, source.width * .46 / image.width)
-          ..setFloat(3, source.height * .46 / image.height)
-          ..setFloat(4, _turn * (seconds % period) / period)
-          ..setFloat(5, opacity);
-        canvas.drawRect(
-          disc,
-          fill
-            ..shader = shader
-            ..color = Colors.white,
-        );
-        fill.shader = null;
-      } else {
-        canvas.drawImageRect(
-          image,
-          source,
-          disc,
-          fill
-            ..filterQuality = FilterQuality.medium
-            ..color = Colors.white.withValues(alpha: opacity),
-        );
+          ..setFloat(index++, tint.r)
+          ..setFloat(index++, tint.g)
+          ..setFloat(index++, tint.b);
       }
-      canvas.restore();
-      stroke
-        ..strokeWidth = .75 / radius
-        ..color = color.withValues(alpha: .5);
-      canvas.drawCircle(Offset.zero, 1, stroke);
+      canvas.drawRect(
+        disc,
+        fill
+          ..shader = shader
+          ..color = Colors.white,
+      );
+      fill.shader = null;
     }
     if (node.pinned) rings(0);
     canvas.restore();
-    fill.shader = null;
     if (node.pending) {
       stroke
-        ..color = color
-        ..strokeWidth = 1.6;
+        ..color = color.withValues(alpha: .72)
+        ..strokeWidth = .9;
       final ring = Rect.fromCircle(center: center, radius: radius);
-      for (var segment = 0; segment < 10; segment++) {
-        canvas.drawArc(ring, segment * _turn / 10, .35, false, stroke);
+      for (var i = 0; i < 18; i++) {
+        canvas.drawArc(ring, i * _turn / 18, .17, false, stroke);
       }
     }
     if (node.shared != null) {
-      final source = center + Offset(radius + 3, -radius - 1);
-      stroke
-        ..color = app.lavender
-        ..strokeWidth = 1.1;
-      canvas.drawCircle(source, 2.25, stroke);
-      canvas.drawCircle(source + const Offset(3, -1.5), 2.25, stroke);
+      final moon = center + Offset.fromDirection(-.78, radius + 6);
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius + 6),
+        -1.42,
+        1.18,
+        false,
+        stroke
+          ..color = app.lavender.withValues(alpha: .65)
+          ..strokeWidth = .8,
+      );
+      canvas.drawCircle(moon, 4.6, fill..color = const Color(0x4ac7bfff));
+      canvas.drawCircle(moon, 2.4, fill..color = app.lavender);
     }
-    if (emphasized) {
+    if (selected || hovered) {
+      final ring = Rect.fromCircle(center: center, radius: radius + 5);
       stroke
-        ..color = selected || hovered ? app.ink : color
-        ..strokeWidth = selected ? 1.7 : 1;
-      canvas.drawCircle(center, radius + (selected ? 4 : 3), stroke);
+        ..color = app.ink
+        ..strokeWidth = 1.25;
+      for (var i = 0; i < 4; i++) {
+        final angle = i * _turn / 4;
+        canvas.drawArc(ring, angle - .28, .56, false, stroke);
+        canvas.drawLine(
+          center + Offset.fromDirection(angle, radius + 5),
+          center + Offset.fromDirection(angle, radius + 8),
+          stroke,
+        );
+      }
+    } else if (emphasized) {
+      canvas.drawCircle(
+        center,
+        radius + 3,
+        stroke
+          ..color = color.withValues(alpha: .7)
+          ..strokeWidth = .9,
+      );
     }
   }
 }

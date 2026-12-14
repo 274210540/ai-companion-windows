@@ -186,11 +186,7 @@ class _SystemSettingsState extends State<SystemSettings> {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
       margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: rail,
-        border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      decoration: glassCard(),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -282,24 +278,39 @@ class _SystemSettingsState extends State<SystemSettings> {
             return wide
                 ? Padding(
                     padding: const EdgeInsets.only(bottom: 6),
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      selected: selected,
-                      selectedTileColor: leaf,
-                      leading: Icon(icon, size: 19),
-                      title: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: selected ? accent : ink,
+                    child: navHighlight(
+                      selected,
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
                         ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: selected
+                              ? const BorderSide(color: hairlineStrong)
+                              : BorderSide.none,
+                        ),
+                        selected: selected,
+                        selectedTileColor: leaf,
+                        leading: Icon(
+                          icon,
+                          size: 18,
+                          color: selected ? accent : muted,
+                          shadows: selected
+                              ? const [
+                                  Shadow(color: accentDeep, blurRadius: 10),
+                                ]
+                              : null,
+                        ),
+                        title: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: selected ? accent : ink,
+                          ),
+                        ),
+                        onTap: select,
                       ),
-                      onTap: select,
                     ),
                   )
                 : ChoiceChip(
@@ -338,7 +349,7 @@ class _SystemSettingsState extends State<SystemSettings> {
                             image: starfall,
                             fit: BoxFit.cover,
                             alignment: Alignment(.2, -.25),
-                            opacity: .42,
+                            opacity: .54,
                           ),
                           color: canvas,
                           border: Border.all(color: border),
@@ -436,8 +447,11 @@ class _SystemSettingsState extends State<SystemSettings> {
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: Material(
-                              color: rail,
-                              borderRadius: BorderRadius.circular(14),
+                              color: cardGlass,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: const BorderSide(color: hairline),
+                              ),
                               child: ListTile(
                                 onTap: () => _edit(p),
                                 leading: Icon(

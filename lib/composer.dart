@@ -83,18 +83,15 @@ class Composer extends StatelessWidget {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: chatWidth),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xf10b1e39),
-                border: Border.all(color: const Color(0xaa5185ad)),
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x55030919),
-                    offset: Offset(0, 8),
-                    blurRadius: 28,
-                  ),
-                ],
+            child: ListenableBuilder(
+              listenable: focus,
+              builder: (context, child) => GlassSurface(
+                radius: 20,
+                blur: 22,
+                color: glassComposer,
+                focus: focus.hasFocus,
+                edge: hairlineStrong,
+                child: child!,
               ),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(13, 9, 12, 10),
@@ -206,6 +203,12 @@ class Composer extends StatelessWidget {
                             color: muted,
                           ),
                         ),
+                        Container(
+                          height: 16,
+                          width: 1,
+                          color: hairlineStrong,
+                          margin: const EdgeInsets.symmetric(horizontal: 4),
+                        ),
                         PopupMenuButton<String>(
                           tooltip: '工具与输入',
                           icon: const Icon(
@@ -278,19 +281,25 @@ class Composer extends StatelessWidget {
                           },
                         ),
                         if (pending > 0)
-                          Flexible(
-                            child: TextButton.icon(
-                              onPressed: openQueue,
-                              icon: Icon(
-                                paused
-                                    ? LucideIcons.pause
-                                    : LucideIcons.listOrdered,
-                                size: 16,
-                              ),
-                              label: Text(
-                                '${paused ? "已暂停" : "队列"} $pending',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                style: microPillStyle(
+                                  color: paused ? warmGold : accent,
+                                ),
+                                onPressed: openQueue,
+                                icon: Icon(
+                                  paused
+                                      ? LucideIcons.pause
+                                      : LucideIcons.listOrdered,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  '${paused ? "已暂停" : "队列"} $pending',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ),
                           )
@@ -304,7 +313,7 @@ class Composer extends StatelessWidget {
                               color: muted,
                             ),
                           ),
-                        const Spacer(),
+                        if (pending == 0) const Spacer(),
                         if (!compact && pending == 0)
                           const Padding(
                             padding: EdgeInsets.only(right: 14),
@@ -312,12 +321,14 @@ class Composer extends StatelessWidget {
                           ),
                         if (online)
                           OutlinedButton.icon(
+                            style: dangerStyle,
                             onPressed: cancel,
                             icon: const Icon(LucideIcons.square, size: 15),
                             label: const Text('取消'),
                           )
                         else
                           FilledButton.icon(
+                            style: primaryPill,
                             onPressed: preparing ? null : send,
                             icon: const Icon(LucideIcons.arrowUp, size: 17),
                             label: Text(preparing ? '准备中' : '发送'),
@@ -354,7 +365,7 @@ Widget messageContent(String text) {
             ? const TextStyle(
                 fontFamily: 'Consolas',
                 color: accent,
-                backgroundColor: canvas,
+                backgroundColor: Color(0xa6040d1e),
               )
             : m[5] != null
             ? const TextStyle(fontStyle: FontStyle.italic)

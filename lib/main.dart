@@ -942,6 +942,37 @@ class _DesktopState extends State<_Desktop> {
         return;
       }
     }
+    if (retry == null &&
+        task == null &&
+        view == null &&
+        memoryInstruction(input) != null) {
+      try {
+        final scope = _folder?.active(_store.tools, partner, session) == true
+            ? _folder
+            : null;
+        _store.writeMemoryTurn(
+          partner,
+          session,
+          input,
+          queuedId: queued?['id'] as int?,
+          activeDirectory: scope?.root,
+          entries: scope?.names ?? const [],
+        );
+        if (queued == null) {
+          _input.clear();
+          _drafts.remove(session);
+          _files.remove(session);
+          _saveDraft(session, '');
+        }
+        setState(() {});
+        if (_sessionId == session) _bottom();
+        scheduleMicrotask(() => _drain(partner, session));
+      } catch (_) {
+        _notice('记忆写入失败，消息已保留。');
+        if (queued != null) _store.pause(session, true);
+      }
+      return;
+    }
     final modelId = row['model_id'] as int?;
     final model = modelId == null ? null : _store.model(modelId);
     if (model == null) {
@@ -1122,8 +1153,7 @@ class _DesktopState extends State<_Desktop> {
           queued == null &&
           retry == null &&
           !_hidden &&
-          _sessionId == session &&
-          _store.tools.enabled) {
+          _sessionId == session) {
         final automatic = AutoTools(
           _store,
           partner,
@@ -1212,7 +1242,6 @@ class _DesktopState extends State<_Desktop> {
         _store.partner(partner) != null &&
         _store.analysisRevision(partner) == live.revision;
     try {
-      await Future<void>.delayed(Duration.zero);
       if (!valid()) return;
       _store.learn(partner, live.turn);
       if (_partnerId == partner) setState(() {});
@@ -1437,12 +1466,29 @@ class _DesktopState extends State<_Desktop> {
       Positioned(
         top: 20,
         right: 24,
-        child: OutlinedButton.icon(
-          onPressed: _settings,
-          icon: const Icon(LucideIcons.settings, size: 18),
-          label: _store.unread == 0
-              ? const Text('系统设置')
-              : Text('系统设置 · ${_store.unread} 条未读'),
+        child: GlassSurface(
+          radius: 25,
+          blur: 12,
+          color: glassComposer,
+          child: Material(
+            type: MaterialType.transparency,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                shape: const StadiumBorder(),
+                side: BorderSide.none,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                backgroundColor: Colors.transparent,
+                foregroundColor: _store.unread > 0 ? warmGold : ink,
+              ),
+              onPressed: _settings,
+              icon: _store.unread > 0
+                  ? starDot(warmGold)
+                  : const Icon(LucideIcons.settings, size: 18),
+              label: _store.unread == 0
+                  ? const Text('系统设置')
+                  : Text('系统设置 · ${_store.unread} 条未读'),
+            ),
+          ),
         ),
       ),
       if (recent == null || narrow)
@@ -1487,7 +1533,10 @@ class _DesktopState extends State<_Desktop> {
                     fontSize: narrow ? 29 : 38,
                     fontWeight: FontWeight.w600,
                     letterSpacing: 1,
-                    shadows: const [Shadow(color: canvas, blurRadius: 16)],
+                    shadows: const [
+                      Shadow(color: canvas, blurRadius: 18),
+                      Shadow(color: Color(0x4467caff), blurRadius: 32),
+                    ],
                     height: 1.4,
                   ),
                 ),
@@ -1507,13 +1556,17 @@ class _DesktopState extends State<_Desktop> {
                 ),
                 const SizedBox(height: 29),
                 FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    shape: const StadiumBorder(),
-                    textStyle: Theme.of(context).textTheme.labelLarge
-                        ?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 25,
-                      vertical: 17,
+                  style: primaryPill.copyWith(
+                    minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+                    padding: const WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 26),
+                    ),
+                    textStyle: const WidgetStatePropertyAll(
+                      TextStyle(
+                        fontFamily: 'Microsoft YaHei UI',
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
                     ),
                   ),
                   onPressed: recent == null
@@ -1567,50 +1620,52 @@ class _DesktopState extends State<_Desktop> {
     openAccess: () => _permissions(partner['id'] as int),
   );
 
-  Widget _miniRail(Record? partner) => Material(
-    color: const Color(0xe008172f),
-    child: Column(
-      children: [
-        const SizedBox(height: 14),
-        IconButton(
-          tooltip: '展开导航',
-          onPressed: () => setState(() => _folded = false),
-          icon: const Icon(LucideIcons.panelLeft),
-        ),
-        const Divider(height: 30, indent: 12, endIndent: 12),
-        Expanded(
-          child: ListView(
-            children: [
-              IconButton(
-                tooltip: '首页',
-                onPressed: () => _switch(null, null),
-                icon: const Icon(LucideIcons.house),
-              ),
-              IconButton(
-                tooltip: '创建伙伴',
-                onPressed: () => _partnerForm(),
-                icon: const Icon(LucideIcons.userRoundPlus),
-              ),
-              for (final p in _store.partners())
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: IconButton(
-                    tooltip: p['name'] as String,
-                    onPressed: () => _openPartner(p['id'] as int),
-                    icon: PartnerAvatar(_store, p, size: 34),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (partner != null)
+  Widget _miniRail(Record? partner) => GlassSurface(
+    child: Material(
+      type: MaterialType.transparency,
+      child: Column(
+        children: [
+          const SizedBox(height: 14),
           IconButton(
-            tooltip: '系统设置',
-            onPressed: _settings,
-            icon: const Icon(LucideIcons.settings),
+            tooltip: '展开导航',
+            onPressed: () => setState(() => _folded = false),
+            icon: const Icon(LucideIcons.panelLeft),
           ),
-        const SizedBox(height: 16),
-      ],
+          const Divider(height: 30, indent: 12, endIndent: 12),
+          Expanded(
+            child: ListView(
+              children: [
+                IconButton(
+                  tooltip: '首页',
+                  onPressed: () => _switch(null, null),
+                  icon: const Icon(LucideIcons.house),
+                ),
+                IconButton(
+                  tooltip: '创建伙伴',
+                  onPressed: () => _partnerForm(),
+                  icon: const Icon(LucideIcons.userRoundPlus),
+                ),
+                for (final p in _store.partners())
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: IconButton(
+                      tooltip: p['name'] as String,
+                      onPressed: () => _openPartner(p['id'] as int),
+                      icon: PartnerAvatar(_store, p, size: 34),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (partner != null)
+            IconButton(
+              tooltip: '系统设置',
+              onPressed: _settings,
+              icon: const Icon(LucideIcons.settings),
+            ),
+          const SizedBox(height: 16),
+        ],
+      ),
     ),
   );
 
@@ -1635,289 +1690,330 @@ class _DesktopState extends State<_Desktop> {
       fontSize: 13,
       color: muted,
     );
-    return Material(
-      color: drawer ? rail : const Color(0xbf06142b),
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 10, 14),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: partner == null
-                              ? null
-                              : () => choose(() => _switch(null, null)),
-                          child: const CompanionBrand(),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (!drawer)
-                    IconButton(
-                      tooltip: '收起导航',
-                      onPressed: () => setState(() => _folded = true),
-                      icon: const Icon(LucideIcons.panelLeft, size: 18),
-                    ),
-                  IconButton.filledTonal(
-                    tooltip: '创建伙伴',
-                    onPressed: () => choose(() => _partnerForm()),
-                    icon: const Icon(LucideIcons.userRoundPlus, size: 19),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(13, 0, 13, 10),
-              child: Row(
-                children: [
-                  for (final tab in [
-                    (false, '伙伴', LucideIcons.users),
-                    (true, '最近', LucideIcons.history),
-                  ])
-                    Expanded(
-                      child: TextButton.icon(
-                        onPressed: () => setState(() {
-                          _recentOnly = tab.$1;
-                          _filter = '';
-                          _finding = false;
-                        }),
-                        style: TextButton.styleFrom(
-                          backgroundColor: _recentOnly == tab.$1
-                              ? leaf
-                              : Colors.transparent,
-                          foregroundColor: _recentOnly == tab.$1
-                              ? accent
-                              : muted,
-                          padding: EdgeInsets.zero,
-                        ),
-                        icon: Icon(tab.$3, size: 15),
-                        label: Text(
-                          tab.$2,
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                      ),
-                    ),
-                  IconButton(
-                    tooltip: '查找伙伴',
-                    onPressed: () => setState(() {
-                      _finding = !_finding;
-                      _filter = '';
-                      _recentOnly = false;
-                    }),
-                    icon: Icon(
-                      _finding ? LucideIcons.x : LucideIcons.search,
-                      size: 17,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_finding)
+    return GlassSurface(
+      color: drawer ? rail : glassRail,
+      child: Material(
+        type: MaterialType.transparency,
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                child: TextField(
-                  autofocus: true,
-                  onChanged: (v) => setState(() => _filter = v),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: '输入伙伴名字',
-                  ),
+                padding: const EdgeInsets.fromLTRB(16, 16, 10, 14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: partner == null
+                                ? null
+                                : () => choose(() => _switch(null, null)),
+                            child: const CompanionBrand(),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (!drawer)
+                      IconButton(
+                        tooltip: '收起导航',
+                        onPressed: () => setState(() => _folded = true),
+                        icon: const Icon(LucideIcons.panelLeft, size: 18),
+                      ),
+                    IconButton(
+                      style: IconButton.styleFrom(
+                        backgroundColor: glassSelected,
+                        foregroundColor: accent,
+                      ),
+                      tooltip: '创建伙伴',
+                      onPressed: () => choose(() => _partnerForm()),
+                      icon: const Icon(LucideIcons.userRoundPlus, size: 19),
+                    ),
+                  ],
                 ),
               ),
-            Expanded(
-              child: ListView(
-                key: ValueKey(_recentOnly),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                children: [
-                  if (_recentOnly) ...[
-                    for (final item in _store.recentChats())
-                      ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                        ),
-                        leading: const Icon(
-                          LucideIcons.messageCircle,
-                          size: 17,
-                          color: accent,
-                        ),
-                        title: Text(
-                          item['title'] as String? ?? '新会话',
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                        ),
-                        subtitle: Text(
-                          '${item["name"]} · ${displayTime(item["last_activity"] as int)}',
-                          style: caption,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () => choose(
-                          () => _switch(
-                            item['partner_id'] as int,
-                            item['id'] as int,
-                          ),
-                        ),
-                      ),
-                  ] else ...[
-                    if (filtered.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: Text('没有匹配的伙伴', style: caption),
-                      ),
-                    for (final row in filtered)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                          ),
-                          selected: row['id'] == _partnerId,
-                          selectedTileColor: const Color(0xcf153c64),
-                          selectedColor: accent,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: row['id'] == _partnerId
-                                ? const BorderSide(color: Color(0x555f83b9))
-                                : BorderSide.none,
-                          ),
-                          leading: PartnerAvatar(_store, row, size: 38),
-                          title: Text(
-                            row['name'] as String,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          subtitle: Text(
-                            (row['recent_text'] as String?)?.replaceAll(
-                                  RegExp(r'\s+'),
-                                  ' ',
-                                ) ??
-                                '暂无对话',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: caption,
-                          ),
-                          onTap: () =>
-                              choose(() => _openPartner(row['id'] as int)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(13, 0, 13, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: segmentTrack(
+                        Row(
+                          children: [
+                            for (final tab in [
+                              (false, '伙伴', LucideIcons.users),
+                              (true, '最近', LucideIcons.history),
+                            ])
+                              Expanded(
+                                child: TextButton.icon(
+                                  onPressed: () => setState(() {
+                                    _recentOnly = tab.$1;
+                                    _filter = '';
+                                    _finding = false;
+                                  }),
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: _recentOnly == tab.$1
+                                        ? leaf
+                                        : Colors.transparent,
+                                    foregroundColor: _recentOnly == tab.$1
+                                        ? accent
+                                        : muted,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    minimumSize: const Size(0, 30),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                  icon: Icon(tab.$3, size: 15),
+                                  label: Text(
+                                    tab.$2,
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                    if (partner != null) ...[
-                      const Padding(
-                        padding: EdgeInsets.only(top: 14, bottom: 4),
-                        child: Divider(height: 1),
+                    ),
+                    IconButton(
+                      isSelected: _finding,
+                      tooltip: '查找伙伴',
+                      onPressed: () => setState(() {
+                        _finding = !_finding;
+                        _filter = '';
+                        _recentOnly = false;
+                      }),
+                      icon: Icon(
+                        _finding ? LucideIcons.x : LucideIcons.search,
+                        size: 17,
                       ),
-                      Row(
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.only(left: 9),
-                            child: Text('会话', style: section),
-                          ),
-                          const Spacer(),
-                          IconButton(
-                            tooltip: '新建会话',
-                            onPressed: () =>
-                                choose(() => _newSession(partner['id'] as int)),
-                            icon: const Icon(
-                              LucideIcons.messageSquarePlus,
-                              size: 18,
-                            ),
-                          ),
-                        ],
-                      ),
-                      for (final row in sessions)
+                    ),
+                  ],
+                ),
+              ),
+              if (_finding)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                  child: TextField(
+                    autofocus: true,
+                    onChanged: (v) => setState(() => _filter = v),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: '输入伙伴名字',
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: ListView(
+                  key: ValueKey(_recentOnly),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    if (_recentOnly) ...[
+                      for (final item in _store.recentChats())
                         ListTile(
-                          dense: true,
-                          contentPadding: const EdgeInsets.only(left: 9),
-                          selected: row['id'] == _sessionId,
-                          selectedTileColor: surface,
-                          selectedColor: accent,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(11),
-                            side: row['id'] == _sessionId
-                                ? const BorderSide(color: Color(0x555f83b9))
-                                : BorderSide.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
                           ),
-                          leading: Icon(
-                            row['id'] == _sessionId
-                                ? LucideIcons.messageCircle
-                                : LucideIcons.messageCircle,
+                          leading: const Icon(
+                            LucideIcons.messageCircle,
                             size: 17,
+                            color: accent,
                           ),
                           title: Text(
-                            row['title'] as String? ?? '新会话',
-                            maxLines: 1,
+                            item['title'] as String? ?? '新会话',
                             overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
                           ),
                           subtitle: Text(
-                            (_drafts[row['id']] ??
-                                            _store.draft(row['id'] as int))
-                                        .trim()
-                                        .isNotEmpty &&
-                                    row['id'] != _sessionId
-                                ? '有未发送的草稿'
-                                : displayTime(row['last_activity'] as int),
+                            '${item["name"]} · ${displayTime(item["last_activity"] as int)}',
                             style: caption,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                           onTap: () => choose(
-                            () =>
-                                _switch(partner['id'] as int, row['id'] as int),
-                          ),
-                          trailing: IconButton(
-                            tooltip: '删除会话',
-                            onPressed: () => choose(
-                              () => _deleteSession(
-                                partner['id'] as int,
-                                row['id'] as int,
-                              ),
+                            () => _switch(
+                              item['partner_id'] as int,
+                              item['id'] as int,
                             ),
-                            icon: const Icon(LucideIcons.trash2, size: 17),
                           ),
                         ),
+                    ] else ...[
+                      if (filtered.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: Text('没有匹配的伙伴', style: caption),
+                        ),
+                      for (final row in filtered)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: navHighlight(
+                            row['id'] == _partnerId,
+                            ListTile(
+                              dense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                              ),
+                              selected: row['id'] == _partnerId,
+                              selectedTileColor: glassSelected,
+                              selectedColor: accent,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              leading: PartnerAvatar(_store, row, size: 38),
+                              title: Text(
+                                row['name'] as String,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              subtitle: Text(
+                                (row['recent_text'] as String?)?.replaceAll(
+                                      RegExp(r'\s+'),
+                                      ' ',
+                                    ) ??
+                                    '暂无对话',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: caption,
+                              ),
+                              onTap: () =>
+                                  choose(() => _openPartner(row['id'] as int)),
+                            ),
+                          ),
+                        ),
+                      if (partner != null) ...[
+                        const Padding(
+                          padding: EdgeInsets.only(top: 14, bottom: 4),
+                          child: Divider(height: 1),
+                        ),
+                        Row(
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(left: 9),
+                              child: Text('会话', style: section),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              tooltip: '新建会话',
+                              onPressed: () => choose(
+                                () => _newSession(partner['id'] as int),
+                              ),
+                              icon: const Icon(
+                                LucideIcons.messageSquarePlus,
+                                size: 18,
+                              ),
+                            ),
+                          ],
+                        ),
+                        for (final row in sessions)
+                          _MessageChrome(
+                            key: ValueKey('session-${row["id"]}'),
+                            builder: (visible) => navHighlight(
+                              row['id'] == _sessionId,
+                              ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.only(left: 9),
+                                selected: row['id'] == _sessionId,
+                                selectedTileColor: glassSelected,
+                                selectedColor: accent,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                leading: const Icon(
+                                  LucideIcons.messageCircle,
+                                  size: 17,
+                                ),
+                                title: Text(
+                                  row['title'] as String? ?? '新会话',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  (_drafts[row['id']] ??
+                                                  _store.draft(
+                                                    row['id'] as int,
+                                                  ))
+                                              .trim()
+                                              .isNotEmpty &&
+                                          row['id'] != _sessionId
+                                      ? '有未发送的草稿'
+                                      : displayTime(
+                                          row['last_activity'] as int,
+                                        ),
+                                  style: caption,
+                                ),
+                                onTap: () => choose(
+                                  () => _switch(
+                                    partner['id'] as int,
+                                    row['id'] as int,
+                                  ),
+                                ),
+                                trailing: AnimatedOpacity(
+                                  opacity: visible ? 1 : .18,
+                                  alwaysIncludeSemantics: true,
+                                  duration: const Duration(milliseconds: 140),
+                                  child: IconButton(
+                                    style: IconButton.styleFrom(
+                                      hoverColor: danger.withValues(alpha: .15),
+                                    ),
+                                    tooltip: '删除会话',
+                                    onPressed: () => choose(
+                                      () => _deleteSession(
+                                        partner['id'] as int,
+                                        row['id'] as int,
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      LucideIcons.trash2,
+                                      size: 17,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ],
                   ],
-                ],
-              ),
-            ),
-            if (partner != null) ...[
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                child: ListTile(
-                  dense: true,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  leading: const Icon(
-                    LucideIcons.settings,
-                    size: 18,
-                    color: muted,
-                  ),
-                  title: const Text('系统设置'),
-                  subtitle: _store.unread > 0
-                      ? Text('主动消息 · ${_store.unread} 条未读', style: caption)
-                      : null,
-                  trailing: const Icon(
-                    LucideIcons.chevronRight,
-                    size: 16,
-                    color: muted,
-                  ),
-                  onTap: () => choose(_settings),
                 ),
               ),
+              if (partner != null) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                  child: ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    leading: const Icon(
+                      LucideIcons.settings,
+                      size: 18,
+                      color: muted,
+                    ),
+                    title: const Text('系统设置'),
+                    subtitle: _store.unread > 0
+                        ? Text('主动消息 · ${_store.unread} 条未读', style: caption)
+                        : null,
+                    trailing: const Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: muted,
+                    ),
+                    onTap: () => choose(_settings),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -1934,152 +2030,178 @@ class _DesktopState extends State<_Desktop> {
     final modelId = partner?['model_id'] as int?;
     final model = modelId == null ? null : _store.model(modelId);
     final pending = id == null ? 0 : _store.pendingMemoryCount(id);
-    return Container(
-      height: 76,
-      color: const Color(0xba06152d),
-      padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : pageGutter),
-      child: Row(
-        children: [
-          if (narrow)
-            IconButton(
-              tooltip: '伙伴和会话',
-              onPressed: () => _scaffold.currentState!.openDrawer(),
-              icon: const Icon(LucideIcons.menu),
-            ),
-          if (partner != null) ...[
-            if (width >= 760)
-              TextButton.icon(
-                onPressed: () => _switch(null, null),
-                icon: const Icon(LucideIcons.arrowLeft, size: 18),
-                label: const Text('返回首页'),
-              )
-            else
-              IconButton(
-                tooltip: '返回首页',
-                onPressed: () => _switch(null, null),
-                icon: const Icon(LucideIcons.arrowLeft),
-              ),
-            const SizedBox(width: 8),
-            if (width >= 620) ...[
-              PartnerAvatar(_store, partner, size: 47),
-              const SizedBox(width: 13),
-            ],
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    partner['name'] as String,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w600,
-                      color: ink,
-                    ),
+    return SizedBox(
+      height: 64,
+      child: GlassSurface(
+        color: glassHeader,
+        blur: 18,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : pageGutter),
+            child: Row(
+              children: [
+                if (narrow)
+                  IconButton(
+                    tooltip: '伙伴和会话',
+                    onPressed: () => _scaffold.currentState!.openDrawer(),
+                    icon: const Icon(LucideIcons.menu),
                   ),
-                  Tooltip(
-                    message: '选择伙伴模型',
-                    child: InkWell(
-                      onTap: () => _models(partner),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              model == null
-                                  ? (modelId == null ? '选择模型' : '模型不可用，请重新选择')
-                                  : "${model['name']} · ${model['model']}",
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: caption,
+                if (partner != null) ...[
+                  if (width >= 760)
+                    TextButton.icon(
+                      onPressed: () => _switch(null, null),
+                      icon: const Icon(LucideIcons.arrowLeft, size: 18),
+                      label: const Text('返回首页'),
+                    )
+                  else
+                    IconButton(
+                      tooltip: '返回首页',
+                      onPressed: () => _switch(null, null),
+                      icon: const Icon(LucideIcons.arrowLeft),
+                    ),
+                  const SizedBox(width: 8),
+                  if (width >= 620) ...[
+                    PartnerAvatar(_store, partner, size: 42),
+                    const SizedBox(width: 13),
+                  ],
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          partner['name'] as String,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            color: ink,
+                          ),
+                        ),
+                        Tooltip(
+                          message: '选择伙伴模型',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () => _models(partner),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: glassCard(
+                                color: glassHover,
+                                radius: 14,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      model == null
+                                          ? (modelId == null
+                                                ? '选择模型'
+                                                : '模型不可用，请重新选择')
+                                          : "${model['name']} · ${model['model']}",
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: caption,
+                                    ),
+                                  ),
+                                  const Icon(
+                                    LucideIcons.chevronDown,
+                                    color: muted,
+                                    size: 16,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          const Icon(
-                            LucideIcons.chevronDown,
-                            color: muted,
-                            size: 16,
-                          ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(width: width < 575 ? 0 : 10),
+                  IconButton(
+                    tooltip: '搜索聊天',
+                    onPressed: () => _search(id!),
+                    icon: const Icon(LucideIcons.search),
+                  ),
+                  const SizedBox(width: 5),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => _memory(partner),
+                    icon: const Icon(LucideIcons.orbit, size: 16),
+                    label: const Text('记忆'),
+                  ),
+                  if (pending > 0) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: '$pending 条记忆待确认',
+                      child: TextButton(
+                        onPressed: () => _memory(partner, pending: true),
+                        style: microPillStyle(color: warmGold),
+                        child: Text('$pending 条待确认'),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  if (width > 550)
+                    IconButton(
+                      isSelected: contextOpen,
+                      tooltip: contextOpen ? '隐藏伙伴档案' : '查看伙伴档案',
+                      icon: Icon(
+                        LucideIcons.panelRight,
+                        size: 19,
+                        color: contextOpen ? accent : muted,
+                      ),
+                      onPressed: () => canDock
+                          ? setState(() => _showContext = !contextOpen)
+                          : _openContext(partner),
+                    ),
+                  PopupMenuButton<String>(
+                    tooltip: '伙伴操作',
+                    icon: const Icon(LucideIcons.ellipsisVertical, size: 20),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'new', child: Text('新建会话')),
+                      PopupMenuItem(value: 'edit', child: Text('编辑人设')),
+                      PopupMenuItem(value: 'context', child: Text('伙伴档案')),
+                      PopupMenuItem(value: 'access', child: Text('能力权限')),
+                      PopupMenuItem(value: 'delete', child: Text('删除伙伴')),
+                    ],
+                    onSelected: (value) {
+                      switch (value) {
+                        case 'new':
+                          _newSession(id!);
+                        case 'context':
+                          _openContext(partner);
+                        case 'access':
+                          unawaited(_permissions(id!));
+                        case 'edit':
+                          unawaited(_partnerForm(partner));
+                        case 'delete':
+                          unawaited(_deletePartner(partner));
+                      }
+                    },
+                  ),
+                ] else
+                  const Expanded(
+                    child: Text(
+                      '聊天',
+                      style: TextStyle(
+                        color: ink,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 24,
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-            SizedBox(width: width < 575 ? 0 : 10),
-            IconButton(
-              tooltip: '搜索聊天',
-              onPressed: () => _search(id!),
-              icon: const Icon(LucideIcons.search),
-            ),
-            const SizedBox(width: 5),
-            OutlinedButton.icon(
-              onPressed: () => _memory(partner),
-              icon: const Icon(LucideIcons.orbit, size: 19),
-              label: const Text('记忆'),
-            ),
-            if (pending > 0)
-              Tooltip(
-                message: '$pending 条记忆待确认',
-                child: TextButton(
-                  onPressed: () => _memory(partner, pending: true),
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xffffd6a5),
-                  ),
-                  child: Text('$pending 条待确认'),
-                ),
-              ),
-            if (width > 550)
-              IconButton(
-                tooltip: contextOpen ? '隐藏伙伴档案' : '查看伙伴档案',
-                icon: Icon(
-                  LucideIcons.panelRight,
-                  size: 19,
-                  color: contextOpen ? accent : muted,
-                ),
-                onPressed: () => canDock
-                    ? setState(() => _showContext = !contextOpen)
-                    : _openContext(partner),
-              ),
-            PopupMenuButton<String>(
-              tooltip: '伙伴操作',
-              icon: const Icon(LucideIcons.ellipsisVertical, size: 20),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'new', child: Text('新建会话')),
-                PopupMenuItem(value: 'edit', child: Text('编辑人设')),
-                PopupMenuItem(value: 'context', child: Text('伙伴档案')),
-                PopupMenuItem(value: 'access', child: Text('能力权限')),
-                PopupMenuItem(value: 'delete', child: Text('删除伙伴')),
               ],
-              onSelected: (value) {
-                switch (value) {
-                  case 'new':
-                    _newSession(id!);
-                  case 'context':
-                    _openContext(partner);
-                  case 'access':
-                    unawaited(_permissions(id!));
-                  case 'edit':
-                    unawaited(_partnerForm(partner));
-                  case 'delete':
-                    unawaited(_deletePartner(partner));
-                }
-              },
             ),
-          ] else
-            const Expanded(
-              child: Text(
-                '聊天',
-                style: TextStyle(
-                  color: ink,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 24,
-                ),
-              ),
-            ),
-        ],
+          ),
+        ),
       ),
     );
   }
@@ -2317,6 +2439,12 @@ class _DesktopState extends State<_Desktop> {
                         right: 20,
                         bottom: 8,
                         child: FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            shape: const StadiumBorder(),
+                            backgroundColor: surface,
+                            foregroundColor: accent,
+                            side: const BorderSide(color: hairlineStrong),
+                          ),
                           onPressed: _positionMessages,
                           icon: const Icon(LucideIcons.arrowDown, size: 16),
                           label: const Text('回到最新'),
@@ -2395,23 +2523,27 @@ class _DesktopState extends State<_Desktop> {
           opacity: showActions ? 1 : 0,
           alwaysIncludeSemantics: true,
           duration: const Duration(milliseconds: 100),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: '复制消息',
-                icon: const Icon(LucideIcons.copy, size: 16),
-                onPressed: () =>
-                    Clipboard.setData(ClipboardData(text: text))
-                        .then((_) => _notice('已复制消息。')),
-              ),
-              if (isUser)
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 5),
+            decoration: glassCard(radius: 12, color: glassComposer),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 IconButton(
-                  tooltip: '保存为记忆',
-                  icon: const Icon(LucideIcons.bookmarkPlus, size: 18),
-                  onPressed: () => _saveMessage(partner, session, id),
+                  tooltip: '复制消息',
+                  icon: const Icon(LucideIcons.copy, size: 16),
+                  onPressed: () =>
+                      Clipboard.setData(ClipboardData(text: text))
+                          .then((_) => _notice('已复制消息。')),
                 ),
-            ],
+                if (isUser)
+                  IconButton(
+                    tooltip: '保存为记忆',
+                    icon: const Icon(LucideIcons.bookmarkPlus, size: 18),
+                    onPressed: () => _saveMessage(partner, session, id),
+                  ),
+              ],
+            ),
           ),
         );
         return Padding(
@@ -2432,25 +2564,36 @@ class _DesktopState extends State<_Desktop> {
                   Flexible(
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 15,
-                        vertical: 10,
+                        horizontal: 16,
+                        vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: isUser ? null : const Color(0xda0b213f),
+                        color: isUser ? null : const Color(0xb8091930),
+                        boxShadow: const [
+                          BoxShadow(
+                            offset: Offset(0, 4),
+                            blurRadius: 14,
+                            color: Color(0x29010718),
+                          ),
+                        ],
                         gradient: !isUser
                             ? null
                             : const LinearGradient(
-                                colors: [Color(0xf0185687), Color(0xf0354b91)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [Color(0xd81b4d8c), Color(0xd8294285)],
                               ),
                         border: Border.all(
                           color: highlighted
                               ? lavender
-                              : const Color(0x3a9edaff),
+                              : isUser
+                              ? const Color(0x389ad9ff)
+                              : hairline,
                           width: highlighted ? 2 : 1,
                         ),
                         borderRadius: BorderRadius.only(
-                          topLeft: Radius.circular(isUser ? 18 : 14),
-                          topRight: Radius.circular(isUser ? 14 : 18),
+                          topLeft: Radius.circular(isUser ? 18 : 6),
+                          topRight: Radius.circular(isUser ? 6 : 18),
                           bottomLeft: const Radius.circular(18),
                           bottomRight: const Radius.circular(18),
                         ),
@@ -2467,8 +2610,24 @@ class _DesktopState extends State<_Desktop> {
                             SelectableText(source, style: caption),
                           if (text.isNotEmpty && (!strayCode || expanded))
                             messageContent(text),
+                          if (!isUser &&
+                              state == 'complete' &&
+                              (row['saved_count'] as int? ?? 0) > 0)
+                            TextButton.icon(
+                              style: microPillStyle(),
+                              onPressed: () => _memory(partner),
+                              icon: const Icon(
+                                LucideIcons.bookmarkCheck,
+                                size: 14,
+                              ),
+                              label: Text(
+                                '已记住 ${row["saved_count"]} 条',
+                                style: caption.copyWith(color: accent),
+                              ),
+                            ),
                           if (row['proactive'] case final String reason)
                             TextButton.icon(
+                              style: microPillStyle(color: warmGold),
                               icon: const Icon(LucideIcons.bell, size: 14),
                               label: Text(reason, style: caption),
                               onPressed: () => _settings(3),
@@ -2482,6 +2641,7 @@ class _DesktopState extends State<_Desktop> {
                             }, style: caption),
                           if (strayCode)
                             TextButton.icon(
+                              style: microPillStyle(),
                               onPressed: () => setState(() {
                                 if (expanded) {
                                   _expandedReplies.remove(id);
@@ -2499,6 +2659,7 @@ class _DesktopState extends State<_Desktop> {
                             ),
                           if (sent != null) ...[
                             TextButton.icon(
+                              style: microPillStyle(),
                               onPressed: () => setState(() {
                                 if (!_expandedMemories.remove(id)) {
                                   _expandedMemories.add(id);

@@ -5,6 +5,7 @@ import 'package:companion/chat.dart';
 import 'package:companion/main.dart';
 import 'package:companion/memory_graph.dart';
 import 'package:companion/store.dart';
+import 'package:companion/theme.dart' show companionTheme;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,11 +70,51 @@ class _LocalChat extends OpenAiClient {
 
 void main() {
   testWidgets(
+    'Chinese control labels retain the Windows font after state changes',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: companionTheme(),
+          home: Scaffold(
+            body: Wrap(
+              children: [
+                for (final selected in [true, false])
+                  ChoiceChip(
+                    label: Text(selected ? '计划' : '收件箱'),
+                    selected: selected,
+                    onSelected: (_) {},
+                  ),
+                FilterChip(
+                  label: const Text('置顶'),
+                  selected: false,
+                  onSelected: (_) {},
+                ),
+                OutlinedButton(onPressed: () {}, child: const Text('记忆')),
+                FilledButton(onPressed: () {}, child: const Text('发送')),
+              ],
+            ),
+          ),
+        ),
+      );
+      for (final label in ['计划', '收件箱', '置顶', '记忆', '发送']) {
+        final style = DefaultTextStyle.of(tester.element(find.text(label)))
+            .style;
+        expect(
+          [style.fontFamily, ...?style.fontFamilyFallback],
+          contains('Microsoft YaHei UI'),
+          reason: label,
+        );
+      }
+    },
+  );
+
+  testWidgets(
     'Enter reads a typed directory without picking a tool and can end access',
     (tester) async {
       final folder = Directory('build').absolute.createTempSync('smart-ui-');
       final root = Directory('${folder.path}\\重庆大学')..createSync();
       File('${root.path}\\课程.pdf').writeAsStringSync('synthetic');
+      Directory('${root.path}\\线性代数').createSync();
       final store = Store.open(folder);
       addTearDown(() {
         store.close();
@@ -106,6 +147,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(client.recorded?.contextData, contains('课程.pdf'));
       expect(find.text('读取完成'), findsOneWidget);
+      final original = client.recorded;
+      await tester.enterText(find.byType(TextField), '把你目前知道的写进记忆里吧');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(client.recorded, same(original));
+      expect(store.recallMemories(id).single['body'], contains('线性代数'));
+      expect(store.recallMemories(id).single['body'], isNot(contains('就读')));
+      expect(find.textContaining('我记住了1条'), findsWidgets);
       final end = find.byTooltip('结束目录访问');
       await tester.tap(end);
       await tester.pumpAndSettle();
@@ -568,11 +617,11 @@ void main() {
       await tap(find.byTooltip('关闭').last);
       await tap(find.byTooltip('关闭'));
       await tap(find.text('继续最近的会话'));
-      await tester.enterText(find.byType(TextField), '我喜欢茉莉花茶');
+      await tester.enterText(find.byType(TextField), '我对茉莉花茶过敏');
       await tester.tap(find.text('发送'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
-      expect(client.requests.single.last['content'], '我喜欢茉莉花茶');
+      expect(client.requests.single.last['content'], '我对茉莉花茶过敏');
       expect(client.requests.single.first['content'], contains(description));
       expect(client.requests.single.first['content'], isNot(contains('茉莉花茶')));
       client.replies.single.add('收到');
@@ -631,7 +680,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         store.memories(partner, confirmed: true).single['body'],
-        '我喜欢茉莉花茶',
+        '我对茉莉花茶过敏',
       );
       await tester.tap(find.widgetWithText(ChoiceChip, '已确认'));
       await tester.pumpAndSettle();
@@ -639,7 +688,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('正在查看记忆来源'), findsOneWidget);
       expect(
-        find.widgetWithText(SelectableText, '我喜欢茉莉花茶').hitTestable(),
+        find.widgetWithText(SelectableText, '我对茉莉花茶过敏').hitTestable(),
         findsOneWidget,
       );
       await tester.tap(find.text('回到最新'));

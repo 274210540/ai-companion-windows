@@ -112,6 +112,96 @@ void main() {
     db.finish(partner, turn, '结束', 'complete');
   }
 
+  test('streaming model receives a database-backed memory receipt', () async {
+    const input = '我每周三都去攀岩';
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Map>[];
+    server.listen((req) async {
+      final data = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+      requests.add(data);
+      req.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      final call = requests.length == 1;
+      final delta = call
+          ? {
+              'tool_calls': [
+                {
+                  'index': 0,
+                  'type': 'function',
+                  'id': 'm1',
+                  'function': {
+                    'name': 'remember_facts',
+                    'arguments': jsonEncode({
+                      'quotes': [input],
+                    }),
+                  },
+                },
+              ],
+            }
+          : {'content': '下次聊攀岩时我会记得。'};
+      final payload = jsonEncode({
+        'choices': [
+          {'delta': delta, 'finish_reason': call ? 'tool_calls' : 'stop'},
+        ],
+      });
+      req.response.write('data: $payload\n\ndata: [DONE]\n\n');
+      await req.response.close();
+    });
+    final result = await const OpenAiClient(allowLoopback: true)
+        .stream(
+          base: 'http://127.0.0.1:${server.port}/v1',
+          model: 'mock',
+          secret: '',
+          messages: [
+            {'role': 'system', 'content': '测试'},
+            {'role': 'user', 'content': input},
+          ],
+          task: await start(input),
+        )
+        .join();
+    expect(result, '下次聊攀岩时我会记得。');
+    expect(requests, hasLength(2));
+    expect(requests.last['messages'].last['content'], contains('我记住了1条'));
+    expect(db.recallMemories(partner).single['body'], input);
+    end();
+    db.learn(partner, turn);
+    expect(db.memories(partner), hasLength(1));
+  });
+  test('model writes only exact durable first-person quotes without computer access', () async {
+    db.tools.setEnabled(false);
+    const original = '我每周三都去攀岩';
+    final memory = (await start(original))!;
+    expect(memory.tools, hasLength(1));
+    expect(jsonEncode(memory.tools), contains('remember_facts'));
+    final receipt = await memory.run('remember_facts', {
+      'quotes': [original, '我是大一学生'],
+    });
+    expect(receipt, contains('记住了1条'));
+    expect(db.recallMemories(partner).single['body'], original);
+    expect(db.recallMemories(partner).single['evidence_id'], turn.userId);
+    end();
+    final guessed = (await start('我刚刚吃了饭'))!;
+    await guessed.run('remember_facts', {
+      'quotes': ['我刚刚吃了饭', '我喜欢米饭'],
+    });
+    expect(db.memories(partner), hasLength(1));
+    end();
+    final stale = (await start('我每周三都去游泳'))!;
+    db.clearMemories(partner);
+    await expectLater(
+      stale.run('remember_facts', {
+        'quotes': ['我每周三都去游泳'],
+      }),
+      throwsA(isA<LocalFailure>()),
+    );
+    expect(db.memories(partner), isEmpty);
+    end();
+    expect(await start('不要记住，我喜欢游泳'), isNull);
+  });
   test(
     'direct listing and reading work without grants or native tools',
     () async {

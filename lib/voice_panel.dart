@@ -168,9 +168,22 @@ class _VoicePanelState extends State<VoicePanel> with WidgetsBindingObserver {
                       height: 94,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        border: Border.all(color: color, width: 1.6),
-                        color: color.withValues(alpha: .14),
+                        border: Border.all(
+                          color: color.withValues(alpha: .66),
+                          width: 1.2,
+                        ),
+                        gradient: RadialGradient(
+                          colors: [
+                            color.withValues(alpha: listening ? .28 : .13),
+                            cardGlass,
+                          ],
+                        ),
                         boxShadow: [
+                          if (listening)
+                            BoxShadow(
+                              color: color.withValues(alpha: .12),
+                              spreadRadius: 8,
+                            ),
                           BoxShadow(
                             color: color.withValues(
                               alpha: listening ? 0.36 : 0.14,

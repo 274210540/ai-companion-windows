@@ -137,9 +137,7 @@ class _AccessPanelState extends State<AccessPanel> {
                   onPressed: () => setState(() => runtime.setEnabled(false)),
                   icon: const Icon(LucideIcons.circleStop, size: 17),
                   label: const Text('停止全部操作'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Theme.of(context).colorScheme.error,
-                  ),
+                  style: dangerStyle,
                 ),
             ],
           ),
@@ -391,9 +389,10 @@ Future<bool> approveLocal(
               Text(impact),
               const SizedBox(height: 12),
               DecoratedBox(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF07162A),
-                  borderRadius: BorderRadius.circular(12),
+                decoration: glassCard(
+                  color: canvas,
+                  radius: 12,
+                  edge: hairlineStrong,
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(14),

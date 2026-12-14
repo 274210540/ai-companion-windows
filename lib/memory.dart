@@ -609,36 +609,28 @@ class _MemoryPageState extends State<MemoryPage> {
                 ),
         ),
       );
-      final views = SegmentedButton<bool>(
-        showSelectedIcon: false,
-        style: ButtonStyle(
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected) ? leaf : rail,
-          ),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected) ? ink : muted,
-          ),
-          side: const WidgetStatePropertyAll(BorderSide.none),
-          visualDensity: VisualDensity.compact,
+      final views = segmentTrack(
+        SegmentedButton<bool>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(
+              value: false,
+              icon: Icon(LucideIcons.list, size: 17),
+              label: Text('列表'),
+            ),
+            ButtonSegment(
+              value: true,
+              icon: Icon(LucideIcons.orbit, size: 17),
+              label: Text('宇宙'),
+            ),
+          ],
+          selected: {_universe},
+          onSelectionChanged: (selected) => _change(() {
+            _view(selected.single);
+            _reviewing = false;
+            _checked.clear();
+          }),
         ),
-        segments: const [
-          ButtonSegment(
-            value: false,
-            icon: Icon(LucideIcons.list, size: 17),
-            label: Text('列表'),
-          ),
-          ButtonSegment(
-            value: true,
-            icon: Icon(LucideIcons.orbit, size: 17),
-            label: Text('宇宙'),
-          ),
-        ],
-        selected: {_universe},
-        onSelectionChanged: (selected) => _change(() {
-          _view(selected.single);
-          _reviewing = false;
-          _checked.clear();
-        }),
       );
       final settings = PopupMenuButton<String>(
         tooltip: '记忆管理',
@@ -732,10 +724,15 @@ class _MemoryPageState extends State<MemoryPage> {
             label: Text(label),
             selected: _status == value,
             onSelected: (_) => _selectStatus(value),
-            selectedColor: leaf,
-            backgroundColor: Colors.transparent,
-            labelStyle: TextStyle(color: _status == value ? ink : muted),
-            side: BorderSide.none,
+            selectedColor: glassSelected,
+            backgroundColor: cardGlass,
+            labelStyle: TextStyle(
+              fontFamily: 'Microsoft YaHei UI',
+              color: _status == value ? accent : muted,
+            ),
+            side: BorderSide(
+              color: _status == value ? hairlineStrong : hairline,
+            ),
             showCheckmark: false,
             visualDensity: VisualDensity.compact,
           ),
@@ -880,7 +877,9 @@ class _MemoryPageState extends State<MemoryPage> {
                 immersive: _immersive,
                 onToggleView: () => setState(() => _immersive = !_immersive),
                 memories: entries,
-                avatar: PartnerAvatar(widget.store, widget.partner, size: 42),
+                avatar: widget.partner['avatar'] == null
+                    ? null
+                    : PartnerAvatar(widget.store, widget.partner, size: 82),
                 selectedId: _selectedId,
                 highlightMatches: _query.text.trim().isNotEmpty,
                 onResetSelection: () => setState(() => _selectedId = null),
@@ -889,17 +888,21 @@ class _MemoryPageState extends State<MemoryPage> {
             ),
             if (wide && selected != null) ...[
               const SizedBox(width: 12),
-              Container(
+              SizedBox(
                 width: 294,
-                decoration: BoxDecoration(
-                  color: rail,
-                  borderRadius: BorderRadius.circular(panelRadius),
-                ),
-                child: _inspector(
-                  selected,
-                  entries,
-                  (row) => _pickNode(row, entries, wide: true),
-                  dismiss: () => setState(() => _selectedId = null),
+                child: GlassSurface(
+                  radius: panelRadius,
+                  color: glassComposer,
+                  blur: 16,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: _inspector(
+                      selected,
+                      entries,
+                      (row) => _pickNode(row, entries, wide: true),
+                      dismiss: () => setState(() => _selectedId = null),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1070,13 +1073,16 @@ class _MemoryCard extends StatelessWidget {
           : const EdgeInsets.fromLTRB(13, 5, 9, 10),
       decoration: inInspector
           ? null
-          : BoxDecoration(
+          : glassCard(
+              edge: checked == true ? hairlineStrong : hairline,
               color: checked == true
-                  ? leaf
+                  ? glassSelected
                   : pending
-                  ? Color.alphaBlend(lavender.withValues(alpha: .065), rail)
-                  : rail,
-              borderRadius: BorderRadius.circular(13),
+                  ? Color.alphaBlend(
+                      lavender.withValues(alpha: .065),
+                      cardGlass,
+                    )
+                  : cardGlass,
             ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1097,6 +1103,11 @@ class _MemoryCard extends StatelessWidget {
                           runSpacing: 3,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            starDot(
+                              orbitColors[memoryTypes
+                                  .indexOf(memory['type'] as String? ?? '')
+                                  .clamp(0, 4)],
+                            ),
                             Text.rich(
                               _highlight(
                                 "${memory['type']}${memory['label'] == '' ? '' : " · ${memory['label']}"}",

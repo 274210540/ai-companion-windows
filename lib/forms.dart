@@ -33,8 +33,8 @@ Future<bool> confirmAction(
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
+              backgroundColor: dangerSolid,
+              foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.pop(context, true),
             child: Text(action),
@@ -76,7 +76,13 @@ class FormDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
+              Container(
+                decoration: const BoxDecoration(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+                  gradient: LinearGradient(
+                    colors: [Color(0x1c689fff), Color(0x03041733)],
+                  ),
+                ),
                 padding: EdgeInsets.fromLTRB(
                   24,
                   compact ? 9 : 17,
@@ -86,7 +92,12 @@ class FormDialog extends StatelessWidget {
                 child: Row(
                   children: [
                     if (titleIcon != null) ...[
-                      Icon(titleIcon, color: accent, size: 22),
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: glassCard(color: glassSelected, radius: 10),
+                        child: Icon(titleIcon, color: accent, size: 18),
+                      ),
                       const SizedBox(width: 11),
                     ],
                     Expanded(
@@ -197,7 +208,7 @@ class PartnerAvatar extends StatelessWidget {
     final corners = BorderRadius.circular(size / 2);
     return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border.all(color: colors.first.withValues(alpha: .8)),
+        gradient: moonRing,
         borderRadius: corners,
         boxShadow: [
           BoxShadow(
@@ -207,20 +218,24 @@ class PartnerAvatar extends StatelessWidget {
         ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(1.5),
-        child: ClipRRect(
-          borderRadius: corners,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: colors,
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+        padding: const EdgeInsets.all(1.2),
+        child: Container(
+          decoration: BoxDecoration(color: canvas, borderRadius: corners),
+          padding: const EdgeInsets.all(1.6),
+          child: ClipRRect(
+            borderRadius: corners,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: colors,
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
               ),
-            ),
-            child: SizedBox.square(
-              dimension: size - 3,
-              child: Center(child: image),
+              child: SizedBox.square(
+                dimension: size - 5.6,
+                child: Center(child: image),
+              ),
             ),
           ),
         ),

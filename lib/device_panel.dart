@@ -614,6 +614,7 @@ class _DevicePanelState extends State<DevicePanel> {
             d.stop();
             Navigator.pop(context);
           },
+          style: busy ? dangerStyle : null,
           child: Text(busy ? '立即停止' : '关闭'),
         ),
         if (!locked && selected != null && widget.question.isNotEmpty) ...[

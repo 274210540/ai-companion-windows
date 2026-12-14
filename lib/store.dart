@@ -516,7 +516,9 @@ class Store {
   }) {
     final rows = _db.select(
       '''
-      SELECT m.*, (SELECT reason FROM contact_inbox WHERE message_id=m.id) AS proactive, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM $_chatMessages m
+      SELECT m.*, (SELECT count(*) FROM memory_events e JOIN memories saved ON e.memory_id=saved.id
+         WHERE e.message_id=original.id AND e.automatic=1 AND saved.partner_id=s.partner_id AND saved.state='confirmed') AS saved_count,
+        (SELECT reason FROM contact_inbox WHERE message_id=m.id) AS proactive, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM $_chatMessages m
       JOIN sessions s ON s.id = m.session_id
       LEFT JOIN messages original ON m.role = 'assistant' AND original.session_id = m.session_id
         AND original.turn_id = m.turn_id AND original.role = 'user'
@@ -570,12 +572,15 @@ class Store {
     return (hits: hits, next: hits.last['id'] as int);
   }
 
-  Turn beginTurn(
+  Turn beginTurn(int partnerId, int sessionId, String text, {int? queuedId}) =>
+      _transaction(() => _beginTurn(partnerId, sessionId, text, queuedId));
+  Turn _beginTurn(
     int partnerId,
     int sessionId,
-    String text, {
-    int? queuedId,
-  }) => _transaction(() {
+    String text,
+    int? queuedId, {
+    bool stage = true,
+  }) {
     final body = text.trim();
     if (body.isEmpty || body.length > 20000) {
       throw ArgumentError('请输入 1 至 20000 个字符。');
@@ -610,6 +615,12 @@ class Store {
     if (queuedId != null) {
       _db.execute('INSERT INTO queued_turns VALUES(?)', [result.assistantId]);
     }
+    if (!stage ||
+        _clauseBreak.hasMatch(body) ||
+        _unsafeMemory.hasMatch(body) ||
+        _uncertainClaim.hasMatch(body)) {
+      return result;
+    }
     final requested = RegExp(r'^记住\s*[:：]\s*([\s\S]+)$')
         .firstMatch(body)
         ?.group(1)
@@ -640,7 +651,7 @@ class Store {
       }
     }
     return result;
-  });
+  }
 
   Turn retryTurn(int partnerId, int sessionId, int assistantId) =>
       _transaction(() {

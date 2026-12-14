@@ -251,8 +251,11 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
         return Padding(
           padding: const EdgeInsets.only(bottom: 5),
           child: Material(
-            color: rail,
-            borderRadius: BorderRadius.circular(12),
+            color: cardGlass,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: hairline),
+            ),
             child: InkWell(
               borderRadius: BorderRadius.circular(12),
               onTap: () => Navigator.pop(context, (

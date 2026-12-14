@@ -87,11 +87,7 @@ class _QueueDialogState extends State<QueueDialog> {
             Container(
               padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
               margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: rail,
-                border: Border.all(color: border),
-                borderRadius: BorderRadius.circular(14),
-              ),
+              decoration: glassCard(),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -100,7 +96,9 @@ class _QueueDialogState extends State<QueueDialog> {
                       Expanded(
                         child: Text(
                           '${index + 1}   ·   ${paused ? "已暂停" : "等待发送"}',
-                          style: caption.copyWith(color: accent),
+                          style: caption.copyWith(
+                            color: paused ? warmGold : accent,
+                          ),
                         ),
                       ),
                       if (editing == null) ...[

@@ -74,11 +74,7 @@ class _ContactPanelState extends State<ContactPanel> {
   Widget box(List<Widget> children) => Container(
     margin: const EdgeInsets.only(bottom: 10),
     padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: rail.withValues(alpha: .77),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: border),
-    ),
+    decoration: glassCard(),
     child: Material(
       type: MaterialType.transparency,
       child: Column(
@@ -119,7 +115,8 @@ class _ContactPanelState extends State<ContactPanel> {
         Container(
           padding: const EdgeInsets.fromLTRB(17, 10, 17, 14),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(panelRadius),
+            border: Border.all(color: hairlineStrong),
             image: const DecorationImage(
               image: starfall,
               fit: BoxFit.cover,

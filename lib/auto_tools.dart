@@ -7,6 +7,25 @@ import 'chat.dart';
 import 'local_files.dart';
 import 'store.dart';
 
+const _rememberFacts = <String, Object>{
+  'type': 'function',
+  'function': {
+    'name': 'remember_facts',
+    'description': '把用户本轮亲口说的、明确且长期有用的个人事实写入本伙伴的私有记忆。仅提交完整原句，不添加推测或改写，不保存闲聊、问题、命令、敏感资料、假设或角色扮演。根据写入结果自然回应，待确认不算已记住。',
+    'parameters': {
+      'type': 'object',
+      'additionalProperties': false,
+      'properties': {
+        'quotes': {
+          'type': 'array',
+          'items': {'type': 'string'},
+          'description': '本轮用户原话，一项一句，去掉句末标点，最多六项。',
+        },
+      },
+      'required': ['quotes'],
+    },
+  },
+};
 const commandTools = <Map<String, Object>>[
   {
     'type': 'function',
@@ -311,6 +330,48 @@ class AutoTools {
   );
 
   Future<NativeToolRequest?> prepare() async {
+    final revisionBefore = store.analysisRevision(partner);
+    final request = await _computerRequest();
+    if (request?.contextData != null ||
+        input.length > 2400 ||
+        !allowAnalysis(input) ||
+        !RegExp(r'我|平时|习惯|以后|每周|经常|通常|一般|长期|从小|每天').hasMatch(input) ||
+        RegExp(r'[?？]|帮我|帮忙|怎么|如何|执行|运行|命令行|打开|查看|读取|列出|查找|记住|提醒我|(?:吗|呢)$')
+            .hasMatch(input) ||
+        jsonDecode(model['capabilities'] as String)['tool_calling'] == false) {
+      return request;
+    }
+    return NativeToolRequest(
+      [_rememberFacts, ...?request?.tools],
+      (name, args) async {
+        if (name != 'remember_facts' && request != null) {
+          return request.run(name, args);
+        }
+        check();
+        final quotes = args['quotes'];
+        if (_used ||
+            name != 'remember_facts' ||
+            args.length != 1 ||
+            quotes is! List ||
+            quotes.any((value) => value is! String)) {
+          throw const LocalFailure('记忆请求无效。');
+        }
+        _used = true;
+        final receipt = store.rememberQuotes(
+          partner,
+          turn,
+          quotes.cast<String>(),
+          revisionBefore,
+        );
+        report('正在整理记忆');
+        return receipt;
+      },
+      () => !_used || valid,
+      automatic: true,
+    );
+  }
+
+  Future<NativeToolRequest?> _computerRequest() async {
     if (!runtime.enabled || isBriefChat(input) || discussionOnly(input)) {
       return null;
     }

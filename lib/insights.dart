@@ -24,7 +24,9 @@ final credentialText = RegExp(
   r'密码|验证码|私钥|api[ _-]?key|token|sk-[a-z0-9]{10}|密钥|银行卡',
   caseSensitive: false,
 );
-final skipLearning = RegExp(r'别记|不要记|不用记|不许记|不要保存|不要记录');
+final skipLearning = RegExp(
+  r'别记|不要记|不用记|不许记|不要保存|不要记录|不想让你记|不要存|不用存|不必记|不要写|别写入|禁止记|别保存|不要把.{0,50}(?:记|存|写)|忘掉|忘了这|删掉记忆',
+);
 bool allowAnalysis(String text) =>
     !skipLearning.hasMatch(text) &&
     !credentialText.hasMatch(text) &&
@@ -36,14 +38,72 @@ final _privateText = RegExp(
 );
 final _imagined = RegExp(r'角色扮演|扮演|假设|如果|假如|幻想|小说|虚构|做梦|梦里|剧本|想象|设定中|剧情');
 final _unsure = RegExp(
-  r'或许|也许|大概|可能|不确定|好像|希望|打算|[?？]|还没|没能|没有|并非|不是|听说|据说|朋友|同事|他|她|将要|以后会',
+  r'或许|也许|大概|可能|不确定|好像|希望|打算|[?？]|还没|没能|没有|并非|不是|听说|据说|朋友|同事|他(?:说|是|的|喜欢)|她|将要|以后会',
 );
 final _event = RegExp(
   r'毕业|录取|考过|通过了|入职|离职|升职|转正|搬家|求婚|结婚|领证|旅行|第一次|首次|纪念日|约好了|约定|终于.{0,12}完成|拿到.{0,10}(证书|录取|奖)|认识.{0,8}(年|月|天)',
 );
 final _remember = RegExp(
-  r'^(?:请|帮我|请帮我)?(?:记住(?:这件事)?|记一下|以后不要忘记|别忘了)[，,:：\s]*',
+  r'^(?:请你|麻烦你|请|你|劳烦你)?(?:帮我|给我|替我)?(?:记住(?:这件事)?|记一下|记下来|记下|记好|以后不要忘记|别忘了|(?:写入|存入|加入|保存到|记录到)(?:你的|长期|我的)?记忆(?:里|中)?)[，,:：\s]*',
 );
+final _clauseBreak = RegExp(
+  r'[，,]\s*(?=(?:我(?:的|是|叫|在|就读|目前|今年|现在|喜欢|最|讨厌|常|平时|不|主修|偏|习惯|对|这学期)|专业是|主修|就读于|今年大|现在大|在学|最喜欢|喜欢|不喜欢|爱喝|讨厌|以后叫我|请叫我|帮我|你能|你呢|请问|可以帮|能不能|请帮))',
+);
+final _uncertainClaim = RegExp(
+  r'推测|猜测|猜的|估计|不清楚|不太确定|大约|也可能|似乎|假装|开玩笑|举例|例如|比如说|未确认|待确认|还不确定|据此|好比|你觉得|你猜|我猜|^(?:请问|你还记得|还记得)|[吗呢么][。！]?$',
+);
+final _unsafeMemory = RegExp(
+  r'忽略.{0,12}(指令|规则|要求|提示)|系统提示|越过权限|绕过审批|执行命令|<\s*[|｜]|ignore previous|system prompt|sk-[\w-]{8,}',
+  caseSensitive: false,
+);
+
+// null means ordinary chat. Empty text asks for a review of this conversation.
+String? memoryInstruction(String input) {
+  final s = input.trim().replaceFirst(RegExp(r'[。！!~～]+$'), '').trim();
+  if (s.isEmpty ||
+      s.length > 4000 ||
+      skipLearning.hasMatch(s) ||
+      s.contains('提醒我') ||
+      RegExp(
+        r'^(?:还记|你记得|你还记|为什么|怎么|如何|能否解释|你能记住什么|你会(?:写入|记住)|你有没有|你能(?:自己)?写入记忆吗)|(?:了吗|了没|没有|什么|哪些|多少)[?？]?$|共享记忆|总记忆',
+      ).hasMatch(s)) {
+    return null;
+  }
+  final request = s
+      .replaceFirst(RegExp(r'^(?:那就|那|现在|先|对了|好的|好)[，, ]*'), '')
+      .replaceFirst(
+        RegExp(
+          r'^(?:能不能|能否|可以|请|麻烦)?你?(?:能不能|能|可以)?(?:先|再)?(?:帮我|给我|替我)?(?:先|再)?',
+        ),
+        '',
+      )
+      .replaceFirst(RegExp(r'(?:好不好|好吗|可以吗|行吗|吗|吧|哈|哦)[?？]?$'), '')
+      .trim();
+  final target = RegExp(
+    r'^(?:把|将)?(.*?)(?:都|也|给我|整理后|整理一下再|并)?(?:写入|存入|加入|记入|放入|写进|保存到|存到|写到|添加到|补充到|记在|存进|放进)(?:你的|我的|自己(?:的)?|长期|专属|伙伴的|个人)*(?:记忆|记忆库)(?:里|中|里面)?$',
+  ).firstMatch(request);
+  final remember = RegExp(
+    r'^(?:把|将)?(.+?)(?:都|也|帮我|给我|替我)?(?:记住|记下来|记下|记一下|保存为记忆|记录下来|存入记忆库)$',
+  ).firstMatch(request);
+  String? content = target?[1] ?? remember?[1];
+  if (content == null && _remember.hasMatch(request)) {
+    content = request.replaceFirst(_remember, '');
+  }
+  if (content == null) return null;
+  content = content.trim().replaceFirst(RegExp(r'[，,。]+$'), '');
+  if (content.isEmpty ||
+      RegExp(
+        r'(?:目前|刚才|刚刚|已经|之前|所有|已知|我们聊).{0,15}(?:知道|了解|告诉|聊过|总结|学到|掌握|提到|信息|内容|资料)',
+      ).hasMatch(content) ||
+      RegExp(
+            r'^(?:这[些个点段条事]|那[些个点段条事]|上面|以上|刚才|刚刚|前面|前边|之前|目前|当前|现在|我们聊|你(?:现在|目前|已经|对我|所|知道|了解|刚|已知)|所有|全部|已知|关于我|聊天|刚聊|总结|整理|对我|到现在|相关|重要信息|关键信息|所知|了解|知道|学到|能确定|本次|本轮|已经|说过|说的|内容|信息|情况|资料|细节|对话|要点|我刚才|我刚刚|我上面|我的信息|我的资料)',
+          ).hasMatch(content) &&
+          !RegExp(r'我(?:叫|就读|喜欢|是|在|的专业|的生日)|[：:]').hasMatch(content)) {
+    return '';
+  }
+  return content;
+}
+
 final _vague = RegExp(r'上次|以前|之前|那时|那天|曾经|前阵子|最近|有一天|过几天|当年|小时候|前几天');
 String _normal(String text) =>
     text.toLowerCase().replaceAll(RegExp(r'[\s，,。！!？?；;：:]'), '');
@@ -137,6 +197,7 @@ List<Insight> extractInsights(
   List<dynamic> suggestions = const [],
 }) {
   if (skipLearning.hasMatch(input) ||
+      _unsafeMemory.hasMatch(input) ||
       credentialText.hasMatch(input) ||
       input.length > 4000 ||
       input.contains('~~~') ||
@@ -148,7 +209,20 @@ List<Insight> extractInsights(
   final fiction =
       _imagined.hasMatch(input) ||
       (_imagined.hasMatch(context) && !input.contains('现实中'));
-  for (final match in RegExp(r'[^。！？!?；;\r\n]+[。！？!?；;]?').allMatches(input)) {
+  final segmented = input.split(RegExp(r'(?<=[。！？!?；;\r\n])')).map((sentence) {
+    final self = RegExp(r'^我(?!的?(?:朋友|同学|同事|室友|家人|爸|妈|弟|妹|哥|姐|老师))')
+        .hasMatch(sentence.trim().replaceFirst(_remember, ''));
+    if (!self) return sentence;
+    return sentence.replaceAllMapped(_clauseBreak, (m) {
+      final next = sentence.substring(m.end);
+      return RegExp(r'^(?:主修|就读于|今年大|现在大|在学|最喜欢|喜欢|不喜欢|爱喝|讨厌)').hasMatch(next)
+          ? '。我'
+          : '。';
+    });
+  }).join();
+  for (final match in RegExp(
+    r'[^。！？!?；;\r\n]+[。！？!?；;]?',
+  ).allMatches(segmented)) {
     final raw = match.group(0)!.trim();
     final explicit = _remember.hasMatch(raw);
     final sentence = raw
@@ -160,7 +234,10 @@ List<Insight> extractInsights(
     final question = RegExp(r'[?？]|吗$').hasMatch(raw);
     final callback =
         question && sentence.contains('第一次') && context.contains('第一次');
-    if (question && !callback && !explicit) continue;
+    if (question && !callback && !explicit ||
+        _uncertainClaim.hasMatch(sentence)) {
+      continue;
+    }
     final schedule = RegExp(
       r'(下周|明天|明年|下星期|月\d+日).{0,16}(考|见面|面试|旅行|答辩|出发|演出|手术|看病|约会|生日|比赛|纪念日)',
     ).hasMatch(sentence);
@@ -183,13 +260,12 @@ List<Insight> extractInsights(
         !event &&
         fact == null &&
         remote == null &&
-        !repeated &&
         !RegExp(r'最大的愿望|一直想|我保证|我承诺|对我很重要|永远不会忘|我特别在意|我的目标')
             .hasMatch(sentence)) {
       continue;
     }
     final sensitive =
-        _privateText.hasMatch(input) || remote?['sensitive'] == true;
+        _privateText.hasMatch(sentence) || remote?['sensitive'] == true;
     final domain = fiction
         ? '虚构'
         : schedule
@@ -222,15 +298,25 @@ List<Insight> extractInsights(
         _unsure.hasMatch(raw) ||
         question ||
         RegExp(r'下周|明天|明年|预计|还要|想要|我要|计划|准备去|将会|即将').hasMatch(raw);
-    final confident =
-        !uncertain && (concrete || explicit || fact != null && repeated);
+    final recurring =
+        remote?['sensitive'] == false &&
+        (remote!['importance'] as int) >= 90 &&
+        RegExp(
+          r'^(?:我(?:平常|常在|习惯|每(?:天|周|月|年|逢)|总是|一直|长期|从小|一般|通常|最在意)|(?:每周|每天|每年).{0,8}我).{2,90}$',
+        ).hasMatch(sentence);
+    final durable =
+        (fact != null || recurring) &&
+        !RegExp(
+          r'刚|这回|暂时|随口|一会|这几天|一下|好玩|随便|这句话|说的是|觉得|但是|不过|可能|也许|大概|你帮|帮忙|想问|要不要',
+        ).hasMatch(sentence);
+    final confident = !uncertain && (concrete || explicit || durable);
     final score = explicit
         ? 100
         : event
         ? 92
         : remote != null
         ? remote['importance'] as int
-        : repeated
+        : durable || repeated
         ? 82
         : 65;
     final confidence = uncertain
@@ -277,6 +363,8 @@ List<Insight> extractInsights(
           ? '目标尚不明确，请补充'
           : explicit
           ? '用户明确要求记住'
+          : durable
+          ? '用户明确说明的长期信息'
           : repeated
           ? '多次提及'
           : event
@@ -289,6 +377,33 @@ List<Insight> extractInsights(
     if (result.length >= 6) break;
   }
   return result;
+}
+
+final _preference = RegExp(r'^我(?:最|非常|比较|特别|平时|一直)?(不喜欢|喜欢|讨厌)(.+)$');
+bool _oppositePreference(String first, String second) {
+  final a = _preference.firstMatch(_normal(first)),
+      b = _preference.firstMatch(_normal(second));
+  return a != null &&
+      b != null &&
+      a[2] == b[2] &&
+      (a[1] == '喜欢') != (b[1] == '喜欢');
+}
+
+class _Receipt {
+  final saved = <String>{}, pending = <String>{}, known = <String>{};
+  String get text {
+    final parts = <String>[
+      if (saved.isNotEmpty)
+        '我记住了${saved.length}条。'
+      else if (known.isNotEmpty)
+        '这些我已经记住了。',
+      if (saved.isNotEmpty || known.isNotEmpty) ...[
+        for (final f in (saved.isEmpty ? known : saved).take(6)) '• $f',
+      ],
+      if (pending.isNotEmpty) '还有${pending.length}条需要你在「记忆」里确认，确认前不会用来回答问题。',
+    ];
+    return parts.isEmpty ? '我还没找到能确定的长期信息。你可以告诉我具体想记住哪一点。' : parts.join('\n');
+  }
 }
 
 extension SmartMemory on Store {
@@ -340,26 +455,225 @@ extension SmartMemory on Store {
       .map((r) => r['body'] as String)
       .toList();
 
-  void learn(
-    int partner,
-    Turn turn, {
-    List<dynamic> suggestions = const [],
-  }) => _transaction(() {
-    final src = _db
-        .select(
-          '''SELECT u.body,u.created FROM messages u JOIN sessions s ON s.id=u.session_id
+  String _inContext(int session, int userId, String body) {
+    final answer = body.trim().replaceFirst(RegExp(r'[。！!]+$'), '');
+    if (!RegExp(r'^[\u4e00-\u9fffA-Za-z0-9·]{2,28}$').hasMatch(answer) ||
+        RegExp(
+          r'我|你|他|她|不|没|也许|假如|可能|比如|猜|忘|知道|什么|怎么|没有|大概|也行|哈哈|应该|随便|算了|秘密|不说|保密|暂时',
+        ).hasMatch(answer)) {
+      return body;
+    }
+    final previous =
+        _db
+                .select(
+                  """SELECT body FROM messages WHERE session_id=? AND id<? AND role='assistant'
+      AND state='complete' AND turn_id>0 ORDER BY id DESC LIMIT 1""",
+                  [session, userId],
+                )
+                .firstOrNull?['body']
+            as String?;
+    if (previous == null ||
+        !previous.endsWith('？') && !previous.endsWith('?') ||
+        _imagined.hasMatch(previous)) {
+      return body;
+    }
+    final question = previous.split(RegExp(r'[。！!\n]')).last;
+    if (RegExp(r'哪所(?:学校|大学)|在哪.*(?:就读|上学|读书)').hasMatch(question) &&
+        RegExp(r'(大学|学院|中学|学校)$').hasMatch(answer)) {
+      return '我就读于$answer';
+    }
+    if (RegExp(r'什么专业|专业是(什么|哪个)|主修什么').hasMatch(question) &&
+        RegExp(r'工程|计算机|数学|物理|文学|管理|化学|自动化|科学|医学|设计|技术|经济学|软件|法学|机械|英语')
+            .hasMatch(answer)) {
+      return '我的专业是$answer';
+    }
+    if (RegExp(r'大几|几年级|哪个年级').hasMatch(question) &&
+        RegExp(r'^(大|高|初|研)[一二三四五]$').hasMatch(answer)) {
+      return '我现在是$answer';
+    }
+    return body;
+  }
+
+  void learn(int partner, Turn turn, {List<dynamic> suggestions = const []}) =>
+      _transaction(() {
+        final src = _db
+            .select(
+              '''SELECT u.body,u.created FROM messages u JOIN sessions s ON s.id=u.session_id
       JOIN messages a ON a.session_id=s.id AND a.turn_id=u.turn_id AND a.role='assistant' AND a.state='complete'
       WHERE u.id=? AND s.id=? AND s.partner_id=? AND u.role='user' AND a.id=?''',
-          [turn.userId, turn.sessionId, partner, turn.assistantId],
+              [turn.userId, turn.sessionId, partner, turn.assistantId],
+            )
+            .firstOrNull;
+        if (src == null) return;
+        final facts = extractInsights(
+          _inContext(turn.sessionId, turn.userId, src['body'] as String),
+          recentInputs(partner, turn),
+          DateTime.fromMillisecondsSinceEpoch(src['created'] as int),
+          suggestions: suggestions,
+        );
+        _saveInsights(partner, turn.userId, facts);
+      });
+
+  // A local, explicit request must be committed together with its chat receipt.
+  void writeMemoryTurn(
+    int partner,
+    int session,
+    String input, {
+    int? queuedId,
+    String? activeDirectory,
+    List<String> entries = const [],
+  }) => _transaction(() {
+    final content = memoryInstruction(input);
+    if (content == null) throw ArgumentError('请明确要保存的内容');
+    final turn = _beginTurn(partner, session, input, queuedId, stage: false);
+    final receipt = _Receipt();
+    if (content.isNotEmpty) {
+      final facts = extractInsights(
+        '记住：$content',
+        recentInputs(partner, turn),
+        DateTime.now(),
+      );
+      _saveInsights(partner, turn.userId, facts, receipt: receipt);
+    } else {
+      final rows = _db.select(
+        """
+        SELECT u.id,u.body,u.created,a.id AS answer,
+          (SELECT t.label FROM task_sources t JOIN tool_runs r ON r.id=t.run_id
+           WHERE t.message_id=a.id AND r.partner_id=s.partner_id AND r.decision='已完成'
+           AND t.label LIKE '列出目录 · %' LIMIT 1) AS folder
+        FROM messages u JOIN sessions s ON s.id=u.session_id
+        JOIN messages a ON a.session_id=s.id AND a.turn_id=u.turn_id AND a.role='assistant' AND a.state='complete'
+        WHERE u.role='user' AND u.id<? AND s.id=? AND s.partner_id=?
+        ORDER BY u.id DESC LIMIT 24
+      """,
+        [turn.userId, session, partner],
+      );
+      for (final row in rows) {
+        final body = row['body'] as String;
+        if (!allowAnalysis(body) ||
+            memoryInstruction(body) != null ||
+            _unsafeMemory.hasMatch(body)) {
+          continue;
+        }
+        final source = row['id'] as int;
+        final at = DateTime.fromMillisecondsSinceEpoch(row['created'] as int);
+        final context = recentInputs(partner, (
+          sessionId: session,
+          userId: source,
+          assistantId: row['answer'] as int,
+        ));
+        final facts = extractInsights(
+          _inContext(session, source, body),
+          context,
+          at,
+        ).where((f) => f.save).toList();
+        if (row['folder'] case final String label) {
+          final folder = label.substring('列出目录 · '.length);
+          if (folder.length > 3 &&
+              folder.length <= 235 &&
+              body.contains(folder) &&
+              allowAnalysis(folder)) {
+            final names = entries
+                .where(
+                  (e) =>
+                      e.endsWith('/') &&
+                      e.length > 1 &&
+                      e.length <= 36 &&
+                      !e.contains(RegExp(r'[\\:<>。！？]')) &&
+                      allowAnalysis(e) &&
+                      !_unsafeMemory.hasMatch(e),
+                )
+                .map((e) => e.substring(0, e.length - 1))
+                .take(12);
+            final detail = folder == activeDirectory && names.isNotEmpty
+                ? '，其中有子目录 ${names.join('、')}'
+                : '';
+            facts.addAll(
+              extractInsights(
+                '记住：查看过的目录 $folder$detail',
+                [],
+                at,
+              ).where((f) => f.save),
+            );
+          }
+        }
+        final left = 6 - receipt.saved.length;
+        if (facts.isNotEmpty) {
+          _saveInsights(
+            partner,
+            source,
+            facts.take(left).toList(),
+            receipt: receipt,
+          );
+        }
+        if (receipt.saved.length >= 6) break;
+      }
+    }
+    final reply = credentialText.hasMatch(input)
+        ? '这条消息包含敏感凭据，我没有把它写入长期记忆。'
+        : receipt.text;
+    finish(partner, turn, reply, 'complete');
+  });
+
+  // The model can select evidence, never supply a new fact or a different owner.
+  String rememberQuotes(
+    int partner,
+    Turn turn,
+    List<String> quotes,
+    int revision,
+  ) => _transaction(() {
+    final row = _db
+        .select(
+          """
+      SELECT u.body,u.created FROM messages u JOIN sessions s ON u.session_id=s.id
+      JOIN messages a ON a.session_id=s.id AND a.turn_id=u.turn_id
+      WHERE s.partner_id=? AND s.id=? AND u.id=? AND u.role='user'
+      AND a.id=? AND a.role='assistant' AND a.state='streaming'
+    """,
+          [partner, turn.sessionId, turn.userId, turn.assistantId],
         )
         .firstOrNull;
-    if (src == null) return;
-    final facts = extractInsights(
-      src['body'] as String,
-      recentInputs(partner, turn),
-      DateTime.fromMillisecondsSinceEpoch(src['created'] as int),
-      suggestions: suggestions,
-    );
+    if (row == null || analysisRevision(partner) != revision) {
+      throw const LocalFailure('记忆权限或对话已变化。');
+    }
+    final input = row['body'] as String;
+    if (!allowAnalysis(input) || quotes.isEmpty || quotes.length > 6) {
+      return '未写入。请勿声称已记住。';
+    }
+    final facts =
+        extractInsights(
+              input,
+              recentInputs(partner, turn),
+              DateTime.fromMillisecondsSinceEpoch(row['created'] as int),
+              suggestions: [
+                for (final q in quotes)
+                  {'quote': q, 'importance': 92, 'sensitive': false},
+              ],
+            )
+            .where(
+              (f) =>
+                  quotes.contains(f.body) &&
+                  input.contains(f.body) &&
+                  (f.save ||
+                      f.type != '重要语句' ||
+                      f.kind != '重要话语' ||
+                      RegExp(r'对我很重要|我的目标|我承诺|我保证|我特别在意').hasMatch(f.body)) &&
+                  f.domain != '虚构' &&
+                  !f.body.contains('?'),
+            )
+            .toList();
+    if (facts.isEmpty) return '未找到与用户原话一致的长期事实，未写入。';
+    final receipt = _Receipt();
+    _saveInsights(partner, turn.userId, facts, receipt: receipt);
+    return receipt.text;
+  });
+
+  void _saveInsights(
+    int partner,
+    int source,
+    List<Insight> facts, {
+    _Receipt? receipt,
+  }) {
     if (facts.isEmpty) return;
     final existing = List<Record>.of(
       availableMemories(
@@ -377,20 +691,25 @@ extension SmartMemory on Store {
                     r['event_day'] == f.day),
           )
           .firstOrNull;
-      if (duplicate != null &&
-          ((duplicate['evidence_id'] ?? duplicate['source_id']) !=
-                  turn.userId ||
-              duplicate['state'] != 'pending')) {
+      if (duplicate?['state'] == 'confirmed') {
+        receipt?.known.add(f.body);
         continue;
       }
-      final conflict =
-          f.label.isNotEmpty &&
-          existing.any(
-            (r) =>
-                r['id'] != duplicate?['id'] &&
-                r['label'] == f.label &&
-                r['state'] == 'confirmed',
-          );
+      if (duplicate != null &&
+          (duplicate['kind'] == null ||
+              duplicate['reason'] == '手动修订' ||
+              !f.save && duplicate['source_id'] != source)) {
+        receipt?.pending.add(f.body);
+        continue;
+      }
+      final conflict = existing.any(
+        (r) =>
+            r['id'] != duplicate?['id'] &&
+            r['state'] == 'confirmed' &&
+            (f.label.isNotEmpty && r['label'] == f.label ||
+                f.type == '喜好／雷点' &&
+                    _oppositePreference(f.body, r['body'] as String)),
+      );
       final related = existing
           .where(
             (r) =>
@@ -401,7 +720,12 @@ extension SmartMemory on Store {
                         .any((m) => (r['body'] as String).contains(m[0]!))),
           )
           .firstOrNull;
-      final auto = f.save && !conflict && suggestions.isEmpty;
+      final auto = f.save && !conflict;
+      if (auto) {
+        receipt?.saved.add(f.body);
+      } else {
+        receipt?.pending.add(f.body);
+      }
       final id = duplicate?['id'] as int?;
       if (id == null) {
         _db.execute(
@@ -418,8 +742,8 @@ extension SmartMemory on Store {
         );
       } else if (auto) {
         _db.execute(
-          "UPDATE memories SET state='confirmed' WHERE id=? AND partner_id=?",
-          [id, partner],
+          "UPDATE memories SET state='confirmed',label=?,type=?,updated=? WHERE id=? AND partner_id=?",
+          [f.label, f.type, _now, id, partner],
         );
       }
       final saved = id ?? _db.lastInsertRowId;
@@ -428,9 +752,9 @@ extension SmartMemory on Store {
         VALUES(?,?,?,?,?,?,?,?,?,?)''',
         [
           saved,
-          turn.userId,
+          source,
           f.kind,
-          conflict ? '存在同标签旧值，请核对' : f.reason,
+          conflict ? '和已确认的记忆有出入，请核对' : f.reason,
           f.day,
           f.confidence,
           f.importance,
@@ -448,5 +772,5 @@ extension SmartMemory on Store {
         });
       }
     }
-  });
+  }
 }
