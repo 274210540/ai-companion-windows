@@ -198,21 +198,10 @@ class _AccessPanelState extends State<AccessPanel> {
   Future<void> _mode(int id, PermissionMode mode) async {
     if (mode == runtime.mode(id)) return;
     if (mode == PermissionMode.full) {
-      final scope = Capability.values
-          .where(
-            (c) =>
-                runtime.enabled &&
-                runtime.allowed(c) &&
-                runtime.scoped(c) &&
-                !runtime.blocked(id).contains(c.name),
-          )
-          .map((c) => c.title)
-          .join('、');
       if (!await confirmAction(
             context,
             '启用完整权限？',
-            '当前演示范围 · ${scope.isEmpty ? "无" : scope}。模式持续至手动更改。仅在系统授权范围内免去低风险询问，修改及外部操作每次确认。\n长期授权（至撤销）\n${[for (final c in Capability.values)
-              for (final scope in runtime.scopes(c)) "${c.title} · ${scope['target']}"].join("\n")}\n${runtime.resources.map((r) => "${taskScopes[r['scope']]} · ${r['root']}").join("\n")}',
+            '低风险操作不再逐次询问。伙伴仍受系统开关和单独禁用项约束。执行命令、修改、点击和分享资料均需确认。',
             action: '确认启用',
           ) ||
           !mounted) {
@@ -271,6 +260,15 @@ class _AccessPanelState extends State<AccessPanel> {
     final mode = id == null ? null : runtime.mode(id);
     final blocked = id == null ? <String>{} : runtime.blocked(id);
     final runs = runtime.runs(partner: id);
+    final count = Capability.values
+        .where((c) => runtime.allowed(c) && !blocked.contains(c.name))
+        .length;
+    final all = count == Capability.values.length;
+    final summary = !runtime.enabled
+        ? '电脑能力已暂停'
+        : all
+        ? '已开启全部 $count 项能力'
+        : '已开启 $count / ${Capability.values.length} 项能力';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -281,17 +279,30 @@ class _AccessPanelState extends State<AccessPanel> {
               '允许电脑能力',
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
             ),
-            subtitle: const Text('总开关关闭时，普通聊天仍然可用。', style: caption),
+            subtitle: Text(summary, style: caption),
             value: runtime.enabled,
             onChanged: (v) => setState(() => runtime.setEnabled(v)),
           ),
-          OutlinedButton.icon(
-            onPressed: () => setState(() => runtime.setEnabled(false)),
-            icon: const Icon(LucideIcons.circleStop),
-            label: const Text('立即停止所有电脑操作'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              if (!all || !runtime.enabled)
+                FilledButton.icon(
+                  onPressed: () => setState(runtime.enableAll),
+                  icon: const Icon(LucideIcons.check, size: 17),
+                  label: const Text('全部开启'),
+                ),
+              if (runtime.enabled)
+                OutlinedButton.icon(
+                  onPressed: () => setState(() => runtime.setEnabled(false)),
+                  icon: const Icon(LucideIcons.circleStop, size: 17),
+                  label: const Text('停止全部操作'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+            ],
           ),
         ] else ...[
           const Text('审批方式', style: caption),
@@ -311,56 +322,85 @@ class _AccessPanelState extends State<AccessPanel> {
           const SizedBox(height: 8),
           Text(mode!.description, style: bodyText),
           const SizedBox(height: 6),
-          Text(
-            '系统总开关${runtime.enabled ? "已开启" : "已关闭"} · 取消跟随可单独禁用能力',
+          Text(summary, style: caption),
+          if (blocked.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () =>
+                    setState(() => runtime.setPartner(id, mode, {})),
+                child: const Text('全部跟随系统'),
+              ),
+            ),
+        ],
+        const SizedBox(height: 14),
+        const Text(
+          '从聊天输入框下方选择工具。屏幕和麦克风只在你操作时启动。伙伴执行 PowerShell 前会显示完整命令，命令可访问当前 Windows 账号的资源。',
+          style: caption,
+        ),
+        const SizedBox(height: 16),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          leading: const Icon(
+            LucideIcons.slidersHorizontal,
+            color: accent,
+            size: 19,
+          ),
+          title: Text(id == null ? '高级权限设置' : '单独限制能力'),
+          subtitle: Text(
+            id == null ? '开关、常用目录、应用与网站' : '未限制的能力跟随系统设置',
             style: caption,
           ),
-        ],
-        const SizedBox(height: 16),
-        const Text(
-          '请在聊天输入框下方选择工具。授权仅限已选资源，权限演练仍使用内置示例。',
-          style: TextStyle(color: accent, fontSize: 13, height: 1.55),
-        ),
-        const SizedBox(height: 12),
-        for (final c in Capability.values) ...[
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            secondary: Icon(capabilityIcons[c.index], color: accent, size: 20),
-            title: Text(c.title),
-            subtitle: Text(
-              id == null
-                  ? c.detail
-                  : '${blocked.contains(c.name) ? "对此伙伴关闭" : "跟随系统"} · ${runtime.enabled && runtime.allowed(c) ? "系统已开启" : "系统未开启"}',
-              style: caption,
-            ),
-            value: id == null ? runtime.allowed(c) : !blocked.contains(c.name),
-            onChanged: (v) => setState(() {
-              if (id == null) {
-                runtime.configure(c, on: v, demoScope: v && runtime.scoped(c));
-              } else {
-                if (v) {
-                  blocked.remove(c.name);
-                } else {
-                  blocked.add(c.name);
-                }
-                runtime.setPartner(id, mode!, blocked);
-              }
-            }),
-          ),
-          if (c == Capability.screen && id == null && runtime.allowed(c))
-            CheckboxListTile(
-              value: runtime.scopes(c).isNotEmpty,
-              title: const Text('允许逐次确认后附带截图', style: bodyText),
-              subtitle: const Text('默认只分享核对过的 OCR 文字。', style: caption),
-              onChanged: (v) =>
-                  setState(() => runtime.setScope(c, 'image', v == true)),
-            ),
-          if (c == Capability.desktop || c == Capability.browser) ...[
-            for (final item in runtime.scopes(c))
-              ListTile(
-                title: Text(item['target'] as String, style: caption),
-                trailing: id == null
-                    ? TextButton(
+          children: [
+            for (final c in Capability.values) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: Icon(
+                  capabilityIcons[c.index],
+                  color: accent,
+                  size: 20,
+                ),
+                title: Text(c.title),
+                subtitle: Text(
+                  id == null
+                      ? c.detail
+                      : '${blocked.contains(c.name) ? "对此伙伴关闭" : "跟随系统"} · ${runtime.enabled && runtime.allowed(c) ? "系统已开启" : "系统未开启"}',
+                  style: caption,
+                ),
+                value: id == null
+                    ? runtime.allowed(c)
+                    : !blocked.contains(c.name),
+                onChanged: (v) => setState(() {
+                  if (id == null) {
+                    runtime.configure(
+                      c,
+                      on: v,
+                      demoScope: v && runtime.scoped(c),
+                    );
+                  } else {
+                    if (v) {
+                      blocked.remove(c.name);
+                    } else {
+                      blocked.add(c.name);
+                    }
+                    runtime.setPartner(id, mode!, blocked);
+                  }
+                }),
+              ),
+              if (id == null) ...[
+                if (c == Capability.screen && runtime.allowed(c))
+                  CheckboxListTile(
+                    value: runtime.scopes(c).isNotEmpty,
+                    title: const Text('允许逐次确认后附带截图', style: bodyText),
+                    subtitle: const Text('默认只分享核对过的 OCR 文字。', style: caption),
+                    onChanged: (v) =>
+                        setState(() => runtime.setScope(c, 'image', v == true)),
+                  ),
+                if (c == Capability.desktop || c == Capability.browser) ...[
+                  for (final item in runtime.scopes(c))
+                    ListTile(
+                      title: Text(item['target'] as String, style: caption),
+                      trailing: TextButton(
                         onPressed: () => setState(
                           () => runtime.setScope(
                             c,
@@ -369,103 +409,133 @@ class _AccessPanelState extends State<AccessPanel> {
                           ),
                         ),
                         child: const Text('撤销'),
-                      )
-                    : null,
-              ),
-            if (id == null && runtime.enabled && runtime.allowed(c))
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: c == Capability.browser ? _grantSite : _grantApp,
-                  icon: const Icon(LucideIcons.plus, size: 16),
-                  label: Text(c == Capability.browser ? '授权网站' : '授权运行中的应用'),
-                ),
-              ),
-          ],
-          if (c == Capability.files || c == Capability.commands) ...[
-            for (final item in runtime.resources.where(
-              (r) => (r['scope'] == 'files') == (c == Capability.files),
-            ))
-              ListTile(
-                leading: const Icon(LucideIcons.folder, size: 17),
-                title: Text(taskScopes[item['scope']]!),
-                subtitle: Text(item['root'] as String, style: caption),
-                trailing: id == null
-                    ? TextButton(
-                        onPressed: () =>
-                            setState(() => runtime.revoke(item['id'] as int)),
-                        child: const Text('撤销'),
-                      )
-                    : null,
-              ),
-            if (id == null && runtime.allowed(c))
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  for (final key in taskScopes.keys.where(
-                    (v) => (v == 'files') == (c == Capability.files),
-                  ))
-                    OutlinedButton.icon(
-                      onPressed: () => _grant(key),
-                      icon: const Icon(LucideIcons.plus, size: 16),
-                      label: Text(
-                        key == 'files' ? '授权只读目录' : '授权 ${taskScopes[key]}',
+                      ),
+                    ),
+                  if (runtime.enabled && runtime.allowed(c))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: c == Capability.browser
+                            ? _grantSite
+                            : _grantApp,
+                        icon: const Icon(LucideIcons.plus, size: 16),
+                        label: Text(
+                          c == Capability.browser ? '授权网站' : '授权运行中的应用',
+                        ),
                       ),
                     ),
                 ],
+                if (c == Capability.files || c == Capability.commands) ...[
+                  for (final item in runtime.resources.where(
+                    (r) => (r['scope'] == 'files') == (c == Capability.files),
+                  ))
+                    ListTile(
+                      leading: const Icon(LucideIcons.folder, size: 17),
+                      title: Text(taskScopes[item['scope']]!),
+                      subtitle: Text(item['root'] as String, style: caption),
+                      trailing: TextButton(
+                        onPressed: () =>
+                            setState(() => runtime.revoke(item['id'] as int)),
+                        child: const Text('撤销'),
+                      ),
+                    ),
+                  if (runtime.allowed(c))
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final key in taskScopes.keys.where(
+                          (v) => (v == 'files') == (c == Capability.files),
+                        ))
+                          OutlinedButton.icon(
+                            onPressed: () => _grant(key),
+                            icon: const Icon(LucideIcons.plus, size: 16),
+                            label: Text(
+                              key == 'files'
+                                  ? '授权只读目录'
+                                  : '授权 ${taskScopes[key]}',
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ],
+              const Divider(height: 1),
+            ],
+            if (id == null && _feedback != null)
+              Text(_feedback!, style: caption),
+          ],
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          leading: const Icon(LucideIcons.history, size: 19, color: accent),
+          title: const Text('近期操作'),
+          subtitle: Text(
+            runs.isEmpty
+                ? '暂无记录'
+                : '${runs.first["action"]} · ${runs.first["decision"]}',
+            style: caption,
+          ),
+          children: [
+            const Text('仅记录结果，不保存命令原文和输出。', style: caption),
+            for (final r in runs)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('${r["action"]} · ${r["decision"]}'),
+                subtitle: Text(
+                  '${r["name"]}   ${displayTime(r["started"] as int)}   ${r["reason"]}',
+                  style: caption,
+                ),
               ),
           ],
-          if (id == null && runtime.allowed(c))
-            CheckboxListTile(
-              contentPadding: const EdgeInsets.only(left: 38),
-              title: const Text('允许内置示例资源', style: caption),
-              value: runtime.scoped(c),
-              onChanged: (v) => setState(
-                () => runtime.configure(c, on: true, demoScope: v == true),
-              ),
-            ),
-          const Divider(height: 1),
-        ],
-        if (id == null && _feedback != null) Text(_feedback!, style: caption),
-        if (id != null) ...[
-          const SizedBox(height: 18),
-          DropdownButtonFormField<DemoTool>(
-            initialValue: _action,
-            decoration: const InputDecoration(labelText: '模拟工具请求'),
-            items: [
-              for (final action in DemoTool.values)
-                DropdownMenuItem(
-                  value: action,
-                  child: Text('P${action.risk} · ${action.title}'),
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          leading: const Icon(LucideIcons.flaskConical, size: 19, color: muted),
+          title: const Text('权限演练', style: caption),
+          children: [
+            const Text('仅使用内置示例，不访问真实资源。', style: caption),
+            if (id == null)
+              for (final c in Capability.values)
+                CheckboxListTile(
+                  value: runtime.scoped(c),
+                  title: Text(c.title),
+                  onChanged: runtime.allowed(c)
+                      ? (v) => setState(
+                          () => runtime.configure(
+                            c,
+                            on: true,
+                            demoScope: v == true,
+                          ),
+                        )
+                      : null,
                 ),
+            if (id != null) ...[
+              const SizedBox(height: 18),
+              DropdownButtonFormField<DemoTool>(
+                initialValue: _action,
+                decoration: const InputDecoration(labelText: '模拟工具请求'),
+                items: [
+                  for (final action in DemoTool.values)
+                    DropdownMenuItem(
+                      value: action,
+                      child: Text('P${action.risk} · ${action.title}'),
+                    ),
+                ],
+                onChanged: _running
+                    ? null
+                    : (v) => setState(() => _action = v!),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _running ? runtime.cancel : () => _run(id),
+                icon: Icon(_running ? LucideIcons.square : LucideIcons.play),
+                label: Text(_running ? '停止演练' : '开始权限演练'),
+              ),
+              if (_feedback != null) Text(_feedback!, style: bodyText),
             ],
-            onChanged: _running ? null : (v) => setState(() => _action = v!),
-          ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            onPressed: _running ? runtime.cancel : () => _run(id),
-            icon: Icon(_running ? LucideIcons.square : LucideIcons.play),
-            label: Text(_running ? '停止演练' : '开始权限演练'),
-          ),
-          if (_feedback != null) Text(_feedback!, style: bodyText),
-        ],
-        const SizedBox(height: 20),
-        const Text('近期操作 · 不保存正文和命令输出', style: caption),
-        if (runs.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Text('暂无记录'),
-          ),
-        for (final r in runs)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('${r["action"]} · ${r["decision"]}'),
-            subtitle: Text(
-              '${r["name"]}   ${displayTime(r["started"] as int)}   ${r["reason"]}',
-              style: caption,
-            ),
-          ),
+          ],
+        ),
       ],
     );
   }
@@ -502,9 +572,35 @@ Future<bool> approveLocal(
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
       title: const Text('允许这一次操作？'),
-      content: SingleChildScrollView(
-        child: Text(
-          '伙伴 · $who\n操作 · $target\n影响 · $impact\n有效期 · 60 秒，仅本次参数有效。',
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('伙伴 · $who', style: caption),
+              const SizedBox(height: 8),
+              Text(impact),
+              const SizedBox(height: 12),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF07162A),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: SelectableText(
+                    target,
+                    style: bodyText,
+                    textDirection: TextDirection.ltr,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text('60 秒内有效，仅限本次。', style: caption),
+            ],
+          ),
         ),
       ),
       actions: [
@@ -541,11 +637,40 @@ Future<LocalTask?> chooseTask(BuildContext context, Store store, int id) async {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            options.isEmpty
-                ? '请先在系统设置中开启电脑能力并授权具体目录或 Git 模板，确认伙伴已选模型且允许相应能力。'
-                : '选择后发送当前输入，仅本轮有效。结果将发送给当前模型，可能产生额外费用。模型需支持原生工具调用。',
+            '选择后发送当前问题。仅本轮可读取所选目录，结果会发给当前模型。常用目录和 Git 模板可在高级权限设置中保存。',
             style: caption,
           ),
+          if (runtime.enabledFor(id, Capability.files))
+            ListTile(
+              leading: const Icon(LucideIcons.folderOpen, color: accent),
+              title: const Text('选择本次使用的目录'),
+              subtitle: const Text('仅本次只读，不保存授权', style: caption),
+              onTap: () async {
+                final folder = await getDirectoryPath(
+                  confirmButtonText: '选择并发送本轮问题',
+                );
+                if (!ctx.mounted || folder == null) return;
+                try {
+                  final task = runtime.selectFolderOnce(id, folder);
+                  Navigator.pop(ctx, task);
+                } on LocalFailure catch (e) {
+                  await showDialog<void>(
+                    context: ctx,
+                    builder: (notice) => AlertDialog(
+                      content: Text(e.message),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(notice),
+                          child: const Text('知道了'),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+              },
+            )
+          else if (options.isEmpty)
+            const Text('文件访问已关闭或伙伴未授权。请检查权限和模型。'),
           for (final t in options)
             ListTile(
               leading: Icon(

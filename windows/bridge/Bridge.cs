@@ -45,6 +45,7 @@ internal static partial class Bridge {
             var request=Json.Deserialize<Map>(Console.ReadLine());
             string op=Arg(request,"op");
             switch(op) {
+                case "terminal": case "powershell": Terminal(request,op=="terminal");break;
                 case "voice": Voice();break;
                 case "open": Application.Run(new SiteWindow(request));break;
                 case "windows": Send(new {windows=Windows()});break;

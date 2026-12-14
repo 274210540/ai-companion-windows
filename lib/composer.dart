@@ -178,7 +178,11 @@ class Composer extends StatelessWidget {
                           itemBuilder: (_) => const [
                             PopupMenuItem(
                               value: 'local',
-                              child: Text('用文件或 Git 发送本轮问题'),
+                              child: Text('读取文件或查看 Git'),
+                            ),
+                            PopupMenuItem(
+                              value: 'commands',
+                              child: Text('命令行 · PowerShell'),
                             ),
                             PopupMenuItem(
                               value: 'screen',
@@ -192,10 +196,7 @@ class Composer extends StatelessWidget {
                               value: 'browser',
                               child: Text('受控浏览器'),
                             ),
-                            PopupMenuItem(
-                              value: 'tools',
-                              child: Text('伙伴权限与工具演练'),
-                            ),
+                            PopupMenuItem(value: 'tools', child: Text('伙伴权限')),
                             PopupMenuItem(
                               value: 'queue',
                               child: Text('加入队列   Ctrl + Enter'),
@@ -207,6 +208,7 @@ class Composer extends StatelessWidget {
                           ],
                           onSelected: (action) {
                             if ([
+                              'commands',
                               'screen',
                               'desktop',
                               'browser',
@@ -224,7 +226,7 @@ class Composer extends StatelessWidget {
                                 builder: (ctx) => AlertDialog(
                                   title: const Text('输入与附件'),
                                   content: const Text(
-                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n可拖入文件或选择附件，本版仅在当前草稿预览文件名，不读取或发送文件内容。读取授权目录请使用「用文件或 Git 发送本轮问题」。',
+                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n拖入或选择附件只会预览文件名。读取目录请选「读取文件或查看 Git」。在「命令行 · PowerShell」中可自己使用终端，也可请伙伴提出本轮命令。',
                                   ),
                                   actions: [
                                     TextButton(

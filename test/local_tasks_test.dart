@@ -117,6 +117,7 @@ void main() {
       run('list_files', {'path': '', 'args': 'extra'}),
       throwsA(isA<LocalFailure>()),
     );
+    engine.setPartner(partner, PermissionMode.ask, {});
     await expectLater(
       run('list_files', {'path': ''}, accept: false),
       throwsA(isA<LocalFailure>()),
@@ -260,5 +261,25 @@ void main() {
     expect(bodies.last['messages'].last['role'], 'tool');
     expect(bodies.last['messages'].last['content'], '示例正文');
     expect(bodies.last.containsKey('tools'), false);
+  });
+
+  test('one-time folder can be used without creating a stored grant', () async {
+    engine.revoke(grant);
+    final task = engine.selectFolderOnce(partner, root.path);
+    expect(engine.resources, isEmpty);
+    expect(engine.valid(task), isTrue);
+    final turn = db.beginTurn(partner, session, '查看');
+    final value = await engine.execute(
+      task,
+      turn.assistantId,
+      'list_files',
+      {'path': ''},
+      approve: (_, _) async =>
+          fail('Full mode should not prompt for this selection'),
+      report: (_) {},
+    );
+    expect(value, isNotEmpty);
+    engine.setEnabled(false);
+    expect(engine.valid(task), isFalse);
   });
 }

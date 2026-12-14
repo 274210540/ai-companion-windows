@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'store.dart';
 import 'local_files.dart';
+import 'bridge.dart';
 
 typedef PromptMessage = Map<String, String>;
 const outputReserve = 512;
@@ -382,7 +383,7 @@ class _Call {
     id += c['id'] ?? '';
     name += f['name'] ?? '';
     arguments += f['arguments'] ?? '';
-    if (id.length > 160 || name.length > 60 || arguments.length > 1500) {
+    if (id.length > 160 || name.length > 60 || arguments.length > 16384) {
       throw const FormatException();
     }
   }
@@ -527,6 +528,7 @@ class OpenAiClient implements ChatClient {
         if (!stopped) {
           final problem = switch (error) {
             LocalFailure() => ChatProblem('tool', error.message),
+            DeviceFailure() => ChatProblem('tool', error.message),
             ChatProblem() => error,
             TimeoutException() => const ChatProblem(
               'timeout',

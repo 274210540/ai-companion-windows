@@ -82,7 +82,8 @@ void main() {
       expect(db.partner(partner)!['model_id'], model);
       expect(db.sharedMemories().single['body'], '每天读书');
       expect(db.memories(partner).single['body'], 'A');
-      expect(db.tools.enabled, false);
+      expect(db.tools.enabled, isTrue);
+      expect(Capability.values.every(db.tools.allowed), isTrue);
       expect(db.waiting(session), isEmpty);
       expect(
         dir.listSync().where((e) => e.path.endsWith('.bak')),

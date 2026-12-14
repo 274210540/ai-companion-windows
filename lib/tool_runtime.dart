@@ -13,10 +13,10 @@ CREATE TABLE action_approvals(run_id INTEGER PRIMARY KEY REFERENCES tool_runs ON
 ''';
 
 enum Capability {
-  files('文件访问', '仅限授权目录'),
-  commands('受限命令', '仅限命令模板'),
+  files('文件访问', '选择本次使用的目录，或保存常用目录'),
+  commands('命令行', 'PowerShell 终端与伙伴命令，执行前核对原文'),
   screen('屏幕读取', '仅用户主动分享'),
-  desktop('电脑操作', '限指定应用'),
+  desktop('电脑操作', '使用时选择窗口，也可以保存常用应用'),
   browser('浏览器', '独立受控浏览器'),
   mic('麦克风', '仅用户按住录音');
 
@@ -95,11 +95,15 @@ class ToolRuntime {
     'SELECT * FROM partner_permissions WHERE partner_id=?',
     [partner],
   ).firstOrNull;
-  PermissionMode mode(int partner) =>
-      PermissionMode.values
-          .where((e) => e.name == _policy(partner)?['mode'])
-          .firstOrNull ??
-      PermissionMode.ask;
+  PermissionMode mode(int partner) {
+    final policy = _policy(partner);
+    if (policy == null) return PermissionMode.full;
+    return PermissionMode.values
+            .where((e) => e.name == policy['mode'])
+            .firstOrNull ??
+        PermissionMode.ask;
+  }
+
   Set<String> blocked(int partner) => Set<String>.from(
     jsonDecode(_policy(partner)?['blocked'] as String? ?? '[]') as List,
   );
@@ -123,6 +127,14 @@ class ToolRuntime {
   void setEnabled(bool value) {
     cancel();
     _db.execute('UPDATE tool_global_settings SET enabled=?', [value ? 1 : 0]);
+  }
+
+  void enableAll() {
+    cancel();
+    _store._transaction(() {
+      _db.execute('UPDATE tool_global_settings SET enabled=1');
+      _db.execute('UPDATE tool_permissions SET enabled=1');
+    });
   }
 
   void configure(

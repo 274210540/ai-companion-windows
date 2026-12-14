@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS device_scopes(
 UPDATE tool_permissions SET enabled=0 WHERE capability IN ('screen','desktop','browser','mic');
 """;
 const deviceLabels = {
+  'terminal': '打开独立 PowerShell',
+  'powershell': '执行伙伴提出的 PowerShell 命令',
+  'result': '分享命令结果',
   'windows': '选择窗口',
   'inspect': '读取控件结构',
   'capture': '截取窗口并识别文字',
@@ -229,6 +232,9 @@ class DeviceSession {
         ]);
         final ok = await Future.any([
           approve('$label · P$risk\n$target', switch (action) {
+            'powershell' =>
+              '命令以当前用户权限运行，起始目录不是沙箱。命令可能修改文件、访问其他目录或联网。仅在理解完整命令时允许。',
+            'result' => '命令已运行。请核对以下内容再发给模型。拒绝分享不会撤销已执行的操作。',
             'fill' => '替换目标框原文。请先保留原值，部分应用可用 Ctrl+Z 撤销。',
             'copy' => '覆盖系统剪贴板。',
             'launch' => '打开指定程序，不传递参数。',
@@ -246,7 +252,9 @@ class DeviceSession {
           status = ToolResult.expired;
           throw const DeviceFailure('批准已过期。');
         }
-        if (!ok) throw const DeviceFailure('已拒绝本次操作。');
+        if (!ok) {
+          throw DeviceFailure(action == 'result' ? '命令已运行，未分享输出。' : '已拒绝本次操作。');
+        }
         db.execute("UPDATE action_approvals SET status='已批准' WHERE run_id=?", [
           id,
         ]);
@@ -257,7 +265,10 @@ class DeviceSession {
       db.execute("UPDATE tool_runs SET decision='运行中' WHERE id=?", [id]);
       final result = await work();
       _check();
-      status = ToolResult.completed;
+      status =
+          action == 'powershell' && result is Map && result['exitCode'] != 0
+          ? ToolResult.failed
+          : ToolResult.completed;
       return result;
     } finally {
       _busy = false;
@@ -283,7 +294,9 @@ class DeviceSession {
     }
   }
 
-  Future<List<Map<String, dynamic>>> windows() async {
+  Future<List<Map<String, dynamic>>> windows({
+    bool includeTemporary = false,
+  }) async {
     _check();
     if (![Capability.screen, Capability.desktop].contains(capability)) {
       throw const DeviceFailure('未授权窗口。');
@@ -298,30 +311,42 @@ class DeviceSession {
     return (data['windows'] as List)
         .cast<Map<String, dynamic>>()
         .where(
-          (w) => capability == Capability.screen || scope(w['file']) != null,
+          (w) =>
+              includeTemporary ||
+              capability == Capability.screen ||
+              scope(w['file']) != null,
         )
         .toList();
   }
 
-  Future<Map<String, dynamic>> select(Map<String, dynamic> window) async {
+  Future<Map<String, dynamic>> select(
+    Map<String, dynamic> window, {
+    bool once = false,
+  }) async {
     _check();
     final screen = capability == Capability.screen;
     final grant = screen ? null : scope(window['file']);
-    if (!screen && (capability != Capability.desktop || grant == null)) {
+    if (!screen &&
+        (capability != Capability.desktop || grant == null && !once)) {
       throw const DeviceFailure('此应用未授权。');
     }
-    final args = Map<String, dynamic>.unmodifiable({
-      ...window,
-      if (!screen) 'hash': grant!['fingerprint'],
-    });
+    final args = Map<String, dynamic>.of(window);
     final op = screen ? 'capture' : 'inspect';
     _window = null;
     _nodes = [];
     final data = await _run(
       op,
-      args['title'],
+      screen ? args['title'] : '${args["title"]}\n${args["file"]}',
       0,
-      () => _one({...args, 'op': op}),
+      () async {
+        if (!screen) {
+          args['hash'] =
+              grant?['fingerprint'] ??
+              (await _one({...args, 'op': 'grant'}))['hash'];
+        }
+        return _one({...args, 'op': op});
+      },
+      force: !screen && grant == null,
     );
     _window = args;
     if (!screen) _setNodes(data);
@@ -347,6 +372,90 @@ class DeviceSession {
       1,
       () => _one({'op': 'launch', 'file': path, 'hash': grant['fingerprint']}),
       force: true,
+    );
+  }
+
+  bool _commandUsed = false;
+
+  void _checkTerminal(String directory) {
+    _check();
+    if (capability != Capability.commands ||
+        !RegExp(r'^[a-zA-Z]:\\').hasMatch(directory) ||
+        !Directory(directory).existsSync() ||
+        _hiddenCode.hasMatch(directory)) {
+      throw const DeviceFailure('请检查命令行权限与起始目录。');
+    }
+  }
+
+  static final _hiddenCode = RegExp(
+    r'[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]',
+  );
+
+  Future<void> terminal(String directory) async {
+    _checkTerminal(directory);
+    await _run(
+      'terminal',
+      directory,
+      1,
+      () => _one({'op': 'terminal', 'directory': directory}),
+    );
+  }
+
+  Future<String> command(
+    String directory,
+    String script,
+    String destination,
+  ) async {
+    _checkTerminal(directory);
+    final command = script.replaceAll('\r\n', '\n');
+    if (_commandUsed ||
+        command.trim().isEmpty ||
+        command.length > 8192 ||
+        _hiddenCode.hasMatch(command)) {
+      throw const DeviceFailure('命令无效、含有隐藏字符或本轮已使用。');
+    }
+    _commandUsed = true;
+    final result = await _run(
+      'powershell',
+      '起始目录 · $directory\n\n$command',
+      3,
+      () async {
+        _checkTerminal(directory);
+        final host = factory();
+        _children.add(host);
+        try {
+          return await host.request({
+            'op': 'powershell',
+            'directory': directory,
+            'command': command,
+          }, seconds: 600);
+        } finally {
+          _children.remove(host);
+          host.close();
+        }
+      },
+      direct: false,
+    );
+    final output = [
+      result['output'] as String,
+      result['errorText'] as String,
+    ].join('\n').trim();
+    final filtered = const LineSplitter()
+        .convert(output)
+        .map(
+          (line) => credentialText.hasMatch(line)
+              ? '[已隐去疑似凭据]'
+              : line.replaceAll(_hiddenCode, '�'),
+        )
+        .join('\n');
+    final preview =
+        "退出码 · ${result['exitCode']}\n${filtered.length > 5000 ? '${filtered.substring(0, 5000)}\n[已截断]' : filtered}";
+    return _run(
+      'result',
+      '接收方 · $destination\n\n$preview',
+      3,
+      () async => preview,
+      direct: false,
     );
   }
 
@@ -395,11 +504,11 @@ class DeviceSession {
   }
 
   DeviceHost? _browser;
-  Future<void> openSite(String url) async {
+  Future<void> openSite(String url, {bool once = false}) async {
     _check();
     final origin = siteOrigin(url);
     if (capability != Capability.browser ||
-        scope(origin) == null ||
+        scope(origin) == null && !once ||
         _browser != null) {
       throw const DeviceFailure('请先在系统设置授权该网站，每次协助仅限一个网站。');
     }
@@ -420,7 +529,7 @@ class DeviceSession {
         host.close();
         rethrow;
       }
-    });
+    }, force: scope(origin) == null);
   }
 
   Future<String> site(String op) async {

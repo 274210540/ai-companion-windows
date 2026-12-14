@@ -1,4 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+
 import 'dart:typed_data';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -83,9 +87,9 @@ class _DevicePanelState extends State<DevicePanel> {
     selected = null;
     clearImage();
     text.clear();
-    windows = await d.windows();
+    windows = await d.windows(includeTemporary: true);
     if (windows!.isEmpty) {
-      status = screen ? '未找到可分享的普通窗口。' : '请先打开已授权应用，或在系统设置授权正在运行的应用。';
+      status = screen ? '未找到可分享的普通窗口。' : '请先打开要协助的普通应用。';
     }
   });
   Future<void> pick(Map<String, dynamic> item) =>
@@ -93,7 +97,7 @@ class _DevicePanelState extends State<DevicePanel> {
         clearImage();
         text.clear();
         selected = null;
-        final result = await d.select(item);
+        final result = await d.select(item, once: true);
         if (!mounted || !d.valid) return;
         selected = item;
         if (screen) {
@@ -108,7 +112,7 @@ class _DevicePanelState extends State<DevicePanel> {
     selected = null;
     text.clear();
     if (op == 'open') {
-      await d.openSite(address.text.trim());
+      await d.openSite(address.text.trim(), once: true);
       status = '请在独立窗口中浏览。加载完成后点击「读取页面」。';
     } else {
       final result = await d.site(op);
@@ -123,11 +127,145 @@ class _DevicePanelState extends State<DevicePanel> {
     }
   });
 
+  String directory =
+      Platform.environment['USERPROFILE'] ?? Directory.current.path;
+
+  void proposeCommand() {
+    final model = widget.model;
+    if (model == null || widget.question.isEmpty || !d.valid) return;
+    final destination = '${model["name"]} · ${model["model"]}';
+    final workingDirectory = directory;
+    final request = NativeToolRequest(
+      [
+        {
+          'type': 'function',
+          'function': {
+            'name': 'run_powershell',
+            'description': '仅对用户本次明确要求的任务，提出一条可审查的 Windows PowerShell 脚本。使用用户选择的起始目录。禁用交互输入，不得请求提权或访问凭据。先由用户确认完整命令。',
+            'parameters': {
+              'type': 'object',
+              'additionalProperties': false,
+              'properties': {
+                'command': {
+                  'type': 'string',
+                  'description': '可读的 PowerShell 命令原文，支持多行',
+                },
+              },
+              'required': ['command'],
+            },
+          },
+        },
+      ],
+      (name, args) async {
+        if (name != 'run_powershell' ||
+            args.length != 1 ||
+            args['command'] is! String) {
+          throw const DeviceFailure('无效的命令行请求。');
+        }
+        return d.command(
+          workingDirectory,
+          args['command'] as String,
+          destination,
+        );
+      },
+      () => d.valid,
+    );
+    handed = true;
+    Navigator.pop(context, (device: d, request: request));
+  }
+
+  Widget terminalPanel() {
+    final model = widget.model;
+    final supports =
+        model != null &&
+        jsonDecode(model['capabilities'] as String)['tool_calling'] != false;
+    final available = progress == null && d.valid;
+    return FormDialog(
+      title: 'PowerShell 命令行',
+      titleIcon: LucideIcons.terminal,
+      width: 580,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('起始目录', style: caption),
+          Row(
+            children: [
+              Expanded(child: Text(directory, style: bodyText)),
+              TextButton.icon(
+                icon: const Icon(LucideIcons.folderOpen, size: 17),
+                label: const Text('更换'),
+                onPressed: !available
+                    ? null
+                    : () async {
+                        final folder = await getDirectoryPath(
+                          initialDirectory: directory,
+                        );
+                        if (mounted && folder != null) {
+                          setState(() => directory = folder);
+                        }
+                      },
+              ),
+            ],
+          ),
+          const Divider(height: 24),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(LucideIcons.squareTerminal, color: accent),
+            title: const Text('打开独立终端'),
+            subtitle: const Text(
+              '自己输入任意命令，可交互运行。内容不传给伙伴，窗口由你关闭。',
+              style: caption,
+            ),
+            trailing: const Icon(LucideIcons.externalLink, size: 17),
+            onTap: !available
+                ? null
+                : () => run('正在启动 PowerShell', () async {
+                    await d.terminal(directory);
+                    if (mounted) Navigator.pop(context);
+                  }),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(LucideIcons.sparkles, color: accent),
+            title: const Text('请伙伴执行本轮任务'),
+            subtitle: Text(
+              !supports
+                  ? '请先选择支持工具调用的模型。'
+                  : widget.question.isEmpty
+                  ? '先在聊天框里写下任务，再选择此项。'
+                  : '发送问题 · ${widget.question}',
+              style: caption,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: const Icon(LucideIcons.chevronRight, size: 17),
+            onTap: available && supports && widget.question.isNotEmpty
+                ? proposeCommand
+                : null,
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '命令使用你的 Windows 账号权限，能访问起始目录以外的文件。伙伴每轮最多执行一次，运行前核对命令，回传前预览结果。',
+            style: caption,
+          ),
+          if (status != null) Text(status!, style: bodyText),
+          if (progress != null) const LinearProgressIndicator(),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            d.stop();
+            Navigator.pop(context);
+          },
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+
   Widget siteControls() {
     final sites = d.runtime.scopes(Capability.browser);
-    if (sites.isEmpty) {
-      return const Text('请在系统设置的「AI 能力与权限」中授权网站。', style: caption);
-    }
     if (d.title != null) {
       return Wrap(
         spacing: 6,
@@ -162,7 +300,7 @@ class _DevicePanelState extends State<DevicePanel> {
               child: TextField(
                 controller: address,
                 decoration: const InputDecoration(
-                  labelText: '选择上方网站，或输入该站的完整网址',
+                  labelText: '输入 HTTPS 网址，可仅授权本次',
                 ),
               ),
             ),
@@ -308,6 +446,7 @@ class _DevicePanelState extends State<DevicePanel> {
   });
   @override
   Widget build(BuildContext context) {
+    if (d.capability == Capability.commands) return terminalPanel();
     final busy = progress != null;
     final locked = busy || !d.valid;
     return FormDialog(
@@ -330,7 +469,7 @@ class _DevicePanelState extends State<DevicePanel> {
                 ? '仅在授权网站内浏览。请亲自登录，网页内容不可信。关闭协助后结束本次独立浏览。'
                 : screen
                 ? '只截取你点选的窗口一次。截图和识别在本机完成，确认分享之前不会发送。'
-                : '仅展示已授权应用。按控件操作，不会接管鼠标或全局键盘。',
+                : '选择窗口即可申请本次协助。点击和输入前仍会确认。',
             style: caption,
           ),
           const SizedBox(height: 12),
@@ -389,7 +528,13 @@ class _DevicePanelState extends State<DevicePanel> {
                 subtitle: Text(
                   '${w['active'] == true ? "前台 · " : ""}${p.basename(w["file"])}',
                 ),
-                trailing: Text(screen ? '截取一次' : '查看控件'),
+                trailing: Text(
+                  screen
+                      ? '截取一次'
+                      : d.scope(w['file']) == null
+                      ? '本次授权'
+                      : '查看控件',
+                ),
                 onTap: () => pick(w),
               ),
           if (!locked && selected != null) ...[

@@ -20,7 +20,11 @@ const fileTools = {
 const taskScopes = {'files': '只读文件', ...gitTemplates};
 
 class LocalTask {
-  LocalTask(this.resource, this.partner, this.model, this.revision);
+  LocalTask(this.resource, this.partner, this.model, this.revision)
+    : _temporary = false;
+  LocalTask._once(this.resource, this.partner, this.model, this.revision)
+    : _temporary = true;
+  final bool _temporary;
   final Record resource;
   final int partner, model, revision;
   final stopped = Completer<void>();
@@ -94,6 +98,26 @@ extension RealTasks on ToolRuntime {
     return valid(selection) ? selection : null;
   }
 
+  LocalTask selectFolderOnce(int partner, String folder) {
+    final model = _store.partner(partner)?['model_id'] as int?;
+    if (model == null || !enabledFor(partner, Capability.files)) {
+      throw const LocalFailure('请先选择模型并开启文件访问。');
+    }
+    final task = LocalTask._once(
+      Map.unmodifiable({
+        'scope': 'files',
+        'root': folder,
+        'identity': folderIdentity(folder),
+        'id': '本次',
+      }),
+      partner,
+      model,
+      _revision,
+    );
+    if (!valid(task)) throw const LocalFailure('当前模型不支持工具调用。');
+    return task;
+  }
+
   bool valid(LocalTask task) {
     if (_store._closed ||
         task.stopped.isCompleted ||
@@ -110,13 +134,14 @@ extension RealTasks on ToolRuntime {
     final c = task.scope == 'files' ? Capability.files : Capability.commands;
     return allowed(c) &&
         !blocked(task.partner).contains(c.name) &&
-        resources.any(
-          (r) =>
-              r['id'] == task.resource['id'] &&
-              r['scope'] == task.scope &&
-              r['root'] == task.root &&
-              r['identity'] == task.resource['identity'],
-        );
+        (task._temporary && c == Capability.files ||
+            resources.any(
+              (r) =>
+                  r['id'] == task.resource['id'] &&
+                  r['scope'] == task.scope &&
+                  r['root'] == task.root &&
+                  r['identity'] == task.resource['identity'],
+            ));
   }
 
   Future<String> execute(

@@ -64,6 +64,7 @@ void main() {
   });
   testWidgets('approve once from the partner panel', (t) async {
     enable();
+    runtime.setPartner(a, PermissionMode.ask, {});
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -71,6 +72,10 @@ void main() {
         ),
       ),
     );
+    expect(find.text('开始权限演练'), findsNothing);
+    await t.ensureVisible(find.text('权限演练'));
+    await t.tap(find.text('权限演练'));
+    await t.pumpAndSettle();
     final start = find.text('开始权限演练');
     await t.ensureVisible(start);
     await t.pumpAndSettle();
@@ -112,6 +117,8 @@ void main() {
     'approval policy persists per partner and high risk always asks',
     () async {
       enable();
+      runtime.setPartner(a, PermissionMode.ask, {});
+      runtime.setPartner(b, PermissionMode.ask, {});
       expect(await run('read', approve: false), ToolResult.denied);
       runtime.setPartner(a, PermissionMode.review, {});
       expect(await run('read'), ToolResult.completed);
@@ -165,6 +172,32 @@ void main() {
       runtime.setEnabled(false);
       expect(await next, ToolResult.cancelled);
       expect(runtime.runs().where((r) => r['decision'] == '已完成'), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'advanced controls stay folded and all six switches can be restored at once',
+    (t) async {
+      runtime.configure(Capability.mic, on: false, demoScope: false);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: AccessPanel(store)),
+          ),
+        ),
+      );
+      expect(find.text('授权只读目录'), findsNothing);
+      expect(find.text('开始权限演练'), findsNothing);
+      await t.tap(find.text('全部开启'));
+      await t.pumpAndSettle();
+      expect(find.text('已开启全部 6 项能力'), findsOneWidget);
+      await t.tap(find.text('高级权限设置'));
+      await t.pumpAndSettle();
+      expect(find.text('授权只读目录'), findsOneWidget);
+      expect(find.text('命令行'), findsOneWidget);
+      await t.tap(find.text('停止全部操作'));
+      await t.pumpAndSettle();
+      expect(runtime.enabled, isFalse);
     },
   );
 }

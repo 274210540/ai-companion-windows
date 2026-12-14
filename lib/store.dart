@@ -86,7 +86,7 @@ class Store {
   Store._(this.directory, this._db);
   final Directory directory;
   final Database _db;
-  static const _schemaVersion = 9;
+  static const _schemaVersion = 10;
 
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
@@ -130,6 +130,22 @@ class Store {
           if (version < 7) db.execute(_localSchema);
           if (version < 8) db.execute(_proactiveSchema);
           if (version < 9) db.execute(_deviceSchema);
+          if (version < 10) {
+            // Older versions represented untouched switches by missing rows.
+            if (version < 6 ||
+                version >= 7 &&
+                    db
+                        .select('SELECT 1 FROM tool_permissions LIMIT 1')
+                        .isEmpty) {
+              db.execute('UPDATE tool_global_settings SET enabled=1');
+            }
+            for (final c in Capability.values) {
+              db.execute(
+                'INSERT OR IGNORE INTO tool_permissions(capability,enabled) VALUES(?,1)',
+                [c.name],
+              );
+            }
+          }
           db.execute('PRAGMA user_version = $_schemaVersion');
         });
       }

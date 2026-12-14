@@ -1011,7 +1011,9 @@ class _DesktopState extends State<_Desktop> {
             (model['window'] as int)) {
           throw const ChatProblem('context', '资料较长，请精简后重新分享或选择更大的上下文窗口。');
         }
-        current.progress = '本轮分享 · ${view.device.capability.title}';
+        current.progress = view.device.capability == Capability.commands
+            ? '本轮命令行任务 · 可随时停止'
+            : '本轮分享 · ${view.device.capability.title}';
         reply = client.stream(
           base: base,
           model: model['model'] as String,

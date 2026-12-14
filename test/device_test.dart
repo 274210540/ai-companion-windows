@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:companion/store.dart';
 import 'package:companion/voice_panel.dart';
+import 'package:companion/device_panel.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'package:companion/bridge.dart';
@@ -26,6 +27,12 @@ class FakeHost extends DeviceHost {
     calls.add(input['op']);
     if (wait != null) await wait!.future;
     return switch (input['op']) {
+      'powershell' => {
+        'exitCode': 0,
+        'output': 'example output',
+        'errorText': '',
+      },
+      'grant' => {'hash': 'test'},
       'voice' => {'ready': true, 'language': '中文'},
       'start' => {'recording': true},
       'stop' => {'text': '今天天气很好'},
@@ -93,6 +100,7 @@ void main() {
       (_, _, _) async => true,
       host: () => host,
     );
+    runtime.setEnabled(false);
     expect(() => start(a), throwsA(isA<DeviceFailure>()));
     allow(Capability.screen);
     runtime.setPartner(b, PermissionMode.full, {'screen'});
@@ -331,6 +339,144 @@ void main() {
       await tester.tap(find.text('放入草稿'));
       await tester.pumpAndSettle();
       expect(result, '已修改');
+    },
+  );
+
+  test('six capabilities start enabled, partner overrides and disabled switches survive v9 migration', () {
+    expect(runtime.enabled, isTrue);
+    expect(Capability.values.every(runtime.allowed), isTrue);
+    expect(runtime.mode(a), PermissionMode.full);
+    expect(runtime.resources, isEmpty);
+    runtime.configure(Capability.commands, on: false, demoScope: false);
+    runtime.setPartner(b, PermissionMode.review, {'files'});
+    runtime.setEnabled(false);
+    db.close();
+    final old = sqlite3.open('${dir.path}/companion.sqlite3');
+    old.execute(
+      "DELETE FROM tool_permissions WHERE capability='browser'; PRAGMA user_version=9;",
+    );
+    old.close();
+    db = Store.open(dir);
+    runtime = db.tools;
+    expect(runtime.enabled, isFalse);
+    expect(runtime.allowed(Capability.commands), isFalse);
+    expect(runtime.allowed(Capability.browser), isTrue);
+    runtime.enableAll();
+    expect(runtime.enabled, isTrue);
+    expect(Capability.values.every(runtime.allowed), isTrue);
+    expect(runtime.mode(b), PermissionMode.review);
+    expect(runtime.enabledFor(b, Capability.files), isFalse);
+    expect(runtime.enabledFor(a, Capability.files), isTrue);
+  });
+
+  test('partner command requires original script approval and separate output consent, even in full mode', () async {
+    final host = FakeHost();
+    final prompts = <String>[];
+    var approvals = 0;
+    DeviceSession start() =>
+        runtime.device(a, Capability.commands, (target, impact, _) async {
+          prompts.add(target);
+          return approvals-- > 0;
+        }, host: () => host);
+    const script = '1..3 | Measure-Object -Sum';
+    Future<String> run(DeviceSession d) =>
+        d.command(dir.path, script, 'mock model');
+    await expectLater(run(start()), throwsA(isA<DeviceFailure>()));
+    expect(host.calls, isEmpty);
+    expect(prompts.first, contains(script));
+    expect(prompts.first, contains(dir.path));
+    approvals = 1;
+    await expectLater(run(start()), throwsA(isA<DeviceFailure>()));
+    expect(prompts.last, contains('example output'));
+    expect(prompts.last, contains('mock model'));
+    expect(host.calls, ['powershell']);
+    approvals = 2;
+    final d = start();
+    expect(await run(d), contains('example output'));
+    await expectLater(run(d), throwsA(isA<DeviceFailure>()));
+    expect(host.calls, ['powershell', 'powershell']);
+    expect(runtime.runs().toString(), isNot(contains('example output')));
+    expect(runtime.runs().toString(), isNot(contains(script)));
+    await expectLater(
+      start().command(dir.path, 'a\u202Eb', 'model'),
+      throwsA(isA<DeviceFailure>()),
+    );
+    runtime.setPartner(a, PermissionMode.full, {'commands'});
+    expect(start, throwsA(isA<DeviceFailure>()));
+  });
+
+  test(
+    'temporary app and site choices require consent and leave no stored scopes',
+    () async {
+      bool accept = false;
+      DeviceSession get(Capability c) =>
+          runtime.device(a, c, (_, _, _) async => accept, host: FakeHost.new);
+      final d = get(Capability.desktop), web = get(Capability.browser);
+      await expectLater(
+        d.select(win, once: true),
+        throwsA(isA<DeviceFailure>()),
+      );
+      await expectLater(
+        web.openSite('https://example.org', once: true),
+        throwsA(isA<DeviceFailure>()),
+      );
+      accept = true;
+      await d.select(win, once: true);
+      await web.openSite('https://example.org', once: true);
+      expect(d.nodes, isNotEmpty);
+      expect(web.title, 'https://example.org');
+      expect(runtime.scopes(Capability.browser), isEmpty);
+      expect(runtime.scopes(Capability.desktop), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'terminal choice hands off only this turn and cannot silently run a command',
+    (tester) async {
+      final host = FakeHost();
+      final device = runtime.device(
+        a,
+        Capability.commands,
+        (_, _, _) async => false,
+        host: () => host,
+      );
+      DeviceView? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  result = await showDialog<DeviceView>(
+                    context: context,
+                    builder: (_) => DevicePanel(device, {
+                      'capabilities': '{}',
+                      'name': 'Dev',
+                      'model': 'mock',
+                    }, '计算平方'),
+                  );
+                },
+                child: const Text('测试输入'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('测试输入'));
+      await tester.pumpAndSettle();
+      expect(find.text('打开独立终端'), findsOneWidget);
+      expect(host.calls, isEmpty);
+      await tester.tap(find.text('请伙伴执行本轮任务'));
+      await tester.pumpAndSettle();
+      final task = result!.request;
+      expect(task.tools, hasLength(1));
+      expect(host.calls, isEmpty);
+      await expectLater(
+        task.run('run_powershell', {'command': '1+1'}),
+        throwsA(isA<DeviceFailure>()),
+      );
+      expect(host.calls, isEmpty);
+      device.stop();
     },
   );
 }

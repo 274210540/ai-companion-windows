@@ -47,27 +47,38 @@ class DeviceHost {
         const [],
         workingDirectory: folder,
         runInShell: false,
-        includeParentEnvironment: false,
+        // Only the user's independent console needs their complete toolchain environment.
+        includeParentEnvironment: input['op'] == 'terminal',
         environment: {
           for (final e in Platform.environment.entries)
-            if (const [
-              'systemroot',
-              'windir',
-              'temp',
-              'tmp',
-              'localappdata',
-              'appdata',
-              'userprofile',
-              'programfiles',
-              'programfiles(x86)',
-              'programdata',
-              'commonprogramfiles',
-              'commonprogramfiles(x86)',
-              'username',
-              'userdomain',
-              'homedrive',
-              'homepath',
-            ].contains(e.key.toLowerCase()))
+            if (input['op'] == 'powershell' &&
+                    const [
+                      'path',
+                      'pathext',
+                      'psmodulepath',
+                      'systemdrive',
+                      'comspec',
+                      'os',
+                      'processor_architecture',
+                    ].contains(e.key.toLowerCase()) ||
+                const [
+                  'systemroot',
+                  'windir',
+                  'temp',
+                  'tmp',
+                  'localappdata',
+                  'appdata',
+                  'userprofile',
+                  'programfiles',
+                  'programfiles(x86)',
+                  'programdata',
+                  'commonprogramfiles',
+                  'commonprogramfiles(x86)',
+                  'username',
+                  'userdomain',
+                  'homedrive',
+                  'homepath',
+                ].contains(e.key.toLowerCase()))
               e.key: e.value,
         },
       );
