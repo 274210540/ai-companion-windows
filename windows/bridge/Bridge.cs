@@ -29,9 +29,13 @@ internal static partial class Bridge {
     }
     static void Error(string message) {Send(new {error=message});}
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
     [STAThread]
     static void Main() {
-        Console.InputEncoding=new UTF8Encoding(false);
+        if(!Console.IsInputRedirected || !Console.IsOutputRedirected)return;
+        // Read Dart's redirected pipe as a file handle. Console.ReadLine can stall on repeated Windows pipe writes.
+        var input=new Microsoft.Win32.SafeHandles.SafeFileHandle(GetStdHandle(-10),false);
+        Console.SetIn(new StreamReader(new FileStream(input,FileAccess.Read,4096,false),new UTF8Encoding(false),false,4096));
         Console.OutputEncoding=new UTF8Encoding(false);
         try {
             if(new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)){
@@ -41,6 +45,7 @@ internal static partial class Bridge {
             var request=Json.Deserialize<Map>(Console.ReadLine());
             string op=Arg(request,"op");
             switch(op) {
+                case "voice": Voice();break;
                 case "open": Application.Run(new SiteWindow(request));break;
                 case "windows": Send(new {windows=Windows()});break;
                 case "grant": case "capture": case "inspect": case "uia": case "launch":

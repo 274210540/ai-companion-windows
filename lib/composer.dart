@@ -159,6 +159,15 @@ class Composer extends StatelessWidget {
                             color: muted,
                           ),
                         ),
+                        IconButton(
+                          tooltip: '按住说话 · 本地转文字',
+                          onPressed: () => device(Capability.mic),
+                          icon: const Icon(
+                            LucideIcons.mic,
+                            size: 18,
+                            color: muted,
+                          ),
+                        ),
                         PopupMenuButton<String>(
                           tooltip: '工具与输入',
                           icon: const Icon(

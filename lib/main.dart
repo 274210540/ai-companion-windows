@@ -16,6 +16,7 @@ import 'forms.dart';
 import 'context_panel.dart';
 import 'composer.dart';
 import 'device_panel.dart';
+import 'voice_panel.dart';
 import 'queue_dialog.dart';
 import 'memory.dart';
 import 'permissions.dart';
@@ -776,6 +777,31 @@ class _DesktopState extends State<_Desktop> {
     final model = modelId == null ? null : _store.model(modelId);
     final input = _input.text.trim();
     try {
+      if (capability == Capability.mic) {
+        final original = _input.value;
+        final words = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => VoicePanel(d),
+        );
+        if (words != null &&
+            mounted &&
+            _sessionId == session &&
+            _input.text == original.text) {
+          final range = original.selection.isValid
+              ? original.selection
+              : TextSelection.collapsed(offset: original.text.length);
+          _input.value = TextEditingValue(
+            text: original.text.replaceRange(range.start, range.end, words),
+            selection: TextSelection.collapsed(
+              offset: range.start + words.length,
+            ),
+          );
+          _saveDraft(session, _input.text);
+          _focusComposer();
+        }
+        return;
+      }
       final data = await showDialog<DeviceView>(
         context: context,
         barrierDismissible: false,

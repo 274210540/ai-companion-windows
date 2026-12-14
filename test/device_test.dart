@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:companion/store.dart';
+import 'package:companion/voice_panel.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'package:companion/bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -23,6 +26,9 @@ class FakeHost extends DeviceHost {
     calls.add(input['op']);
     if (wait != null) await wait!.future;
     return switch (input['op']) {
+      'voice' => {'ready': true, 'language': '中文'},
+      'start' => {'recording': true},
+      'stop' => {'text': '今天天气很好'},
       'capture' => {'png': 'AA==', 'text': 'Hello'},
       'page' => {
         'text': 'local',
@@ -204,6 +210,127 @@ void main() {
       runtime.setScope(Capability.browser, origin, false);
       expect(host.closed, isTrue);
       await expectLater(d.site('page'), throwsA(isA<DeviceFailure>()));
+    },
+  );
+
+  test('mic opens only after press, stops before returning text, does not create chat', () async {
+    allow(Capability.mic);
+    final host = FakeHost();
+    final device = runtime.device(
+      a,
+      Capability.mic,
+      (_, _, _) async => true,
+      host: () => host,
+    );
+    final press = Completer<void>(),
+        release = Completer<void>(),
+        ready = Completer<void>(),
+        recording = Completer<void>();
+    final text = device.dictate(
+      ready: (_) => ready.complete(),
+      pressed: press.future,
+      released: release.future,
+      recording: recording.complete,
+    );
+    await ready.future;
+    expect(host.calls, ['voice']);
+    press.complete();
+    await recording.future;
+    expect(host.calls, ['voice', 'start']);
+    release.complete();
+    expect(await text, '今天天气很好');
+    expect(host.closed, isTrue);
+    expect(host.calls, ['voice', 'start', 'stop']);
+    expect(runtime.runs().toString(), isNot(contains('今天天气很好')));
+  });
+  test('revocation while ready can never start delayed mic capture', () async {
+    allow(Capability.mic);
+    final host = FakeHost();
+    final device = runtime.device(
+      a,
+      Capability.mic,
+      (_, _, _) async => true,
+      host: () => host,
+    );
+    final press = Completer<void>(),
+        release = Completer<void>(),
+        ready = Completer<void>();
+    final text = device.dictate(
+      ready: (_) => ready.complete(),
+      pressed: press.future,
+      released: release.future,
+      recording: () => fail('must not capture'),
+    );
+    await ready.future;
+    runtime.configure(Capability.mic, on: false, demoScope: false);
+    press.complete();
+    await expectLater(text, throwsA(isA<DeviceFailure>()));
+    expect(host.closed, isTrue);
+    expect(host.calls, ['voice']);
+  });
+
+  test('v8 upgrade backs up the database, keeps partners and disables legacy demo grants', () {
+    allow(Capability.mic);
+    runtime.configure(Capability.browser, on: true, demoScope: true);
+    db.close();
+    final old = sqlite3.open('${dir.path}/companion.sqlite3');
+    old.execute('DROP TABLE device_scopes; PRAGMA user_version=8;');
+    old.close();
+    db = Store.open(dir);
+    expect(db.partner(a)!['name'], 'A');
+    expect(db.tools.enabled, isTrue);
+    expect(db.tools.allowed(Capability.browser), isFalse);
+    expect(db.tools.allowed(Capability.mic), isFalse);
+    expect(
+      dir.listSync().where((e) => e.path.endsWith('.sqlite3.bak')),
+      hasLength(1),
+    );
+  });
+  testWidgets(
+    'push to talk waits for a hold and lets the user edit the preview',
+    (tester) async {
+      allow(Capability.mic);
+      final host = FakeHost();
+      final d = runtime.device(
+        a,
+        Capability.mic,
+        (_, _, _) async => true,
+        host: () => host,
+      );
+      String? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  result = await showDialog<String>(
+                    context: context,
+                    builder: (_) => VoicePanel(d),
+                  );
+                },
+                child: const Text('测试输入'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('测试输入'));
+      await tester.pumpAndSettle();
+      expect(host.calls, ['voice']);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(KeyboardListener).last),
+      );
+      await tester.pump();
+      expect(host.calls, ['voice', 'start']);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('今天天气很好'), findsOneWidget);
+      expect(result, isNull);
+      await tester.enterText(find.byType(TextField), '已修改');
+      await tester.tap(find.text('放入草稿'));
+      await tester.pumpAndSettle();
+      expect(result, '已修改');
     },
   );
 }

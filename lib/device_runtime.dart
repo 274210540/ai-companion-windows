@@ -350,6 +350,50 @@ class DeviceSession {
     );
   }
 
+  Future<String> dictate({
+    required void Function(String language) ready,
+    required Future<void> pressed,
+    required Future<void> released,
+    required void Function() recording,
+  }) async {
+    _check();
+    if (capability != Capability.mic) throw const DeviceFailure('没有麦克风权限。');
+    return _run('voice', '按住后才录音，松开即停止，音频只在本机识别。', 0, () async {
+      final host = factory();
+      _children.add(host);
+      try {
+        final init = await host.request({'op': 'voice'});
+        _check();
+        if (init['ready'] != true) throw const DeviceFailure('语音组件不可用。');
+        ready(init['language'] as String);
+        final held = await Future.any([
+          pressed.then((_) => true),
+          stopped.then((_) => false),
+          released.then((_) => false),
+        ]).timeout(const Duration(seconds: 60), onTimeout: () => false);
+        if (!held) throw const DeviceFailure('录音等待已结束，请重新开始。');
+        _check();
+        final started = await Future.any([
+          host
+              .request({'op': 'start'}, seconds: 4)
+              .then((v) => v['recording'] == true),
+          released.then((_) => false),
+        ]);
+        if (!started) throw const DeviceFailure('按住时间过短，已取消。');
+        _check();
+        recording();
+        await Future.any([released, stopped.then<void>((_) {})])
+            .timeout(const Duration(seconds: 44), onTimeout: () {});
+        _check();
+        final result = await host.request({'op': 'stop'}, seconds: 40);
+        return (result['text'] as String).trim();
+      } finally {
+        _children.remove(host);
+        host.close();
+      }
+    });
+  }
+
   DeviceHost? _browser;
   Future<void> openSite(String url) async {
     _check();

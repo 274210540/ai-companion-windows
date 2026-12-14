@@ -438,10 +438,18 @@ class _DevicePanelState extends State<DevicePanel> {
                           style: bodyText,
                         ),
                       ),
-                      for (final action in n['actions'])
-                        TextButton(
-                          onPressed: () => act(i, action),
-                          child: Text(deviceLabels[action]!),
+                      if ((n['actions'] as List).isNotEmpty)
+                        Flexible(
+                          child: Wrap(
+                            alignment: WrapAlignment.end,
+                            children: [
+                              for (final action in n['actions'])
+                                TextButton(
+                                  onPressed: () => act(i, action),
+                                  child: Text(deviceLabels[action]!),
+                                ),
+                            ],
+                          ),
                         ),
                     ],
                   ),

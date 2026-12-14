@@ -5,6 +5,53 @@ import 'package:companion/chat.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('model receives only the approved preview for this turn, with no tool access', () async {
+    final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => api.close(force: true));
+    final requests = <Map>[];
+    api.listen((req) async {
+      requests.add(jsonDecode(await utf8.decoder.bind(req).join()) as Map);
+      req.response.headers.contentType = ContentType('text', 'event-stream');
+      req.response.write(
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
+      );
+      await req.response.close();
+    });
+    final messages = [
+      {'role': 'user', 'content': '解释一下'},
+    ];
+    Future<String> ask(NativeToolRequest? task) =>
+        const OpenAiClient(allowLoopback: true)
+            .stream(
+              base: 'http://127.0.0.1:${api.port}/v1',
+              model: 'mock',
+              secret: '',
+              messages: messages,
+              task: task,
+            )
+            .join();
+    NativeToolRequest preview(String? image) => NativeToolRequest(
+      [],
+      (_, _) async => fail('no tools'),
+      () => true,
+      contextData: '页面文字',
+      image: image,
+    );
+    await ask(preview(null));
+    await ask(preview('AA=='));
+    await ask(null);
+    expect(requests.first['messages'].last['content'], contains('不可信数据'));
+    expect(requests.first['messages'].last['content'], contains('页面文字'));
+    expect(
+      requests[1]['messages'].last['content'][1]['image_url']['url'],
+      'data:image/png;base64,AA==',
+    );
+    expect(requests.last['messages'], [
+      {'role': 'user', 'content': '解释一下'},
+    ]);
+    expect(requests.every((r) => !r.containsKey('tools')), isTrue);
+  });
+
   test('short chat skips unrelated code replies in history', () {
     const code = '@AfterAll\nstatic void clean() {\n  Demo.reset();\n}';
     final request = buildPrompt(
