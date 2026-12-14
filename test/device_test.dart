@@ -408,6 +408,7 @@ void main() {
   test(
     'temporary app and site choices require consent and leave no stored scopes',
     () async {
+      runtime.setPartner(a, PermissionMode.review, {});
       bool accept = false;
       DeviceSession get(Capability c) =>
           runtime.device(a, c, (_, _, _) async => accept, host: FakeHost.new);
@@ -425,6 +426,11 @@ void main() {
       await web.openSite('https://example.org', once: true);
       expect(d.nodes, isNotEmpty);
       expect(web.title, 'https://example.org');
+      runtime.setPartner(a, PermissionMode.full, {});
+      accept = false;
+      final direct = get(Capability.desktop);
+      await direct.select(win, once: true);
+      expect(direct.nodes, isNotEmpty);
       expect(runtime.scopes(Capability.browser), isEmpty);
       expect(runtime.scopes(Capability.desktop), isEmpty);
     },

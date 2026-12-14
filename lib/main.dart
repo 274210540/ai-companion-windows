@@ -11,6 +11,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'chat.dart';
+import 'auto_tools.dart';
+import 'bridge.dart';
+import 'local_files.dart';
 import 'chat_search.dart';
 import 'forms.dart';
 import 'context_panel.dart';
@@ -92,6 +95,7 @@ class _LiveTurn {
   int? modelId;
   int? revision;
   LocalTask? task;
+  AutoTools? automatic;
   DeviceSession? device;
   String? progress;
 }
@@ -120,6 +124,17 @@ class _DesktopState extends State<_Desktop> {
   static const _drop = MethodChannel('companion/files');
   final _drafts = <int, String>{};
   final _live = <int, _LiveTurn>{};
+  ChatFolder? _folder;
+  Timer? _forgetFolder;
+  void _rememberFolder(ChatFolder folder) {
+    if (!mounted || folder.session != _sessionId) return;
+    _forgetFolder?.cancel();
+    setState(() => _folder = folder);
+    _forgetFolder = Timer(const Duration(minutes: 10), () {
+      if (mounted && _folder == folder) setState(() => _folder = null);
+    });
+  }
+
   final _preparing = <int, String>{};
   final _searchViews = <int, ChatSearchState>{};
   final _sentMemories = <int, Map<int, Map<int, int>>>{};
@@ -169,7 +184,12 @@ class _DesktopState extends State<_Desktop> {
         _store.tools.cancel();
         for (final turn
             in _live.values
-                .where((t) => t.task != null || t.device != null)
+                .where(
+                  (t) =>
+                      t.task != null ||
+                      t.device != null ||
+                      t.automatic?.used == true,
+                )
                 .toList()) {
           _finish(turn, 'cancelled', '窗口已隐藏，电脑任务已停止。');
         }
@@ -350,6 +370,7 @@ class _DesktopState extends State<_Desktop> {
 
   @override
   void dispose() {
+    _forgetFolder?.cancel();
     _contactTimer?.cancel();
     _store.tools.cancel();
     _os.setMethodCallHandler(null);
@@ -374,6 +395,12 @@ class _DesktopState extends State<_Desktop> {
   void _switch(int? partner, int? session) {
     if (session != null) _store.seen(session);
     if (session == _sessionId && partner == _partnerId) return;
+    _forgetFolder?.cancel();
+    _folder = null;
+    final oldTurn = _live[_sessionId];
+    if (oldTurn != null && oldTurn.automatic?.used == true) {
+      _finish(oldTurn, 'cancelled', '已离开会话，电脑任务已停止。');
+    }
     if (_sessionId case final old?) {
       if (_input.text.isEmpty) {
         _drafts.remove(old);
@@ -684,6 +711,14 @@ class _DesktopState extends State<_Desktop> {
       _notice('伙伴正在回复，按 Ctrl + Enter 可加入队列。');
       return;
     }
+    final input = _input.text.trim();
+    final intent = reminderFrom(input, DateTime.now())?.kind == 'remind'
+        ? null
+        : interactiveIntent(input);
+    if (intent != null && session != null && _partnerId != null) {
+      unawaited(_useDevice(intent, _partnerId!, session, fromChat: true));
+      return;
+    }
     _send();
   }
 
@@ -753,8 +788,9 @@ class _DesktopState extends State<_Desktop> {
   Future<void> _useDevice(
     Capability capability,
     int partner,
-    int session,
-  ) async {
+    int session, {
+    bool fromChat = false,
+  }) async {
     if (_hidden ||
         _live.containsKey(session) ||
         _preparing.containsKey(session)) {
@@ -788,7 +824,9 @@ class _DesktopState extends State<_Desktop> {
             mounted &&
             _sessionId == session &&
             _input.text == original.text) {
-          final range = original.selection.isValid
+          final range = fromChat
+              ? TextSelection(baseOffset: 0, extentOffset: original.text.length)
+              : original.selection.isValid
               ? original.selection
               : TextSelection.collapsed(offset: original.text.length);
           _input.value = TextEditingValue(
@@ -805,7 +843,15 @@ class _DesktopState extends State<_Desktop> {
       final data = await showDialog<DeviceView>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => DevicePanel(d, model, input),
+        builder: (_) => DevicePanel(
+          d,
+          model,
+          input,
+          fromChat: fromChat,
+          initialUrl: fromChat && capability == Capability.browser
+              ? typedUrl(input)
+              : null,
+        ),
       );
       if (data != null &&
           mounted &&
@@ -1072,6 +1118,46 @@ class _DesktopState extends State<_Desktop> {
                 _store.tools.valid(task),
           ),
         );
+      } else if (client is OpenAiClient &&
+          queued == null &&
+          retry == null &&
+          !_hidden &&
+          _sessionId == session &&
+          _store.tools.enabled) {
+        final automatic = AutoTools(
+          _store,
+          partner,
+          turn,
+          model,
+          turnInput,
+          previous: _folder,
+          current: () =>
+              mounted &&
+              !_hidden &&
+              _sessionId == session &&
+              _live[session] == current,
+          report: (message) {
+            if (mounted && _live[session] == current) {
+              setState(() => current.progress = message);
+            }
+          },
+          approve: (target, impact, stop) =>
+              approveLocal(context, _store, partner, target, impact, stop),
+          remember: _rememberFolder,
+          budget:
+              (model['window'] as int) - estimatePrompt(prompt.messages) - 1024,
+        );
+        current.automatic = automatic;
+        final request = await automatic.prepare();
+        if (!mounted || _live[session] != current) return;
+        reply = client.stream(
+          base: base,
+          model: model['model'] as String,
+          secret: secret,
+          messages: prompt.messages,
+          onAccepted: recordMemories,
+          task: request,
+        );
       } else {
         reply = client.stream(
           base: base,
@@ -1098,9 +1184,12 @@ class _DesktopState extends State<_Desktop> {
         _bottom();
       }
     } catch (error) {
-      final message = error is ChatProblem
-          ? error.message
-          : '无法发送消息，请检查模型配置和本地存储。';
+      final message = switch (error) {
+        ChatProblem() => error.message,
+        LocalFailure() => error.message,
+        DeviceFailure() => error.message,
+        _ => '无法发送消息，请检查模型配置和本地存储。',
+      };
       if (live == null) {
         _notice(message);
       } else {
@@ -1214,6 +1303,7 @@ class _DesktopState extends State<_Desktop> {
     if (_live[live.turn.sessionId] != live) return;
     _live.remove(live.turn.sessionId);
     live.task?.cancel();
+    live.automatic?.stop();
     live.device?.stop();
     unawaited(live.subscription?.cancel());
     try {
@@ -1229,7 +1319,7 @@ class _DesktopState extends State<_Desktop> {
       );
       if (state == 'complete' && !rejected) {
         unawaited(_learn(live));
-        if (live.task == null) {
+        if (live.task == null && live.automatic?.used != true) {
           try {
             final msg = _store.suggestContact(
               live.partnerId,
@@ -2237,6 +2327,17 @@ class _DesktopState extends State<_Desktop> {
         ),
         Composer(
           key: ValueKey('composer-$session'),
+          activeFolder: _folder?.active(_store.tools, id, session) == true
+              ? _folder!.root
+              : null,
+          forgetFolder: () {
+            _forgetFolder?.cancel();
+            _folder?.closed = true;
+            if (_live[session]?.automatic?.used == true) {
+              _finish(_live[session]!, 'cancelled', '已结束目录访问。');
+            }
+            setState(() => _folder = null);
+          },
           input: _input,
           focus: _composeFocus,
           changed: (value) => _saveDraft(session, value),

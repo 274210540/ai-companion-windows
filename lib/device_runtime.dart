@@ -346,7 +346,10 @@ class DeviceSession {
         }
         return _one({...args, 'op': op});
       },
-      force: !screen && grant == null,
+      force:
+          !screen &&
+          grant == null &&
+          runtime.mode(partner) != PermissionMode.full,
     );
     _window = args;
     if (!screen) _setNodes(data);
@@ -510,7 +513,7 @@ class DeviceSession {
     if (capability != Capability.browser ||
         scope(origin) == null && !once ||
         _browser != null) {
-      throw const DeviceFailure('请先在系统设置授权该网站，每次协助仅限一个网站。');
+      throw const DeviceFailure('每次协助仅限一个网站。请结束后重新打开。');
     }
     await _run('open', origin, 1, () async {
       final host = factory();

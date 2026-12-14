@@ -83,10 +83,22 @@ final _private = RegExp(
   r'password|passwd|secret|authorization\s*:|bearer\s|api[_ -]?key|token\s*[:=]|sk-[\w-]{10,}|private key|密码|密钥|验证码|银行卡|[a-z0-9+/_-]{48,}',
   caseSensitive: false,
 );
-final _extensions = RegExp(
-  r'^\.(txt|md|markdown|csv|json|jsonl|dart|c|cc|cpp|h|hpp|cs|py|js|ts|jsx|tsx|rs|go|java|kt|swift|css|html|xml|sql|yaml|yml|toml)$',
-  caseSensitive: false,
-);
+
+// Resolve redirected folders locally. RegGetValue expands environment variables.
+String? knownFolder(String name) => using((a) {
+  final buf = a<Uint16>(32768).cast<Utf16>(), size = a<Uint32>()..value = 65536;
+  final ok = _reg(
+    -2147483647,
+    r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+        .toNativeUtf16(allocator: a),
+    name.toNativeUtf16(allocator: a),
+    2,
+    0,
+    buf,
+    size,
+  );
+  return ok == 0 ? buf.toDartString() : null;
+});
 
 bool _safePart(String name) =>
     name.isNotEmpty &&
@@ -96,9 +108,7 @@ bool _safePart(String name) =>
 String relativeName(String name, {bool file = false}) {
   if (name.isEmpty && !file) return '';
   final parts = name.replaceAll('\\', '/').split('/');
-  if (name.length > 210 ||
-      !parts.every(_safePart) ||
-      file && !_extensions.hasMatch(p.extension(name))) {
+  if (name.length > 210 || !parts.every(_safePart)) {
     _deny();
   }
   return parts.join('/');
@@ -127,7 +137,8 @@ T _checked<T>(
     if (count == 0 ||
         count >= 32768 ||
         _info(h, info) == 0 ||
-        (info[0] & 0x414) != (directory ? 0x10 : 0) ||
+        (info[0] & (directory && path.length == 3 ? 0x410 : 0x414)) !=
+            (directory ? 0x10 : 0) ||
         !directory && info[10] != 1 ||
         buf.toDartString(length: count).toLowerCase() !=
             '\\\\?\\$path'.toLowerCase()) {
@@ -144,11 +155,14 @@ String folderIdentity(String root) {
       !RegExp(r'^[A-Za-z]:\\').hasMatch(root) ||
       root.length > 235 ||
       !p.equals(root, p.normalize(root)) ||
-      p.equals(root, Platform.environment['USERPROFILE'] ?? '') ||
-      using((a) => _drive(root.substring(0, 3).toNativeUtf16(allocator: a))) !=
-          3) {
+      !{2, 3}.contains(
+        using((a) => _drive(root.substring(0, 3).toNativeUtf16(allocator: a))),
+      )) {
     _deny();
   }
+  String identity(int h, Pointer<Uint32> i, Arena a) =>
+      '${i[7]}-${i[11]}-${i[12]}-${i[1]}-${i[2]}';
+  if (root.length == 3) return _checked(root, true, identity);
   final parts = root.substring(3).split('\\');
   if (parts.isEmpty ||
       parts.length == 1 && parts.first.toLowerCase() == 'users') {
@@ -159,11 +173,7 @@ String folderIdentity(String root) {
   for (final part in parts) {
     if (!_safePart(part)) _deny();
     current = p.join(current, part);
-    key = _checked(
-      current,
-      true,
-      (_, i, a) => '${i[7]}-${i[11]}-${i[12]}-${i[1]}-${i[2]}',
-    );
+    key = _checked(current, true, identity);
   }
   return key;
 }
@@ -173,7 +183,9 @@ String _text(String path, {bool config = false}) => _checked(path, false, (
   i,
   a,
 ) {
-  if (i[8] != 0 || i[9] > _maxBytes) _deny();
+  if (i[8] != 0 || i[9] > _maxBytes) {
+    throw const LocalFailure('文件超过 256 KB，未读取内容。');
+  }
   final buf = a<Uint8>(i[9] + 1), n = a<Uint32>();
   if (_read(h, buf, i[9], n, 0) == 0 || n.value != i[9]) _deny();
   final value = utf8.decode(buf.asTypedList(n.value));
@@ -197,13 +209,20 @@ Future<String> fileQuery(
   if (folderIdentity(root) != identity) _deny();
   relative = relativeName(relative, file: action == 'read_text');
   if (stop()) throw const LocalFailure('已停止');
+  if (relative.isEmpty && root.length == 3 && action != 'list_files') {
+    throw const LocalFailure('搜索时请指定盘内的具体文件夹。');
+  }
   final dir = relative.isEmpty
       ? root
       : p.joinAll([root, ...relative.split('/')]);
   if (dir != root && !p.isWithin(root, dir)) _deny();
   if (action == 'read_text') {
     folderIdentity(p.dirname(dir));
-    return bounded(_text(dir));
+    try {
+      return bounded(_text(dir));
+    } on FormatException {
+      throw const LocalFailure('文件存在，但不是可直接读取的 UTF-8 文本。请先转换格式。');
+    }
   }
   if (!['list_files', 'find_files', 'search_text'].contains(action)) _deny();
   final lines = <String>[];
@@ -228,7 +247,7 @@ Future<String> fileQuery(
           } else if (p.split(rel).length <= 6) {
             queue.add(e.path);
           }
-        } else if (e is File && _extensions.hasMatch(p.extension(name))) {
+        } else if (e is File) {
           if (action == 'search_text') {
             final content = _text(e.path);
             bytes += utf8.encode(content).length;
@@ -254,7 +273,7 @@ Future<String> fileQuery(
       }
     }
   }
-  return lines.isEmpty ? '无匹配的可见文本文件' : bounded(lines.join('\n'));
+  return lines.isEmpty ? '没有匹配的可见文件或目录' : bounded(lines.join('\n'));
 }
 
 String? gitBinary() => using((a) {

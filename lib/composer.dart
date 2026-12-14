@@ -25,8 +25,12 @@ class Composer extends StatelessWidget {
     required this.tools,
     required this.local,
     required this.device,
+    this.activeFolder,
+    required this.forgetFolder,
   });
   final ValueChanged<Capability> device;
+  final String? activeFolder;
+  final VoidCallback forgetFolder;
   final TextEditingController input;
   final FocusNode focus;
   final VoidCallback send, enqueue, openQueue, cancel, addFiles, tools, local;
@@ -98,6 +102,40 @@ class Composer extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (activeFolder != null)
+                      Row(
+                        children: [
+                          const Icon(
+                            LucideIcons.folderOpen,
+                            size: 15,
+                            color: accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Tooltip(
+                              message: activeFolder!,
+                              child: Text(
+                                '本会话 · $activeFolder',
+                                style: caption,
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '结束目录访问',
+                            onPressed: online || preparing
+                                ? null
+                                : forgetFolder,
+                            icon: const Icon(
+                              LucideIcons.x,
+                              size: 15,
+                              color: muted,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ],
+                      ),
                     if (files.isNotEmpty)
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -226,7 +264,7 @@ class Composer extends StatelessWidget {
                                 builder: (ctx) => AlertDialog(
                                   title: const Text('输入与附件'),
                                   content: const Text(
-                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n拖入或选择附件只会预览文件名。读取目录请选「读取文件或查看 Git」。在「命令行 · PowerShell」中可自己使用终端，也可请伙伴提出本轮命令。',
+                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n拖入或选择附件只会预览文件名。直接输入「看看桌面上有什么」、文件路径或命令需求即可。用右侧滑杆也能手动选工具。只读结果可能发送给当前模型，运行 PowerShell 前会先显示命令。',
                                   ),
                                   actions: [
                                     TextButton(

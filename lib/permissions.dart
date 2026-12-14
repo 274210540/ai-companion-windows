@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 
 import 'local_files.dart';
-import 'bridge.dart';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,173 +34,13 @@ class _AccessPanelState extends State<AccessPanel> {
   DemoTool _action = DemoTool.read;
   bool _running = false;
   String? _feedback;
-  Future<void> _grantSite() async {
-    String? origin, error;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, refresh) => AlertDialog(
-          title: const Text('授权 HTTPS 网站'),
-          content: SizedBox(
-            width: 430,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  '授权覆盖该网站的所有路径，不含其他子域。跟随系统的伙伴可在你启动受控浏览器后使用，授权持续至撤销。',
-                  style: caption,
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    hintText: 'https://example.com',
-                    errorText: error,
-                    errorMaxLines: 3,
-                  ),
-                  onChanged: (v) => refresh(() {
-                    try {
-                      origin = siteOrigin(v.trim());
-                      error = null;
-                    } on DeviceFailure catch (e) {
-                      origin = null;
-                      error = e.message;
-                    }
-                  }),
-                ),
-                if (origin != null) Text('仅限 $origin', style: bodyText),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: origin == null
-                  ? null
-                  : () {
-                      if (mounted &&
-                          runtime.enabled &&
-                          runtime.allowed(Capability.browser)) {
-                        setState(
-                          () => runtime.setScope(
-                            Capability.browser,
-                            origin!,
-                            true,
-                          ),
-                        );
-                      }
-                      Navigator.pop(ctx);
-                    },
-              child: const Text('确认授权'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _grantApp() async {
-    final host = DeviceHost();
-    try {
-      final data = await host.request({'op': 'windows'});
-      if (!mounted) return;
-      final options = (data['windows'] as List).cast<Map<String, dynamic>>();
-      final app = await showDialog<Map<String, dynamic>>(
-        context: context,
-        builder: (ctx) => FormDialog(
-          title: '选择正在运行的应用',
-          body: Column(
-            children: [
-              const Text('仅选择可信应用。敏感、提权、终端和浏览器窗口会被排除。', style: caption),
-              if (options.isEmpty) const Text('请先打开普通应用，再重新选择。'),
-              for (final opt in options)
-                ListTile(
-                  title: Text(opt['title']),
-                  subtitle: Text(opt['file']),
-                  onTap: () => Navigator.pop(ctx, opt),
-                ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-          ],
-        ),
-      );
-      if (app == null ||
-          !mounted ||
-          !await confirmAction(
-            context,
-            '允许协助此应用？',
-            '${app["file"]}\n\n授权持续到手动撤销或程序文件变更。使用时还需选择具体窗口，点击和输入逐次批准。',
-            action: '授权',
-          )) {
-        return;
-      }
-      final check = DeviceHost();
-      try {
-        final result = await check.request({...app, 'op': 'grant'});
-        if (mounted && runtime.enabled && runtime.allowed(Capability.desktop)) {
-          setState(() {
-            runtime.setScope(
-              Capability.desktop,
-              app['file'],
-              true,
-              fingerprint: result['hash'],
-            );
-            _feedback = null;
-          });
-        }
-      } finally {
-        check.close();
-      }
-    } catch (e) {
-      if (mounted) setState(() => _feedback = e.toString());
-    } finally {
-      host.close();
-    }
-  }
-
-  Future<void> _grant(String scope) async {
-    try {
-      final folder = await getDirectoryPath(confirmButtonText: '选择授权目录');
-      if (!mounted || folder == null) return;
-      if (!await confirmAction(
-            context,
-            '授权${taskScopes[scope]}？',
-            '$folder\n\n${scope == "files" ? "仅可列出、搜索和读取普通文本。" : "仅授权此 Git 模板，每次运行会再次请求批准。仅选择可信本地项目。"}\n跟随系统的伙伴可在你选择本轮工具后使用。结果会发送给对应模型。授权持续到手动撤销。',
-            action: '确认授权',
-          ) ||
-          !mounted) {
-        return;
-      }
-      setState(() {
-        runtime.authorize(folder, scope);
-        _feedback = null;
-      });
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _feedback = error is LocalFailure
-              ? error.message
-              : '授权失败，请选择普通本地文件夹。',
-        );
-      }
-    }
-  }
-
   Future<void> _mode(int id, PermissionMode mode) async {
     if (mode == runtime.mode(id)) return;
     if (mode == PermissionMode.full) {
       if (!await confirmAction(
             context,
             '启用完整权限？',
-            '低风险操作不再逐次询问。伙伴仍受系统开关和单独禁用项约束。执行命令、修改、点击和分享资料均需确认。',
+            '低风险操作不再逐次询问。伙伴仍受系统开关和单独禁用项约束。明确请求的只读文件和 Git 摘要会发给当前模型。PowerShell、修改、点击和分享屏幕仍需确认。',
             action: '确认启用',
           ) ||
           !mounted) {
@@ -335,7 +174,7 @@ class _AccessPanelState extends State<AccessPanel> {
         ],
         const SizedBox(height: 14),
         const Text(
-          '从聊天输入框下方选择工具。屏幕和麦克风只在你操作时启动。伙伴执行 PowerShell 前会显示完整命令，命令可访问当前 Windows 账号的资源。',
+          '直接说「看看桌面上有什么」或给出路径。只读结果会发给当前模型。PowerShell 执行前会显示命令，截图和录音由你启动。',
           style: caption,
         ),
         const SizedBox(height: 16),
@@ -348,7 +187,7 @@ class _AccessPanelState extends State<AccessPanel> {
           ),
           title: Text(id == null ? '高级权限设置' : '单独限制能力'),
           subtitle: Text(
-            id == null ? '开关、常用目录、应用与网站' : '未限制的能力跟随系统设置',
+            id == null ? '开关与已有授权' : '未限制的能力跟随系统设置',
             style: caption,
           ),
           children: [
@@ -411,19 +250,6 @@ class _AccessPanelState extends State<AccessPanel> {
                         child: const Text('撤销'),
                       ),
                     ),
-                  if (runtime.enabled && runtime.allowed(c))
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: c == Capability.browser
-                            ? _grantSite
-                            : _grantApp,
-                        icon: const Icon(LucideIcons.plus, size: 16),
-                        label: Text(
-                          c == Capability.browser ? '授权网站' : '授权运行中的应用',
-                        ),
-                      ),
-                    ),
                 ],
                 if (c == Capability.files || c == Capability.commands) ...[
                   for (final item in runtime.resources.where(
@@ -438,25 +264,6 @@ class _AccessPanelState extends State<AccessPanel> {
                             setState(() => runtime.revoke(item['id'] as int)),
                         child: const Text('撤销'),
                       ),
-                    ),
-                  if (runtime.allowed(c))
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        for (final key in taskScopes.keys.where(
-                          (v) => (v == 'files') == (c == Capability.files),
-                        ))
-                          OutlinedButton.icon(
-                            onPressed: () => _grant(key),
-                            icon: const Icon(LucideIcons.plus, size: 16),
-                            label: Text(
-                              key == 'files'
-                                  ? '授权只读目录'
-                                  : '授权 ${taskScopes[key]}',
-                            ),
-                          ),
-                      ],
                     ),
                 ],
               ],
@@ -636,10 +443,7 @@ Future<LocalTask?> chooseTask(BuildContext context, Store store, int id) async {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '选择后发送当前问题。仅本轮可读取所选目录，结果会发给当前模型。常用目录和 Git 模板可在高级权限设置中保存。',
-            style: caption,
-          ),
+          Text('也可直接在聊天里写明路径。手动选择只对本轮有效，读取结果会发给当前模型。', style: caption),
           if (runtime.enabledFor(id, Capability.files))
             ListTile(
               leading: const Icon(LucideIcons.folderOpen, color: accent),

@@ -50,7 +50,69 @@ class _ControlledChat implements ChatClient {
   }
 }
 
+class _LocalChat extends OpenAiClient {
+  NativeToolRequest? recorded;
+  @override
+  Stream<String> stream({
+    required String base,
+    required String model,
+    required String secret,
+    required List<PromptMessage> messages,
+    void Function()? onAccepted,
+    NativeToolRequest? task,
+  }) {
+    recorded = task;
+    onAccepted?.call();
+    return Stream.value('读取完成');
+  }
+}
+
 void main() {
+  testWidgets(
+    'Enter reads a typed directory without picking a tool and can end access',
+    (tester) async {
+      final folder = Directory('build').absolute.createTempSync('smart-ui-');
+      final root = Directory('${folder.path}\\重庆大学')..createSync();
+      File('${root.path}\\课程.pdf').writeAsStringSync('synthetic');
+      final store = Store.open(folder);
+      addTearDown(() {
+        store.close();
+        folder.deleteSync(recursive: true);
+      });
+      final id = store.savePartner(null, {'name': '阿沐', 'description': '朋友'});
+      final provider = store.saveProvider(
+        name: '模拟',
+        kind: '自定义',
+        base: 'https://example.test/v1',
+        reference: 'fixture',
+        enabled: true,
+        models: [CatalogModel('alpha', window: 8192, enabled: true)],
+      );
+      store.assignModel(id, store.catalog(provider).single['id'] as int);
+      FlutterSecureStorage.setMockInitialValues({'fixture': 'test'});
+      final client = _LocalChat();
+      await tester.pumpWidget(CompanionApp(store: store, client: client));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('阿沐'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '查看 ${root.path} 目录');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      for (var i = 0; i < 30 && client.recorded == null; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(client.recorded?.contextData, contains('课程.pdf'));
+      expect(find.text('读取完成'), findsOneWidget);
+      final end = find.byTooltip('结束目录访问');
+      await tester.tap(end);
+      await tester.pumpAndSettle();
+      expect(end, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets(
     'catalog refresh keeps explicit selections and hides credentials',
     (tester) async {

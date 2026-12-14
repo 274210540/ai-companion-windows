@@ -13,10 +13,10 @@ CREATE TABLE action_approvals(run_id INTEGER PRIMARY KEY REFERENCES tool_runs ON
 ''';
 
 enum Capability {
-  files('文件访问', '选择本次使用的目录，或保存常用目录'),
-  commands('命令行', 'PowerShell 终端与伙伴命令，执行前核对原文'),
+  files('文件访问', '聊天中指定路径即可读取或搜索'),
+  commands('命令行', '自动识别 Git 与 PowerShell 任务，执行前核对原文'),
   screen('屏幕读取', '仅用户主动分享'),
-  desktop('电脑操作', '使用时选择窗口，也可以保存常用应用'),
+  desktop('电脑操作', '按需选择正在运行的窗口'),
   browser('浏览器', '独立受控浏览器'),
   mic('麦克风', '仅用户按住录音');
 
@@ -26,8 +26,8 @@ enum Capability {
 
 enum PermissionMode {
   ask('请求批准', '每次操作都询问'),
-  review('自动审查', '允许已授权的只读操作。低风险交互须有明确任务授权。'),
-  full('完整权限', '允许授权范围内的只读和低风险交互。修改与外部操作仍需逐次确认。');
+  review('自动审查', '自动处理明确的文件读取，跨目录、Git 和新网站会先询问。'),
+  full('完整权限', '自动处理明确的只读请求和低风险交互。PowerShell、修改和对外发送仍需确认。');
 
   const PermissionMode(this.title, this.description);
   final String title, description;
@@ -114,6 +114,7 @@ class ToolRuntime {
 
   final _devices = <DeviceSession>{};
   int _revision = 0;
+  int get revision => _revision;
   void cancel() {
     _revision++;
     for (final device in _devices.toList()) {

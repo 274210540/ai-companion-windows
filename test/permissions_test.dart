@@ -193,7 +193,11 @@ void main() {
       expect(find.text('已开启全部 6 项能力'), findsOneWidget);
       await t.tap(find.text('高级权限设置'));
       await t.pumpAndSettle();
-      expect(find.text('授权只读目录'), findsOneWidget);
+      expect(find.text('授权只读目录'), findsNothing);
+      expect(find.textContaining('授权 git'), findsNothing);
+      expect(find.text('授权运行中的应用'), findsNothing);
+      expect(find.text('授权网站'), findsNothing);
+      expect(find.text('文件访问'), findsOneWidget);
       expect(find.text('命令行'), findsOneWidget);
       await t.tap(find.text('停止全部操作'));
       await t.pumpAndSettle();

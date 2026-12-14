@@ -21,10 +21,16 @@ const taskScopes = {'files': '只读文件', ...gitTemplates};
 
 class LocalTask {
   LocalTask(this.resource, this.partner, this.model, this.revision)
-    : _temporary = false;
-  LocalTask._once(this.resource, this.partner, this.model, this.revision)
-    : _temporary = true;
-  final bool _temporary;
+    : _temporary = false,
+      _preview = false;
+  LocalTask._once(
+    this.resource,
+    this.partner,
+    this.model,
+    this.revision,
+    this._preview,
+  ) : _temporary = true;
+  final bool _temporary, _preview;
   final Record resource;
   final int partner, model, revision;
   final stopped = Completer<void>();
@@ -38,34 +44,47 @@ class LocalTask {
   String get title => '${taskScopes[scope]} · ${p.basename(root)}';
   List<String> get actions =>
       scope == 'files' ? fileTools.keys.toList() : [scope];
-  List<Map<String, Object>> get definitions => [
-    for (final action in actions)
-      {
-        'type': 'function',
-        'function': {
-          'name': action,
-          'description': fileTools[action] ?? gitTemplates[action]!,
-          'parameters': {
-            'type': 'object',
-            'additionalProperties': false,
-            'properties': {
-              if (scope == 'files')
-                'path': {
-                  'type': 'string',
-                  'description': '相对于已选目录的路径，根目录用空字符串。只允许普通文本文件和子目录。',
-                },
-              if (action == 'search_text' || action == 'find_files')
-                'query': {'type': 'string', 'description': '要查找的文字，最多 80 字符'},
-            },
-            'required': [
-              if (scope == 'files') 'path',
-              if (action == 'search_text' || action == 'find_files') 'query',
-            ],
+  List<Map<String, Object>> get definitions => _toolDefinitions(actions, scope);
+}
+
+final absoluteFileTools = _toolDefinitions(
+  fileTools.keys,
+  'files',
+  absolute: true,
+);
+List<Map<String, Object>> _toolDefinitions(
+  Iterable<String> actions,
+  String scope, {
+  bool absolute = false,
+}) => [
+  for (final action in actions)
+    {
+      'type': 'function',
+      'function': {
+        'name': action,
+        'description': fileTools[action] ?? gitTemplates[action]!,
+        'parameters': {
+          'type': 'object',
+          'additionalProperties': false,
+          'properties': {
+            if (scope == 'files')
+              'path': {
+                'type': 'string',
+                'description': absolute
+                    ? '用户明确指定的 Windows 绝对路径。read_text 填文件路径，其他填目录。路径不明确时询问用户，不要猜测。'
+                    : '相对于已选目录的路径，根目录用空字符串。只允许普通文本文件和子目录。',
+              },
+            if (action == 'search_text' || action == 'find_files')
+              'query': {'type': 'string', 'description': '要查找的文字，最多 80 字符'},
           },
+          'required': [
+            if (scope == 'files') 'path',
+            if (action == 'search_text' || action == 'find_files') 'query',
+          ],
         },
       },
-  ];
-}
+    },
+];
 
 extension RealTasks on ToolRuntime {
   List<Record> get resources =>
@@ -98,14 +117,24 @@ extension RealTasks on ToolRuntime {
     return valid(selection) ? selection : null;
   }
 
-  LocalTask selectFolderOnce(int partner, String folder) {
+  LocalTask selectFolderOnce(
+    int partner,
+    String folder, {
+    bool preview = false,
+    String scope = 'files',
+  }) {
     final model = _store.partner(partner)?['model_id'] as int?;
-    if (model == null || !enabledFor(partner, Capability.files)) {
-      throw const LocalFailure('请先选择模型并开启文件访问。');
+    final capability = scope == 'files'
+        ? Capability.files
+        : Capability.commands;
+    if (!taskScopes.containsKey(scope) ||
+        model == null ||
+        !enabledFor(partner, capability)) {
+      throw const LocalFailure('当前伙伴没有此工具的使用权限。');
     }
     final task = LocalTask._once(
       Map.unmodifiable({
-        'scope': 'files',
+        'scope': scope,
         'root': folder,
         'identity': folderIdentity(folder),
         'id': '本次',
@@ -113,6 +142,7 @@ extension RealTasks on ToolRuntime {
       partner,
       model,
       _revision,
+      preview,
     );
     if (!valid(task)) throw const LocalFailure('当前模型不支持工具调用。');
     return task;
@@ -128,13 +158,15 @@ extension RealTasks on ToolRuntime {
     }
     final model = _store.model(task.model);
     if (model == null ||
-        jsonDecode(model['capabilities'] as String)['tool_calling'] == false) {
+        !task._preview &&
+            jsonDecode(model['capabilities'] as String)['tool_calling'] ==
+                false) {
       return false;
     }
     final c = task.scope == 'files' ? Capability.files : Capability.commands;
     return allowed(c) &&
         !blocked(task.partner).contains(c.name) &&
-        (task._temporary && c == Capability.files ||
+        (task._temporary ||
             resources.any(
               (r) =>
                   r['id'] == task.resource['id'] &&
@@ -152,6 +184,7 @@ extension RealTasks on ToolRuntime {
     required Future<bool> Function(String target, Future<ToolResult> stop)
     approve,
     required void Function(String) report,
+    bool confirmRead = false,
     Duration timeout = const Duration(seconds: 60),
   }) async {
     if (task._used) throw const LocalFailure('本轮授权已经使用。');
@@ -218,7 +251,11 @@ extension RealTasks on ToolRuntime {
         message,
         target,
       ]);
-      final ask = !file || mode(task.partner) == PermissionMode.ask;
+      final ask =
+          confirmRead ||
+          mode(task.partner) == PermissionMode.ask ||
+          !file &&
+              (!task._preview || mode(task.partner) != PermissionMode.full);
       if (ask) {
         report('等待批准 · $target');
         _db.execute("INSERT INTO action_approvals VALUES(?,?,'等待批准')", [

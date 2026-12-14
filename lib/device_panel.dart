@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'bridge.dart';
+import 'auto_tools.dart';
 import 'chat.dart';
 import 'forms.dart';
 import 'store.dart';
@@ -18,10 +19,19 @@ import 'theme.dart';
 typedef DeviceView = ({DeviceSession device, NativeToolRequest request});
 
 class DevicePanel extends StatefulWidget {
-  const DevicePanel(this.device, this.model, this.question, {super.key});
+  const DevicePanel(
+    this.device,
+    this.model,
+    this.question, {
+    super.key,
+    this.initialUrl,
+    this.fromChat = false,
+  });
+  final bool fromChat;
   final DeviceSession device;
   final Record? model;
   final String question;
+  final String? initialUrl;
   @override
   State<DevicePanel> createState() => _DevicePanelState();
 }
@@ -47,6 +57,14 @@ class _DevicePanelState extends State<DevicePanel> {
   @override
   void initState() {
     super.initState();
+    address.text = widget.initialUrl ?? '';
+    if (widget.fromChat) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !d.valid) return;
+        if (screen || d.capability == Capability.desktop) list();
+        if (browser && widget.initialUrl != null) browse('open');
+      });
+    }
     d.stopped.then((_) {
       if (mounted && !handed) {
         setState(() {
@@ -135,41 +153,18 @@ class _DevicePanelState extends State<DevicePanel> {
     if (model == null || widget.question.isEmpty || !d.valid) return;
     final destination = '${model["name"]} · ${model["model"]}';
     final workingDirectory = directory;
-    final request = NativeToolRequest(
-      [
-        {
-          'type': 'function',
-          'function': {
-            'name': 'run_powershell',
-            'description': '仅对用户本次明确要求的任务，提出一条可审查的 Windows PowerShell 脚本。使用用户选择的起始目录。禁用交互输入，不得请求提权或访问凭据。先由用户确认完整命令。',
-            'parameters': {
-              'type': 'object',
-              'additionalProperties': false,
-              'properties': {
-                'command': {
-                  'type': 'string',
-                  'description': '可读的 PowerShell 命令原文，支持多行',
-                },
-              },
-              'required': ['command'],
-            },
-          },
-        },
-      ],
-      (name, args) async {
-        if (name != 'run_powershell' ||
-            args.length != 1 ||
-            args['command'] is! String) {
-          throw const DeviceFailure('无效的命令行请求。');
-        }
-        return d.command(
-          workingDirectory,
-          args['command'] as String,
-          destination,
-        );
-      },
-      () => d.valid,
-    );
+    final request = NativeToolRequest(commandTools, (name, args) async {
+      if (name != 'run_powershell' ||
+          args.length != 1 ||
+          args['command'] is! String) {
+        throw const DeviceFailure('无效的命令行请求。');
+      }
+      return d.command(
+        workingDirectory,
+        args['command'] as String,
+        destination,
+      );
+    }, () => d.valid);
     handed = true;
     Navigator.pop(context, (device: d, request: request));
   }
