@@ -20,6 +20,40 @@ void main() {
     folder.deleteSync(recursive: true);
   });
 
+  test('old tool markup is hidden in bubbles, prompts and search without changing user input', () {
+    final id = store.savePartner(null, {'name': '禾', 'description': '朋友'});
+    final session = store.newSession(id);
+    const raw = '<｜｜DSML｜｜calls>list_files</｜｜DSML｜｜calls>';
+    final turn = store.beginTurn(id, session, raw);
+    store.finish(id, turn, '说明$raw结束', 'complete');
+    final rows = store.messages(id, session);
+    expect(rows.first['body'], raw);
+    expect(rows.last['body'], '说明结束');
+    expect(
+      store.history(id, session, turn.assistantId + 1).single.assistant,
+      '说明结束',
+    );
+    expect(
+      store.searchMessages(id, 'list_files', role: 'assistant').hits,
+      isEmpty,
+    );
+    expect(store.searchMessages(id, '说明').hits.single['after_match'], '结束');
+    final old = store.beginTurn(id, session, '下一条');
+    store.finish(id, old, raw, 'complete');
+    expect(store.messages(id, session).last['body'], '这次没有收到文字回复。');
+    final db = sqlite3.open(p.join(folder.path, 'companion.sqlite3'));
+    try {
+      expect(
+        db.select('SELECT body FROM messages WHERE id=?', [
+          old.assistantId,
+        ]).single['body'],
+        raw,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   test(
     'chat search matches punctuation literally and pages within the partner',
     () {

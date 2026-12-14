@@ -62,6 +62,7 @@ void main() {
   }
 
   test('one-shot approval expires and cannot be replayed', () async {
+    engine.setPartner(partner, PermissionMode.ask, {});
     final turn = db.beginTurn(partner, session, '查看目录');
     final task = engine.selectTask(partner, grant)!;
     Future<String> attempt() => engine.execute(

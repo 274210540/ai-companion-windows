@@ -1,7 +1,7 @@
 name: companion
 description: 中文本地优先的 AI 伴侣桌面应用。
 publish_to: none
-version: 0.8.2+21
+version: 0.8.3+22
 environment:
   sdk: ^3.14.0
   flutter: '>=3.50.0'

@@ -5,6 +5,70 @@ import 'package:companion/chat.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  Stream<String> streamed(Iterable<String> parts) => decodeChat(
+    Stream.fromIterable([
+      for (final part in parts)
+        utf8.encode(
+          'data: ${jsonEncode({
+            'choices': [
+              {
+                'delta': {'content': part},
+              },
+            ],
+          })}\n\n',
+        ),
+      utf8.encode('data: [DONE]\n\n'),
+    ]),
+  );
+
+  const calls =
+      '<｜｜DSML｜｜calls>\n'
+      '<｜｜DSML｜｜invoke name="list_files">'
+      '<｜｜DSML｜｜parameter name="path" string="true">D:\\课程</｜｜DSML｜｜parameter>'
+      '</｜｜DSML｜｜invoke>\n'
+      '<｜｜DSML｜｜invoke name="list_files">另一份资料</｜｜DSML｜｜invoke>'
+      '</｜｜DSML｜｜calls>';
+
+  test(
+    'DSML never reaches chat, even across one-character SSE fragments',
+    () async {
+      final chunks = await streamed(['我看到了。', ...calls.split(''), '有两份资料。'])
+          .toList();
+      expect(chunks, ['我看到了。', '有两份资料。']);
+      expect(
+        await streamed([
+          '之前<||DS',
+          'ML||function_calls>参数</||DSML||function_calls>之后',
+        ]).join(),
+        '之前之后',
+      );
+      expect(
+        await streamed(['正文<｜｜DSML｜｜invoke name="read_text">不完整']).join(),
+        '正文',
+      );
+      expect(await streamed(['正文<｜｜DSML｜｜para']).join(), '正文');
+      expect(
+        await streamed(['正文< | | DSML | | calls>内容</ | | DSML | | calls>结束'])
+            .join(),
+        '正文结束',
+      );
+    },
+  );
+
+  test(
+    'only leaked calls report a friendly error, normal code is preserved',
+    () async {
+      await expectLater(
+        streamed([calls]),
+        emitsError(
+          isA<ChatProblem>().having((e) => e.message, 'hint', contains('文字回复')),
+        ),
+      );
+      const code = 'if (x < 3 && y > 0) <span>DSML</span> <3';
+      expect(await streamed(code.split('')).join(), code);
+    },
+  );
+
   test('model receives only the approved preview for this turn, with no tool access', () async {
     final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => api.close(force: true));

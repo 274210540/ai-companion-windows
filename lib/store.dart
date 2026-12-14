@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'memory_candidate.dart';
+import 'reply_text.dart';
 import 'local_files.dart';
 import 'bridge.dart';
 part 'device_runtime.dart';
@@ -88,11 +89,25 @@ class Store {
   final Database _db;
   static const _schemaVersion = 10;
 
+  // Keep old transcripts intact while showing and searching only visible text.
+  static const _chatMessages = """(
+    SELECT id, session_id, turn_id, role, state, error, created,
+      CASE WHEN role='assistant' AND instr(body,'<')>0 AND instr(upper(body),'DSML')>0
+        THEN visible_reply(body) ELSE body END AS body
+    FROM messages
+  )""";
+
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
     final db = sqlite3.open(p.join(directory.path, 'companion.sqlite3'));
     final store = Store._(directory, db);
     try {
+      db.createFunction(
+        functionName: 'visible_reply',
+        argumentCount: const AllowedArgumentCount(1),
+        deterministic: true,
+        function: (args) => ReplyText.history(args.single as String),
+      );
       db.execute('PRAGMA foreign_keys = ON');
       db.execute('PRAGMA busy_timeout = 3000');
       db.execute('PRAGMA secure_delete = ON');
@@ -501,7 +516,7 @@ class Store {
   }) {
     final rows = _db.select(
       '''
-      SELECT m.*, (SELECT reason FROM contact_inbox WHERE message_id=m.id) AS proactive, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM messages m
+      SELECT m.*, (SELECT reason FROM contact_inbox WHERE message_id=m.id) AS proactive, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM $_chatMessages m
       JOIN sessions s ON s.id = m.session_id
       LEFT JOIN messages original ON m.role = 'assistant' AND original.session_id = m.session_id
         AND original.turn_id = m.turn_id AND original.role = 'user'
@@ -530,7 +545,7 @@ class Store {
       WITH hits AS (
         SELECT m.id, m.session_id, m.role, m.created, m.body, length(?) AS query_length,
           instr(lower(m.body), lower(?)) AS match_at
-        FROM messages m JOIN sessions s ON s.id = m.session_id
+        FROM $_chatMessages m JOIN sessions s ON s.id = m.session_id
         WHERE s.partner_id = ?
           ${sessionId == null ? '' : 'AND s.id = ?'}
           ${role == null ? '' : 'AND m.role = ?'}
@@ -700,7 +715,7 @@ class Store {
       '''
       SELECT u.body AS user, a.body AS assistant FROM messages u
       JOIN sessions s ON s.id = u.session_id
-      JOIN messages a ON a.session_id = u.session_id AND a.turn_id = u.turn_id
+      JOIN $_chatMessages a ON a.session_id = u.session_id AND a.turn_id = u.turn_id
       WHERE s.partner_id = ? AND s.id = ? AND u.id < ? AND u.role = 'user'
         AND a.role = 'assistant' AND a.state = 'complete'
       ORDER BY u.id DESC LIMIT 200
