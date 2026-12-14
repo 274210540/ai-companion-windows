@@ -35,6 +35,74 @@ class _AccessPanelState extends State<AccessPanel> {
   DemoTool _action = DemoTool.read;
   bool _running = false;
   String? _feedback;
+  Future<void> _grantSite() async {
+    String? origin, error;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: const Text('授权 HTTPS 网站'),
+          content: SizedBox(
+            width: 430,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  '授权覆盖该网站的所有路径，不含其他子域。跟随系统的伙伴可在你启动受控浏览器后使用，授权持续至撤销。',
+                  style: caption,
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    hintText: 'https://example.com',
+                    errorText: error,
+                    errorMaxLines: 3,
+                  ),
+                  onChanged: (v) => refresh(() {
+                    try {
+                      origin = siteOrigin(v.trim());
+                      error = null;
+                    } on DeviceFailure catch (e) {
+                      origin = null;
+                      error = e.message;
+                    }
+                  }),
+                ),
+                if (origin != null) Text('仅限 $origin', style: bodyText),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: origin == null
+                  ? null
+                  : () {
+                      if (mounted &&
+                          runtime.enabled &&
+                          runtime.allowed(Capability.browser)) {
+                        setState(
+                          () => runtime.setScope(
+                            Capability.browser,
+                            origin!,
+                            true,
+                          ),
+                        );
+                      }
+                      Navigator.pop(ctx);
+                    },
+              child: const Text('确认授权'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _grantApp() async {
     final host = DeviceHost();
     try {
@@ -287,7 +355,7 @@ class _AccessPanelState extends State<AccessPanel> {
               onChanged: (v) =>
                   setState(() => runtime.setScope(c, 'image', v == true)),
             ),
-          if (c == Capability.desktop) ...[
+          if (c == Capability.desktop || c == Capability.browser) ...[
             for (final item in runtime.scopes(c))
               ListTile(
                 title: Text(item['target'] as String, style: caption),
@@ -308,9 +376,9 @@ class _AccessPanelState extends State<AccessPanel> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: OutlinedButton.icon(
-                  onPressed: _grantApp,
+                  onPressed: c == Capability.browser ? _grantSite : _grantApp,
                   icon: const Icon(LucideIcons.plus, size: 16),
-                  label: const Text('授权运行中的应用'),
+                  label: Text(c == Capability.browser ? '授权网站' : '授权运行中的应用'),
                 ),
               ),
           ],

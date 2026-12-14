@@ -180,6 +180,10 @@ class Composer extends StatelessWidget {
                               child: Text('应用协助'),
                             ),
                             PopupMenuItem(
+                              value: 'browser',
+                              child: Text('受控浏览器'),
+                            ),
+                            PopupMenuItem(
                               value: 'tools',
                               child: Text('伙伴权限与工具演练'),
                             ),
@@ -193,7 +197,11 @@ class Composer extends StatelessWidget {
                             ),
                           ],
                           onSelected: (action) {
-                            if (['screen', 'desktop'].contains(action)) {
+                            if ([
+                              'screen',
+                              'desktop',
+                              'browser',
+                            ].contains(action)) {
                               device(Capability.values.byName(action));
                             } else if (action == 'local') {
                               local();

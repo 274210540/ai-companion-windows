@@ -33,6 +33,31 @@ typedef DeviceApproval = Future<bool> Function(
   Future<ToolResult>,
 );
 
+String siteOrigin(String address) {
+  final uri = Uri.tryParse(address.trim());
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      !uri.hasAuthority ||
+      uri.userInfo.isNotEmpty ||
+      uri.authority.contains('@') ||
+      uri.port != 443 ||
+      address.length > 2048 ||
+      address.contains('\\') ||
+      RegExp(r'[\s\x00-\x1f]').hasMatch(address) ||
+      !RegExp(r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
+          .hasMatch(uri.host) ||
+      [
+        '.local',
+        '.localhost',
+        '.internal',
+        '.lan',
+        '.home',
+      ].any(uri.host.endsWith)) {
+    throw const DeviceFailure('请输入完整的 HTTPS 网站地址，不支持本机、IP、非标准端口或账号信息。');
+  }
+  return uri.origin;
+}
+
 extension DeviceAccess on ToolRuntime {
   List<Record> scopes(Capability capability) => _db.select(
     'SELECT * FROM device_scopes WHERE capability=? ORDER BY id',
@@ -44,6 +69,11 @@ extension DeviceAccess on ToolRuntime {
     bool granted, {
     String fingerprint = '',
   }) {
+    if (granted &&
+        capability == Capability.browser &&
+        siteOrigin(target) != target) {
+      throw const DeviceFailure('网站授权必须使用标准来源。');
+    }
     if (target.isEmpty || target.length > 1024) {
       throw const DeviceFailure('授权目标无效。');
     }
@@ -320,6 +350,53 @@ class DeviceSession {
     );
   }
 
+  DeviceHost? _browser;
+  Future<void> openSite(String url) async {
+    _check();
+    final origin = siteOrigin(url);
+    if (capability != Capability.browser ||
+        scope(origin) == null ||
+        _browser != null) {
+      throw const DeviceFailure('请先在系统设置授权该网站，每次协助仅限一个网站。');
+    }
+    await _run('open', origin, 1, () async {
+      final host = factory();
+      _children.add(host);
+      try {
+        await host.request({
+          'op': 'open',
+          'origin': origin,
+          'url': url,
+        }, seconds: 25);
+        _check();
+        _browser = host;
+        _window = {'title': origin};
+      } catch (_) {
+        _children.remove(host);
+        host.close();
+        rethrow;
+      }
+    });
+  }
+
+  Future<String> site(String op) async {
+    _check();
+    final host = _browser;
+    if (host == null || !['page', 'reload', 'back', 'forward'].contains(op)) {
+      throw const DeviceFailure('请先打开受控浏览器。');
+    }
+    return _run(op, title!, op == 'page' ? 0 : 1, () async {
+      _nodes = [];
+      _window!.remove('token');
+      final reply = await host.request({'op': op});
+      _check();
+      if (op != 'page') return '';
+      _window!['token'] = reply['token'] as String;
+      _setNodes(reply);
+      return reply['text'] as String;
+    });
+  }
+
   Future<void> act(
     String action,
     int index,
@@ -363,14 +440,22 @@ class DeviceSession {
       if (action == 'fill') 'value': value,
     };
     await _run(action, target, risk, () async {
-      await _one({...args, 'op': 'uia'});
       _nodes = [];
+      if (capability == Capability.browser) {
+        _window!.remove('token');
+        await _browser!.request({...args, 'op': 'webAct'});
+      } else {
+        await _one({...args, 'op': 'uia'});
+      }
     }, direct: direct);
   }
 
   Future<void> allowShare(String destination, {bool image = false}) async {
     _check();
-    if (_shared || _window == null || image && !rawAllowed) {
+    if (_shared ||
+        _window == null ||
+        capability == Capability.browser && _window?['token'] == null ||
+        image && !rawAllowed) {
       throw const DeviceFailure('无法分享当前内容。');
     }
     await _run(

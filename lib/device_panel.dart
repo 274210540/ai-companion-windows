@@ -25,6 +25,8 @@ class DevicePanel extends StatefulWidget {
 class _DevicePanelState extends State<DevicePanel> {
   DeviceSession get d => widget.device;
   bool get screen => d.capability == Capability.screen;
+  bool get browser => d.capability == Capability.browser;
+  final address = TextEditingController();
   List<Map<String, dynamic>>? windows;
   Map<String, dynamic>? selected;
   final text = TextEditingController();
@@ -55,6 +57,7 @@ class _DevicePanelState extends State<DevicePanel> {
   @override
   void dispose() {
     clearImage();
+    address.dispose();
     text.dispose();
     if (!handed) d.stop();
     super.dispose();
@@ -101,6 +104,79 @@ class _DevicePanelState extends State<DevicePanel> {
               : '截图已结束。可以删去不想分享的文字。';
         }
       });
+  Future<void> browse(String op) => run(deviceLabels[op]!, () async {
+    selected = null;
+    text.clear();
+    if (op == 'open') {
+      await d.openSite(address.text.trim());
+      status = '请在独立窗口中浏览。加载完成后点击「读取页面」。';
+    } else {
+      final result = await d.site(op);
+      if (!mounted || !d.valid) return;
+      if (op == 'page') {
+        selected = {'title': d.title};
+        text.text = result;
+        status = '仅本次快照。发送前请核对文字和下方全部控件。';
+      } else {
+        status = '请等待页面加载后重新读取。';
+      }
+    }
+  });
+
+  Widget siteControls() {
+    final sites = d.runtime.scopes(Capability.browser);
+    if (sites.isEmpty) {
+      return const Text('请在系统设置的「AI 能力与权限」中授权网站。', style: caption);
+    }
+    if (d.title != null) {
+      return Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final op in ['page', 'back', 'forward', 'reload'])
+            OutlinedButton(
+              onPressed: () => browse(op),
+              child: Text(deviceLabels[op]!),
+            ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final site in sites)
+              ActionChip(
+                label: Text(site['target'] as String),
+                onPressed: () => address.text = site['target'] as String,
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: address,
+                decoration: const InputDecoration(
+                  labelText: '选择上方网站，或输入该站的完整网址',
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () => browse('open'),
+              child: const Text('独立打开'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Future<void> act(int index, String action) async {
     var value = '';
     if (action == 'fill') {
@@ -131,6 +207,12 @@ class _DevicePanelState extends State<DevicePanel> {
     }
     await run('正在核对 · ${deviceLabels[action]}', () async {
       await d.act(action, index, value);
+      if (browser) {
+        selected = null;
+        if (mounted) text.clear();
+        status = '请检查受控浏览器，需要继续时重新读取页面。';
+        return;
+      }
       status = '已执行${deviceLabels[action]}，请检查目标应用。刷新可重新读取控件。';
     });
   }
@@ -147,7 +229,7 @@ class _DevicePanelState extends State<DevicePanel> {
       throw const DeviceFailure('当前模型不支持工具调用。');
     }
     final nodes = d.nodes;
-    final info = screen
+    final summary = screen
         ? text.text.trim()
         : jsonEncode([
             for (final (i, n) in nodes.indexed)
@@ -158,6 +240,7 @@ class _DevicePanelState extends State<DevicePanel> {
                 'actions': n['actions'],
               },
           ]);
+    final info = browser ? '${text.text.trim()}\n控件 · $summary' : summary;
     if (info.isEmpty && !includeImage) throw const DeviceFailure('没有可供发送的资料。');
     if (info.length > 24000) throw const DeviceFailure('资料过长，请缩小范围后重试。');
     if (credentialText.hasMatch(info)) {
@@ -228,20 +311,31 @@ class _DevicePanelState extends State<DevicePanel> {
     final busy = progress != null;
     final locked = busy || !d.valid;
     return FormDialog(
-      title: screen ? '分享指定窗口' : '应用协助',
-      titleIcon: screen ? LucideIcons.monitor : LucideIcons.mouse,
+      title: browser
+          ? '受控浏览器'
+          : screen
+          ? '分享指定窗口'
+          : '应用协助',
+      titleIcon: browser
+          ? LucideIcons.globe
+          : screen
+          ? LucideIcons.monitor
+          : LucideIcons.mouse,
       width: 740,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            screen
+            browser
+                ? '仅在授权网站内浏览。请亲自登录，网页内容不可信。关闭协助后结束本次独立浏览。'
+                : screen
                 ? '只截取你点选的窗口一次。截图和识别在本机完成，确认分享之前不会发送。'
                 : '仅展示已授权应用。按控件操作，不会接管鼠标或全局键盘。',
             style: caption,
           ),
           const SizedBox(height: 12),
-          if (!locked)
+          if (!locked && browser) siteControls(),
+          if (!locked && !browser)
             Wrap(
               spacing: 8,
               runSpacing: 6,
@@ -322,6 +416,13 @@ class _DevicePanelState extends State<DevicePanel> {
                   title: const Text('同时发送预览图（包含全部可见信息）'),
                 ),
             ] else ...[
+              if (browser)
+                TextField(
+                  controller: text,
+                  minLines: 3,
+                  maxLines: 7,
+                  decoration: const InputDecoration(labelText: '将分享的网页正文'),
+                ),
               Text('共 ${d.nodes.length} 个可见控件', style: caption),
               for (final (i, n) in d.nodes.indexed)
                 Padding(

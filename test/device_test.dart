@@ -24,6 +24,18 @@ class FakeHost extends DeviceHost {
     if (wait != null) await wait!.future;
     return switch (input['op']) {
       'capture' => {'png': 'AA==', 'text': 'Hello'},
+      'page' => {
+        'text': 'local',
+        'token': 'one',
+        'nodes': [
+          {
+            'id': 'one',
+            'name': '发布',
+            'type': '按钮',
+            'actions': ['click'],
+          },
+        ],
+      },
       'inspect' => {
         'nodes': [
           {
@@ -147,6 +159,51 @@ void main() {
       expect(host.calls, ['inspect', 'uia']);
       runtime.setScope(Capability.desktop, 'demo.exe', false);
       expect(d.valid, isFalse);
+    },
+  );
+  test(
+    'browser authorizes only exact HTTPS origin and consumes each page preview',
+    () async {
+      for (final url in [
+        'http://example.org',
+        'https://user@example.org',
+        'https://127.0.0.1',
+        'https://localhost',
+        'https://10.0.0.1',
+        'https://example.org:8080',
+        'https://example.org\\@evil.com',
+      ]) {
+        expect(
+          () => siteOrigin(url),
+          throwsA(isA<DeviceFailure>()),
+          reason: url,
+        );
+      }
+      const origin = 'https://example.org';
+      expect(siteOrigin('$origin/test?a=1'), origin);
+      allow(Capability.browser);
+      runtime.setPartner(a, PermissionMode.full, {});
+      runtime.setScope(Capability.browser, origin, true);
+      final host = FakeHost();
+      var asked = 0;
+      final d = runtime.device(a, Capability.browser, (_, _, _) async {
+        asked++;
+        return true;
+      }, host: () => host);
+      await expectLater(
+        d.openSite('https://other.example.org'),
+        throwsA(isA<DeviceFailure>()),
+      );
+      await d.openSite('$origin/news');
+      await expectLater(d.allowShare('model'), throwsA(isA<DeviceFailure>()));
+      expect(await d.site('page'), 'local');
+      await d.act('click', 0, '', direct: false);
+      expect(asked, 1);
+      await expectLater(d.act('click', 0, ''), throwsA(isA<DeviceFailure>()));
+      expect(host.calls, ['open', 'page', 'webAct']);
+      runtime.setScope(Capability.browser, origin, false);
+      expect(host.closed, isTrue);
+      await expectLater(d.site('page'), throwsA(isA<DeviceFailure>()));
     },
   );
 }
