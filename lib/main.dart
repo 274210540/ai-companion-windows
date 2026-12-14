@@ -89,6 +89,8 @@ class _LiveTurn {
   StreamSubscription<String>? subscription;
   int? modelId;
   int? revision;
+  LocalTask? task;
+  String? progress;
 }
 
 class _Desktop extends StatefulWidget {
@@ -526,13 +528,23 @@ class _DesktopState extends State<_Desktop> {
     unawaited(_send(null, first, partner));
   }
 
-  Future<void> _send([Record? retry, Record? queued, int? owner]) async {
+  Future<void> _send([
+    Record? retry,
+    Record? queued,
+    int? owner,
+    LocalTask? task,
+  ]) async {
     final partner = owner ?? _partnerId;
     final session = queued?['session_id'] as int? ?? _sessionId;
     if (partner == null ||
         session == null ||
         _live.containsKey(session) ||
         _preparing.containsKey(session)) {
+      return;
+    }
+    if (task != null &&
+        (task.partner != partner || !_store.tools.valid(task))) {
+      _notice('任务授权已变化，请重新选择。');
       return;
     }
     final row = _store.partner(partner);
@@ -608,6 +620,7 @@ class _DesktopState extends State<_Desktop> {
           ? input
           : _store.userText(partner, session, turn.userId);
       final current = _LiveTurn(partner, turn, turnInput)
+        ..task = task
         ..modelId = modelId
         ..revision = _store.analysisRevision(partner);
       live = current;
@@ -654,24 +667,77 @@ class _DesktopState extends State<_Desktop> {
         }
       }
 
-      current.subscription = widget.client
-          .stream(
-            base: base,
-            model: model['model'] as String,
-            secret: secret,
-            messages: prompt.messages,
-            onAccepted: recordMemories,
-          )
-          .listen(
-            (text) => _fragment(current, text),
-            onError: (Object error) => _finish(
-              current,
-              'failed',
-              error is ChatProblem ? error.message : '模型请求失败，请重试。',
-            ),
-            onDone: () => _finish(current, 'complete', null),
-            cancelOnError: true,
-          );
+      final client = widget.client;
+      final Stream<String> reply;
+      if (task != null) {
+        if (client is! OpenAiClient) {
+          throw const ChatProblem('tool', '模型客户端不支持工具调用。');
+        }
+        void report(String text) {
+          if (mounted && _live[session] == current) {
+            setState(() => current.progress = text);
+          }
+        }
+
+        report('本轮工具 · ${task.title}');
+        reply = client.stream(
+          base: base,
+          model: model['model'] as String,
+          secret: secret,
+          messages: prompt.messages,
+          onAccepted: recordMemories,
+          task: NativeToolRequest(
+            task.definitions,
+            (name, args) async {
+              final value = await _store.tools.execute(
+                task,
+                turn.assistantId,
+                name,
+                args,
+                report: report,
+                approve: (target, stop) => approveLocal(
+                  context,
+                  _store,
+                  partner,
+                  target,
+                  '只读结果将发送至 ${model['name']} · ${model['model']}',
+                  stop,
+                ),
+              );
+              final room =
+                  (model['window'] as int) -
+                  estimatePrompt(prompt.messages) -
+                  1100;
+              if (room < 60) {
+                throw const ChatProblem('context', '剩余上下文不足，请新建会话后再试。');
+              }
+              return String.fromCharCodes(value.runes.take(room ~/ 4));
+            },
+            () =>
+                mounted &&
+                _live[session] == current &&
+                _store.tools.valid(task),
+          ),
+        );
+      } else {
+        reply = client.stream(
+          base: base,
+          model: model['model'] as String,
+          secret: secret,
+          messages: prompt.messages,
+          onAccepted: recordMemories,
+        );
+      }
+      current.subscription = reply.listen(
+        (text) => _fragment(current, text),
+        onError: (Object error) => _finish(
+          current,
+          'failed',
+          error is ChatProblem ? error.message : '模型请求失败，请重试。',
+        ),
+        onDone: () => _finish(current, 'complete', null),
+        cancelOnError: true,
+      );
       if (retry == null &&
           _sessionId == session &&
           !_awayFromLatest &&
@@ -794,6 +860,7 @@ class _DesktopState extends State<_Desktop> {
   }) {
     if (_live[live.turn.sessionId] != live) return;
     _live.remove(live.turn.sessionId);
+    live.task?.cancel();
     unawaited(live.subscription?.cancel());
     try {
       final body = live.text.toString();
@@ -1808,6 +1875,16 @@ class _DesktopState extends State<_Desktop> {
           preparing: preparing,
           online: live != null,
           tools: () => showPartnerAccess(context, _store, id),
+          local: () async {
+            if (live != null || preparing || _input.text.trim().isEmpty) {
+              _notice('请先写好问题，并等当前回复结束。');
+              return;
+            }
+            final task = await chooseTask(context, _store, id);
+            if (mounted && task != null && _sessionId == session) {
+              await _send(null, null, null, task);
+            }
+          },
           files: _files[session] ?? const [],
           addFiles: () => _pickFiles(session),
           removeFile: (file) => setState(() => _files[session]?.remove(file)),
@@ -1904,6 +1981,12 @@ class _DesktopState extends State<_Desktop> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (!isUser &&
+                              state == 'streaming' &&
+                              _live[session]?.progress != null)
+                            Text(_live[session]!.progress!, style: caption)
+                          else if (row['tool_source'] case final String source)
+                            SelectableText(source, style: caption),
                           if (text.isNotEmpty && (!strayCode || expanded))
                             messageContent(text),
                           if (row['queued'] == 1)

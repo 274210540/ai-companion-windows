@@ -1,0 +1,400 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+import 'package:path/path.dart' as p;
+
+const _maxBytes = 256 * 1024;
+const maxToolOutput = 4000;
+final _kernel = DynamicLibrary.open('kernel32.dll');
+final _open = _kernel
+    .lookupFunction<
+      IntPtr Function(
+        Pointer<Utf16>,
+        Uint32,
+        Uint32,
+        IntPtr,
+        Uint32,
+        Uint32,
+        IntPtr,
+      ),
+      int Function(Pointer<Utf16>, int, int, int, int, int, int)
+    >('CreateFileW');
+final _info = _kernel
+    .lookupFunction<
+      Int32 Function(IntPtr, Pointer<Uint32>),
+      int Function(int, Pointer<Uint32>)
+    >('GetFileInformationByHandle');
+final _path = _kernel
+    .lookupFunction<
+      Uint32 Function(IntPtr, Pointer<Utf16>, Uint32, Uint32),
+      int Function(int, Pointer<Utf16>, int, int)
+    >('GetFinalPathNameByHandleW');
+final _close = _kernel
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+final _read = _kernel
+    .lookupFunction<
+      Int32 Function(IntPtr, Pointer<Uint8>, Uint32, Pointer<Uint32>, IntPtr),
+      int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, int)
+    >('ReadFile');
+final _drive = _kernel
+    .lookupFunction<
+      Uint32 Function(Pointer<Utf16>),
+      int Function(Pointer<Utf16>)
+    >('GetDriveTypeW');
+final _admin = DynamicLibrary.open('shell32.dll')
+    .lookupFunction<Int32 Function(), int Function()>('IsUserAnAdmin');
+final _reg = DynamicLibrary.open('advapi32.dll')
+    .lookupFunction<
+      Int32 Function(
+        IntPtr,
+        Pointer<Utf16>,
+        Pointer<Utf16>,
+        Uint32,
+        IntPtr,
+        Pointer<Utf16>,
+        Pointer<Uint32>,
+      ),
+      int Function(
+        int,
+        Pointer<Utf16>,
+        Pointer<Utf16>,
+        int,
+        int,
+        Pointer<Utf16>,
+        Pointer<Uint32>,
+      )
+    >('RegGetValueW');
+
+class LocalFailure implements Exception {
+  const LocalFailure(this.message);
+  final String message;
+}
+
+Never _deny() => throw const LocalFailure('路径、文件类型或内容不在允许范围内。');
+final _blocked = RegExp(
+  r'^(windows|users\\public|program files(?: \(x86\))?|programdata|system volume information|appdata|application data|credentials?|vault|keychains?|user data|google chrome|mozilla|firefox|edge|chromium|bravesoftware|companion|[.$].*|con|aux|nul|prn|com\d|lpt\d)(?:\.|$)|password|secret|token|private.key|api.key|credential|密码|凭据|密钥|验证码|银行卡|~\d',
+  caseSensitive: false,
+);
+final _private = RegExp(
+  r'password|passwd|secret|authorization\s*:|bearer\s|api[_ -]?key|token\s*[:=]|sk-[\w-]{10,}|private key|密码|密钥|验证码|银行卡|[a-z0-9+/_-]{48,}',
+  caseSensitive: false,
+);
+final _extensions = RegExp(
+  r'^\.(txt|md|markdown|csv|json|jsonl|dart|c|cc|cpp|h|hpp|cs|py|js|ts|jsx|tsx|rs|go|java|kt|swift|css|html|xml|sql|yaml|yml|toml)$',
+  caseSensitive: false,
+);
+
+bool _safePart(String name) =>
+    name.isNotEmpty &&
+    !_blocked.hasMatch(name) &&
+    !RegExp(r'[\\/:*?"<>|\x00-\x1f\u202a-\u202e\u2066-\u2069]|[ .]$')
+        .hasMatch(name);
+String relativeName(String name, {bool file = false}) {
+  if (name.isEmpty && !file) return '';
+  final parts = name.replaceAll('\\', '/').split('/');
+  if (name.length > 210 ||
+      !parts.every(_safePart) ||
+      file && !_extensions.hasMatch(p.extension(name))) {
+    _deny();
+  }
+  return parts.join('/');
+}
+
+// Read and verify the same handle. Reject reparse points, aliases and hard links.
+T _checked<T>(
+  String path,
+  bool directory,
+  T Function(int, Pointer<Uint32>, Arena) use,
+) => using((arena) {
+  final h = _open(
+    path.toNativeUtf16(allocator: arena),
+    directory ? 0x80 : 0x80000000,
+    directory ? 3 : 1,
+    0,
+    3,
+    0x02200000,
+    0,
+  );
+  if (h == -1) _deny();
+  try {
+    final info = arena<Uint32>(13);
+    final buf = arena<Uint16>(32768).cast<Utf16>();
+    final count = _path(h, buf, 32768, 0);
+    if (count == 0 ||
+        count >= 32768 ||
+        _info(h, info) == 0 ||
+        (info[0] & 0x414) != (directory ? 0x10 : 0) ||
+        !directory && info[10] != 1 ||
+        buf.toDartString(length: count).toLowerCase() !=
+            '\\\\?\\$path'.toLowerCase()) {
+      _deny();
+    }
+    return use(h, info, arena);
+  } finally {
+    _close(h);
+  }
+});
+
+String folderIdentity(String root) {
+  if (!Platform.isWindows ||
+      !RegExp(r'^[A-Za-z]:\\').hasMatch(root) ||
+      root.length > 235 ||
+      !p.equals(root, p.normalize(root)) ||
+      p.equals(root, Platform.environment['USERPROFILE'] ?? '') ||
+      using((a) => _drive(root.substring(0, 3).toNativeUtf16(allocator: a))) !=
+          3) {
+    _deny();
+  }
+  final parts = root.substring(3).split('\\');
+  if (parts.isEmpty ||
+      parts.length == 1 && parts.first.toLowerCase() == 'users') {
+    _deny();
+  }
+  var current = root.substring(0, 3);
+  var key = '';
+  for (final part in parts) {
+    if (!_safePart(part)) _deny();
+    current = p.join(current, part);
+    key = _checked(
+      current,
+      true,
+      (_, i, a) => '${i[7]}-${i[11]}-${i[12]}-${i[1]}-${i[2]}',
+    );
+  }
+  return key;
+}
+
+String _text(String path, {bool config = false}) => _checked(path, false, (
+  h,
+  i,
+  a,
+) {
+  if (i[8] != 0 || i[9] > _maxBytes) _deny();
+  final buf = a<Uint8>(i[9] + 1), n = a<Uint32>();
+  if (_read(h, buf, i[9], n, 0) == 0 || n.value != i[9]) _deny();
+  final value = utf8.decode(buf.asTypedList(n.value));
+  if (value.contains('\x00') || !config && _private.hasMatch(value)) _deny();
+  return value;
+});
+String bounded(String value) {
+  if (value.length <= maxToolOutput) return value;
+  final end = value.codeUnitAt(maxToolOutput - 1);
+  return '${value.substring(0, maxToolOutput - (end >= 0xd800 && end <= 0xdbff ? 1 : 0))}\n…已截断';
+}
+
+Future<String> fileQuery(
+  String root,
+  String identity,
+  String action,
+  String relative,
+  String query,
+  bool Function() stop,
+) async {
+  if (folderIdentity(root) != identity) _deny();
+  relative = relativeName(relative, file: action == 'read_text');
+  if (stop()) throw const LocalFailure('已停止');
+  final dir = relative.isEmpty
+      ? root
+      : p.joinAll([root, ...relative.split('/')]);
+  if (dir != root && !p.isWithin(root, dir)) _deny();
+  if (action == 'read_text') {
+    folderIdentity(p.dirname(dir));
+    return bounded(_text(dir));
+  }
+  if (!['list_files', 'find_files', 'search_text'].contains(action)) _deny();
+  final lines = <String>[];
+  final queue = [dir];
+  var count = 0, bytes = 0;
+  while (queue.isNotEmpty) {
+    final path = queue.removeLast();
+    folderIdentity(path);
+    await for (final e in Directory(path).list(followLinks: false)) {
+      if (stop()) throw const LocalFailure('已停止');
+      if (++count > 600 || lines.length >= 50 || bytes >= 2 * 1024 * 1024) {
+        return bounded([...lines, '…已达到扫描上限'].join('\n'));
+      }
+      final name = p.basename(e.path);
+      if (!_safePart(name) || e is Link) continue;
+      final rel = p.relative(e.path, from: root).replaceAll('\\', '/');
+      try {
+        if (e is Directory) {
+          _checked(e.path, true, (_, i, a) => true);
+          if (action == 'list_files') {
+            lines.add('$rel/');
+          } else if (p.split(rel).length <= 6) {
+            queue.add(e.path);
+          }
+        } else if (e is File && _extensions.hasMatch(p.extension(name))) {
+          if (action == 'search_text') {
+            final content = _text(e.path);
+            bytes += utf8.encode(content).length;
+            var n = 0;
+            for (final line in const LineSplitter().convert(content)) {
+              n++;
+              if (line.toLowerCase().contains(query.toLowerCase())) {
+                lines.add(
+                  '$rel:$n  ${line.substring(0, line.length.clamp(0, 160))}',
+                );
+                break;
+              }
+            }
+          } else if (name.toLowerCase().contains(query.toLowerCase())) {
+            _checked(e.path, false, (_, i, a) => true);
+            lines.add(rel);
+          }
+        }
+      } on LocalFailure {
+        continue;
+      } on FormatException {
+        continue;
+      }
+    }
+  }
+  return lines.isEmpty ? '无匹配的可见文本文件' : bounded(lines.join('\n'));
+}
+
+String? gitBinary() => using((a) {
+  final buf = a<Uint16>(1024).cast<Utf16>(), n = a<Uint32>()..value = 2048;
+  if (_reg(
+        -2147483646,
+        'SOFTWARE\\GitForWindows'.toNativeUtf16(allocator: a),
+        'InstallPath'.toNativeUtf16(allocator: a),
+        2,
+        0,
+        buf,
+        n,
+      ) !=
+      0) {
+    return null;
+  }
+  for (final name in ['ucrt64', 'mingw64']) {
+    final exe = p.join(buf.toDartString(), name, 'bin', 'git.exe');
+    if (RegExp(r'^[A-Za-z]:\\').hasMatch(exe) && File(exe).existsSync()) {
+      return exe;
+    }
+  }
+  return null;
+});
+
+const gitTemplates = {
+  'git_status': 'git status --short --branch',
+  'git_diff': 'git diff --stat',
+};
+Future<String> gitQuery(
+  String root,
+  String identity,
+  String action,
+  Future<void> cancel,
+) async {
+  final exe = gitBinary();
+  if (exe == null) throw const LocalFailure('未找到系统安装的 Git for Windows。');
+  if (_admin() != 0) throw const LocalFailure('请以普通用户身份启动后使用命令。');
+  if (folderIdentity(root) != identity || !gitTemplates.containsKey(action)) {
+    _deny();
+  }
+  final repo = p.join(root, '.git');
+  _checked(repo, true, (_, i, a) => true);
+  final config = _text(p.join(repo, 'config'), config: true);
+  // Only regular worktrees without delegated configuration or executable filters.
+  if (RegExp(
+        r'include|filter|fsmonitor|hooksPath|worktree\s*=|external|textconv|command|alternate|sshcommand|pager|\\\s*[\r\n]',
+        caseSensitive: false,
+      ).hasMatch(config) ||
+      [
+        'commondir',
+        'config.worktree',
+        'objects/info/alternates',
+      ].any((name) => File(p.join(repo, name)).existsSync())) {
+    _deny();
+  }
+  final args = [
+    '--no-pager',
+    '--no-optional-locks',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.hooksPath=NUL',
+    '-c',
+    'core.quotePath=false',
+    '-c',
+    'core.untrackedCache=false',
+    if (action == 'git_status') ...[
+      'status',
+      '--short',
+      '--branch',
+      '--untracked-files=normal',
+      '--ignore-submodules=all',
+    ] else ...[
+      'diff',
+      '--stat',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--ignore-submodules=all',
+    ],
+  ];
+  final system = Platform.environment['SystemRoot']!;
+  final process = await Process.start(
+    exe,
+    args,
+    workingDirectory: root,
+    runInShell: false,
+    includeParentEnvironment: false,
+    environment: {
+      'SYSTEMROOT': system,
+      'WINDIR': system,
+      'PATH': p.join(system, 'System32'),
+      'GIT_DIR': repo,
+      'GIT_WORK_TREE': root,
+      'GIT_CONFIG_NOSYSTEM': '1',
+      'GIT_CONFIG_GLOBAL': 'NUL',
+      'GIT_TERMINAL_PROMPT': '0',
+      'GIT_NO_LAZY_FETCH': '1',
+      'GIT_ATTR_NOSYSTEM': '1',
+      'GIT_OPTIONAL_LOCKS': '0',
+    },
+  );
+  var done = false, overflow = false;
+  unawaited(
+    cancel.then((_) {
+      if (!done) process.kill();
+    }),
+  );
+  final buffer = BytesBuilder();
+  void collect(List<int> data) {
+    if (buffer.length + data.length > 32768) {
+      overflow = true;
+      process.kill();
+    } else {
+      buffer.add(data);
+    }
+  }
+
+  try {
+    await Future.wait([
+      process.stdout.forEach(collect),
+      process.stderr.drain<void>(),
+    ]);
+    if (await process.exitCode != 0 || overflow) {
+      throw const LocalFailure('命令失败或输出超限。请检查项目与权限。');
+    }
+    final output = utf8.decode(buffer.takeBytes()).trim();
+    return bounded(
+      output.isEmpty
+          ? '没有变更'
+          : const LineSplitter()
+                .convert(output)
+                .map(
+                  (s) => _private.hasMatch(s) || _blocked.hasMatch(s.trim())
+                      ? '[隐去敏感条目]'
+                      : s,
+                )
+                .join('\n'),
+    );
+  } finally {
+    done = true;
+  }
+}

@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'memory_candidate.dart';
+import 'local_files.dart';
+part 'local_tasks.dart';
 part 'insights.dart';
 part 'tool_runtime.dart';
 part 'outbox.dart';
@@ -81,7 +83,7 @@ class Store {
   Store._(this.directory, this._db);
   final Directory directory;
   final Database _db;
-  static const _schemaVersion = 6;
+  static const _schemaVersion = 7;
 
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
@@ -122,6 +124,7 @@ class Store {
             db.execute(_toolSchema);
             db.execute(_outboxSchema);
           }
+          if (version < 7) db.execute(_localSchema);
           db.execute('PRAGMA user_version = $_schemaVersion');
         });
       }
@@ -244,7 +247,7 @@ class Store {
   Record? model(int id) => _db
       .select(
         '''
-    SELECT m.id, m.provider_id, m.model, m.window, p.name, p.base, p.secret_ref
+    SELECT m.id, m.provider_id, m.model, m.window, m.capabilities, p.name, p.base, p.secret_ref
     FROM provider_models m JOIN api_providers p ON p.id=m.provider_id
     WHERE m.id=? AND p.enabled=1 AND m.enabled=1
   ''',
@@ -262,6 +265,7 @@ class Store {
     required Iterable<CatalogModel> models,
     int? checkedAt,
   }) => _transaction(() {
+    tools.cancel();
     if (name.trim().isEmpty || reference.isEmpty || base.isEmpty) {
       throw ArgumentError('供应商信息不完整');
     }
@@ -476,7 +480,7 @@ class Store {
   }) {
     final rows = _db.select(
       '''
-      SELECT m.*, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM messages m
+      SELECT m.*, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM messages m
       JOIN sessions s ON s.id = m.session_id
       LEFT JOIN messages original ON m.role = 'assistant' AND original.session_id = m.session_id
         AND original.turn_id = m.turn_id AND original.role = 'user'

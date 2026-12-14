@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:file_selector/file_selector.dart';
+
+import 'local_files.dart';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,6 +34,34 @@ class _AccessPanelState extends State<AccessPanel> {
   DemoTool _action = DemoTool.read;
   bool _running = false;
   String? _feedback;
+  Future<void> _grant(String scope) async {
+    try {
+      final folder = await getDirectoryPath(confirmButtonText: '选择授权目录');
+      if (!mounted || folder == null) return;
+      if (!await confirmAction(
+            context,
+            '授权${taskScopes[scope]}？',
+            '$folder\n\n${scope == "files" ? "仅可列出、搜索和读取普通文本。" : "仅授权此 Git 模板，每次运行会再次请求批准。仅选择可信本地项目。"}\n跟随系统的伙伴可在你选择本轮工具后使用。结果会发送给对应模型。授权持续到手动撤销。',
+            action: '确认授权',
+          ) ||
+          !mounted) {
+        return;
+      }
+      setState(() {
+        runtime.authorize(folder, scope);
+        _feedback = null;
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _feedback = error is LocalFailure
+              ? error.message
+              : '授权失败，请选择普通本地文件夹。',
+        );
+      }
+    }
+  }
+
   Future<void> _mode(int id, PermissionMode mode) async {
     if (mode == runtime.mode(id)) return;
     if (mode == PermissionMode.full) {
@@ -46,7 +78,7 @@ class _AccessPanelState extends State<AccessPanel> {
       if (!await confirmAction(
             context,
             '启用完整权限？',
-            '当前演示范围 · ${scope.isEmpty ? "无" : scope}。模式持续至手动更改。仅在系统授权范围内免去低风险询问，修改及外部操作每次确认。当前版本不会操作真实设备。',
+            '当前演示范围 · ${scope.isEmpty ? "无" : scope}。模式持续至手动更改。仅在系统授权范围内免去低风险询问，修改及外部操作每次确认。\n长期授权（至撤销）\n${runtime.resources.map((r) => "${taskScopes[r['scope']]} · ${r['root']}").join("\n")}',
             action: '确认启用',
           ) ||
           !mounted) {
@@ -56,38 +88,14 @@ class _AccessPanelState extends State<AccessPanel> {
     setState(() => runtime.setPartner(id, mode, runtime.blocked(id)));
   }
 
-  Future<bool> _ask(Approval request, Future<ToolResult> stop) async {
-    if (!mounted) return false;
-    final nav = Navigator.of(context, rootNavigator: true);
-    final who = widget.store.partner(request.partner)?['name'];
-    final route = DialogRoute<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('允许这一次操作？'),
-        content: Text(
-          '伙伴 · $who\n操作 · ${request.action.title}  /  P${request.action.risk}\n目标 · 内置示例\n影响 · 仅模拟演练，不访问电脑数据\n有效期 · 60 秒，仅本次参数有效。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('拒绝'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('允许一次'),
-          ),
-        ],
-      ),
-    );
-    unawaited(
-      stop.then((_) {
-        if (nav.mounted && route.isActive) nav.removeRoute(route);
-      }),
-    );
-    return await nav.push(route) ?? false;
-  }
-
+  Future<bool> _ask(Approval request, Future<ToolResult> stop) => approveLocal(
+    context,
+    widget.store,
+    request.partner,
+    '${request.action.title}  /  P${request.action.risk}\n目标 · 内置示例',
+    '仅模拟演练，不访问电脑数据',
+    stop,
+  );
   Future<void> _run(int id) async {
     setState(() {
       _running = true;
@@ -176,7 +184,7 @@ class _AccessPanelState extends State<AccessPanel> {
         ],
         const SizedBox(height: 16),
         const Text(
-          '当前仅支持权限演练。所有操作限内置示例，不读取文件、屏幕或麦克风。',
+          '文件和 Git 仅在聊天中选择本轮工具后可用。其余能力及下方演练仅使用内置示例。',
           style: TextStyle(color: accent, fontSize: 13, height: 1.55),
         ),
         const SizedBox(height: 12),
@@ -205,6 +213,40 @@ class _AccessPanelState extends State<AccessPanel> {
               }
             }),
           ),
+          if (c == Capability.files || c == Capability.commands) ...[
+            for (final item in runtime.resources.where(
+              (r) => (r['scope'] == 'files') == (c == Capability.files),
+            ))
+              ListTile(
+                leading: const Icon(LucideIcons.folder, size: 17),
+                title: Text(taskScopes[item['scope']]!),
+                subtitle: Text(item['root'] as String, style: caption),
+                trailing: id == null
+                    ? TextButton(
+                        onPressed: () =>
+                            setState(() => runtime.revoke(item['id'] as int)),
+                        child: const Text('撤销'),
+                      )
+                    : null,
+              ),
+            if (id == null && runtime.allowed(c))
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final key in taskScopes.keys.where(
+                    (v) => (v == 'files') == (c == Capability.files),
+                  ))
+                    OutlinedButton.icon(
+                      onPressed: () => _grant(key),
+                      icon: const Icon(LucideIcons.plus, size: 16),
+                      label: Text(
+                        key == 'files' ? '授权只读目录' : '授权 ${taskScopes[key]}',
+                      ),
+                    ),
+                ],
+              ),
+          ],
           if (id == null && runtime.allowed(c))
             CheckboxListTile(
               contentPadding: const EdgeInsets.only(left: 38),
@@ -216,6 +258,7 @@ class _AccessPanelState extends State<AccessPanel> {
             ),
           const Divider(height: 1),
         ],
+        if (id == null && _feedback != null) Text(_feedback!, style: caption),
         if (id != null) ...[
           const SizedBox(height: 18),
           DropdownButtonFormField<DemoTool>(
@@ -239,7 +282,7 @@ class _AccessPanelState extends State<AccessPanel> {
           if (_feedback != null) Text(_feedback!, style: bodyText),
         ],
         const SizedBox(height: 20),
-        const Text('近期操作 · 仅记录操作类型及审批结果', style: caption),
+        const Text('近期操作 · 不保存正文和命令输出', style: caption),
         if (runs.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 14),
@@ -274,3 +317,83 @@ Future<void> showPartnerAccess(BuildContext context, Store store, int id) =>
         ],
       ),
     );
+Future<bool> approveLocal(
+  BuildContext context,
+  Store store,
+  int partner,
+  String target,
+  String impact,
+  Future<ToolResult> stop,
+) async {
+  if (!context.mounted) return false;
+  final nav = Navigator.of(context, rootNavigator: true);
+  final who = store.partner(partner)?['name'];
+  final route = DialogRoute<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      title: const Text('允许这一次操作？'),
+      content: SingleChildScrollView(
+        child: Text(
+          '伙伴 · $who\n操作 · $target\n影响 · $impact\n有效期 · 60 秒，仅本次参数有效。',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('拒绝'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('允许一次'),
+        ),
+      ],
+    ),
+  );
+  unawaited(
+    stop.then((_) {
+      if (nav.mounted && route.isActive) nav.removeRoute(route);
+    }),
+  );
+  return await nav.push(route) ?? false;
+}
+
+Future<LocalTask?> chooseTask(BuildContext context, Store store, int id) async {
+  final runtime = store.tools;
+  final options = [
+    for (final r in runtime.resources) ?runtime.selectTask(id, r['id'] as int),
+  ];
+  return showDialog<LocalTask>(
+    context: context,
+    builder: (ctx) => FormDialog(
+      title: '本轮使用电脑工具',
+      titleIcon: LucideIcons.folder,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            options.isEmpty
+                ? '请先在系统设置中开启电脑能力并授权具体目录或 Git 模板，确认伙伴已选模型且允许相应能力。'
+                : '选择后发送当前输入，仅本轮有效。结果将发送给当前模型，可能产生额外费用。模型需支持原生工具调用。',
+            style: caption,
+          ),
+          for (final t in options)
+            ListTile(
+              leading: Icon(
+                t.scope == 'files' ? LucideIcons.folder : LucideIcons.terminal,
+              ),
+              title: Text(taskScopes[t.scope]!),
+              subtitle: Text(t.root),
+              onTap: () => Navigator.pop(ctx, t),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('取消'),
+        ),
+      ],
+    ),
+  );
+}

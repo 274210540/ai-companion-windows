@@ -22,10 +22,11 @@ class Composer extends StatelessWidget {
     required this.addFiles,
     required this.removeFile,
     required this.tools,
+    required this.local,
   });
   final TextEditingController input;
   final FocusNode focus;
-  final VoidCallback send, enqueue, openQueue, cancel, addFiles, tools;
+  final VoidCallback send, enqueue, openQueue, cancel, addFiles, tools, local;
   final ValueChanged<String> changed, removeFile;
   final List<String> files;
   final int pending;
@@ -164,6 +165,10 @@ class Composer extends StatelessWidget {
                           ),
                           itemBuilder: (_) => const [
                             PopupMenuItem(
+                              value: 'local',
+                              child: Text('用文件或 Git 发送本轮问题'),
+                            ),
+                            PopupMenuItem(
                               value: 'tools',
                               child: Text('伙伴权限与工具演练'),
                             ),
@@ -177,7 +182,9 @@ class Composer extends StatelessWidget {
                             ),
                           ],
                           onSelected: (action) {
-                            if (action == 'tools') {
+                            if (action == 'local') {
+                              local();
+                            } else if (action == 'tools') {
                               tools();
                             } else if (action == 'queue') {
                               enqueue();
@@ -187,7 +194,7 @@ class Composer extends StatelessWidget {
                                 builder: (ctx) => AlertDialog(
                                   title: const Text('输入与附件'),
                                   content: const Text(
-                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n可拖入文件或选择附件，本版仅在当前草稿预览文件名，不读取或发送文件内容。文件访问、语音将在后续版本开放。',
+                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n可拖入文件或选择附件，本版仅在当前草稿预览文件名，不读取或发送文件内容。读取授权目录请使用「用文件或 Git 发送本轮问题」。',
                                   ),
                                   actions: [
                                     TextButton(

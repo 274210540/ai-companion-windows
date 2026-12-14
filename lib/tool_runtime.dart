@@ -108,7 +108,9 @@ class ToolRuntime {
     [partner, partner],
   );
 
+  int _revision = 0;
   void cancel() {
+    _revision++;
     for (final task in _active.values) {
       if (!task.isCompleted) task.complete(ToolResult.cancelled);
     }
