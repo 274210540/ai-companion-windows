@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'store.dart';
@@ -103,7 +104,7 @@ class FormDialog extends StatelessWidget {
                     IconButton(
                       tooltip: '关闭',
                       onPressed: locked ? null : () => Navigator.pop(context),
-                      icon: const Icon(Icons.close),
+                      icon: const Icon(LucideIcons.x),
                     ),
                   ],
                 ),
@@ -158,7 +159,7 @@ class PartnerAvatar extends StatelessWidget {
     final path = partner?['avatar'] as String?;
     final name = partner?['name'] as String?;
     final fallback = name == null || name.isEmpty
-        ? Icon(Icons.person_outline_rounded, color: accent, size: size * .5)
+        ? Icon(LucideIcons.userRound, color: accent, size: size * .5)
         : Text(
             name.characters.first,
             style: TextStyle(
@@ -314,7 +315,7 @@ class _PartnerFormState extends State<PartnerForm> {
   @override
   Widget build(BuildContext context) => FormDialog(
     title: widget.partner == null ? '创建伙伴' : '编辑伙伴',
-    titleIcon: Icons.person_outline_rounded,
+    titleIcon: LucideIcons.userRound,
     width: 620,
     body: Form(
       key: _form,
@@ -332,7 +333,7 @@ class _PartnerFormState extends State<PartnerForm> {
               const SizedBox(width: 14),
               OutlinedButton.icon(
                 onPressed: _picking ? null : _pick,
-                icon: const Icon(Icons.image_outlined, size: 18),
+                icon: const Icon(LucideIcons.image, size: 18),
                 label: const Text('选择头像'),
               ),
               if (_avatar != null ||

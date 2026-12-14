@@ -1,0 +1,295 @@
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'theme.dart';
+
+class Composer extends StatelessWidget {
+  const Composer({
+    super.key,
+    required this.input,
+    required this.focus,
+    required this.send,
+    required this.enqueue,
+    required this.openQueue,
+    required this.cancel,
+    required this.pending,
+    required this.paused,
+    required this.preparing,
+    required this.online,
+    required this.changed,
+    required this.files,
+    required this.addFiles,
+    required this.removeFile,
+    required this.tools,
+  });
+  final TextEditingController input;
+  final FocusNode focus;
+  final VoidCallback send, enqueue, openQueue, cancel, addFiles, tools;
+  final ValueChanged<String> changed, removeFile;
+  final List<String> files;
+  final int pending;
+  final bool paused, preparing, online;
+  KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.enter &&
+        event.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    final value = input.value;
+    if (value.composing.isValid && !value.composing.isCollapsed) {
+      return KeyEventResult.skipRemainingHandlers;
+    }
+    if (event is! KeyDownEvent) return KeyEventResult.handled;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isAltPressed || keys.isMetaPressed) return KeyEventResult.ignored;
+    if (keys.isShiftPressed) {
+      final selection = value.selection;
+      final range = selection.isValid
+          ? selection
+          : TextSelection.collapsed(offset: value.text.length);
+      input.value = value
+          .replaced(range, '\n')
+          .copyWith(
+            selection: TextSelection.collapsed(offset: range.start + 1),
+          );
+      changed(input.text);
+    } else if (keys.isControlPressed) {
+      enqueue();
+    } else {
+      send();
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, constraints) {
+      final compact = constraints.maxWidth < 590;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          compact ? 10 : 20,
+          6,
+          compact ? 10 : 20,
+          14,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: chatWidth),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xf10b1e39),
+                border: Border.all(color: const Color(0xaa5185ad)),
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x55030919),
+                    offset: Offset(0, 8),
+                    blurRadius: 28,
+                  ),
+                ],
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(13, 9, 12, 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (files.isNotEmpty)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            const Text('仅本地预览  ', style: caption),
+                            for (final f in files)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: InputChip(
+                                  avatar: const Icon(
+                                    LucideIcons.fileText,
+                                    size: 15,
+                                  ),
+                                  label: Text(f),
+                                  onDeleted: () => removeFile(f),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    Focus(
+                      onKeyEvent: _key,
+                      child: TextField(
+                        controller: input,
+                        focusNode: focus,
+                        minLines: 1,
+                        maxLines: MediaQuery.sizeOf(context).height < 620
+                            ? 3
+                            : 6,
+                        style: bodyText,
+                        onChanged: changed,
+                        keyboardType: TextInputType.multiline,
+                        decoration: InputDecoration(
+                          hintText: online
+                              ? '继续写点什么，Ctrl + Enter 排队…'
+                              : '输入消息…',
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
+                          ),
+                          isDense: true,
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        IconButton(
+                          tooltip: '添加附件预览（仅文件名）',
+                          onPressed: addFiles,
+                          icon: const Icon(
+                            LucideIcons.paperclip,
+                            size: 18,
+                            color: muted,
+                          ),
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: '工具与输入',
+                          icon: const Icon(
+                            LucideIcons.slidersHorizontal,
+                            size: 18,
+                            color: muted,
+                          ),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                              value: 'tools',
+                              child: Text('伙伴权限与工具演练'),
+                            ),
+                            PopupMenuItem(
+                              value: 'queue',
+                              child: Text('加入队列   Ctrl + Enter'),
+                            ),
+                            PopupMenuItem(
+                              value: 'help',
+                              child: Text('输入与附件说明'),
+                            ),
+                          ],
+                          onSelected: (action) {
+                            if (action == 'tools') {
+                              tools();
+                            } else if (action == 'queue') {
+                              enqueue();
+                            } else {
+                              showDialog<void>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('输入与附件'),
+                                  content: const Text(
+                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n可拖入文件或选择附件，本版仅在当前草稿预览文件名，不读取或发送文件内容。文件访问、语音将在后续版本开放。',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(ctx),
+                                      child: const Text('知道了'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                        if (pending > 0)
+                          Flexible(
+                            child: TextButton.icon(
+                              onPressed: openQueue,
+                              icon: Icon(
+                                paused
+                                    ? LucideIcons.pause
+                                    : LucideIcons.listOrdered,
+                                size: 16,
+                              ),
+                              label: Text(
+                                '${paused ? "已暂停" : "队列"} $pending',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                        else
+                          IconButton(
+                            onPressed: enqueue,
+                            tooltip: '加入队列 · Ctrl + Enter',
+                            icon: const Icon(
+                              LucideIcons.listOrdered,
+                              size: 18,
+                              color: muted,
+                            ),
+                          ),
+                        const Spacer(),
+                        if (!compact && pending == 0)
+                          const Padding(
+                            padding: EdgeInsets.only(right: 14),
+                            child: Text('Shift + Enter 换行', style: caption),
+                          ),
+                        if (online)
+                          OutlinedButton.icon(
+                            onPressed: cancel,
+                            icon: const Icon(LucideIcons.square, size: 15),
+                            label: const Text('取消'),
+                          )
+                        else
+                          FilledButton.icon(
+                            onPressed: preparing ? null : send,
+                            icon: const Icon(LucideIcons.arrowUp, size: 17),
+                            label: Text(preparing ? '准备中' : '发送'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+// Render a small, offline Markdown subset. Never resolve external URLs or images.
+Widget messageContent(String text) {
+  final syntax = RegExp(
+    r'```[^\n]*\n([\s\S]*?)```|^#{1,4} (.+)$|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*',
+    multiLine: true,
+  );
+  final spans = <TextSpan>[];
+  var start = 0;
+  for (final m in syntax.allMatches(text)) {
+    if (m.start > start) {
+      spans.add(TextSpan(text: text.substring(start, m.start)));
+    }
+    spans.add(
+      TextSpan(
+        text: m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5],
+        style: m[1] != null || m[4] != null
+            ? const TextStyle(
+                fontFamily: 'Consolas',
+                color: accent,
+                backgroundColor: canvas,
+              )
+            : m[5] != null
+            ? const TextStyle(fontStyle: FontStyle.italic)
+            : TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: m[2] != null ? 18 : null,
+              ),
+      ),
+    );
+    start = m.end;
+  }
+  if (spans.isEmpty) return SelectableText(text, style: bodyText);
+  spans.add(TextSpan(text: text.substring(start)));
+  return SelectableText.rich(TextSpan(style: bodyText, children: spans));
+}

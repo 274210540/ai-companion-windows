@@ -1,0 +1,260 @@
+part of 'store.dart';
+
+const _toolSchema = '''
+CREATE TABLE tool_global_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL);
+INSERT INTO tool_global_settings VALUES(1,0);
+CREATE TABLE tool_permissions(capability TEXT PRIMARY KEY,enabled INTEGER NOT NULL, demo_scope INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE partner_permissions(partner_id INTEGER PRIMARY KEY REFERENCES partners ON DELETE CASCADE,
+  mode TEXT NOT NULL,blocked TEXT NOT NULL);
+CREATE TABLE tool_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,partner_id INTEGER REFERENCES partners ON DELETE CASCADE,
+ action TEXT NOT NULL,decision TEXT NOT NULL,reason TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER);
+CREATE TABLE action_approvals(run_id INTEGER PRIMARY KEY REFERENCES tool_runs ON DELETE CASCADE,
+  expires INTEGER NOT NULL,status TEXT NOT NULL);
+''';
+
+enum Capability {
+  files('文件访问', '仅限授权目录'),
+  commands('受限命令', '仅限命令模板'),
+  screen('屏幕读取', '仅用户主动分享'),
+  desktop('电脑操作', '限指定应用'),
+  browser('浏览器', '独立受控浏览器'),
+  mic('麦克风', '仅用户按住录音');
+
+  const Capability(this.title, this.detail);
+  final String title, detail;
+}
+
+enum PermissionMode {
+  ask('请求批准', '每次操作都询问'),
+  review('自动审查', '允许已授权的只读操作。低风险交互须有明确任务授权。'),
+  full('完整权限', '允许授权范围内的只读和低风险交互。修改与外部操作仍需逐次确认。');
+
+  const PermissionMode(this.title, this.description);
+  final String title, description;
+}
+
+// The registry is deliberately restricted to immutable in-memory examples in Phase 3.
+enum DemoTool {
+  read('查看示例目录', Capability.files, 0),
+  open('打开示例窗口', Capability.desktop, 1),
+  edit('修改示例内容', Capability.files, 2),
+  delete('删除示例内容', Capability.files, 3),
+  forbidden('访问凭据（禁止）', Capability.files, 4),
+  status('查看构建状态', Capability.commands, 0),
+  screenshot('分享示例画面', Capability.screen, 0),
+  browse('浏览示例页面', Capability.browser, 1),
+  record('按住录音示例', Capability.mic, 0);
+
+  const DemoTool(this.title, this.capability, this.risk);
+  final String title;
+  final Capability capability;
+  final int risk;
+}
+
+enum ToolResult {
+  denied('已拒绝'),
+  cancelled('已取消'),
+  expired('已超时'),
+  completed('已完成'),
+  failed('失败');
+
+  const ToolResult(this.title);
+  final String title;
+}
+
+class Approval {
+  const Approval(this.run, this.partner, this.action, this.expires);
+  final int run, partner;
+  final DemoTool action;
+  final DateTime expires;
+}
+
+class ToolRuntime {
+  ToolRuntime(this._store);
+  final Store _store;
+  Database get _db => _store._db;
+  final _samples = <int, String>{};
+  String sample(int partner) => _samples[partner] ?? '示例笔记 · 今天看到了流星';
+  final _active = <int, Completer<ToolResult>>{};
+  bool get enabled =>
+      _db
+          .select('SELECT enabled FROM tool_global_settings')
+          .single['enabled'] ==
+      1;
+  bool allowed(Capability c) =>
+      _db.select('SELECT enabled FROM tool_permissions WHERE capability=?', [
+        c.name,
+      ]).firstOrNull?['enabled'] ==
+      1;
+  bool scoped(Capability c) =>
+      _db.select('SELECT demo_scope FROM tool_permissions WHERE capability=?', [
+        c.name,
+      ]).firstOrNull?['demo_scope'] ==
+      1;
+  Record? _policy(int partner) => _db.select(
+    'SELECT * FROM partner_permissions WHERE partner_id=?',
+    [partner],
+  ).firstOrNull;
+  PermissionMode mode(int partner) =>
+      PermissionMode.values
+          .where((e) => e.name == _policy(partner)?['mode'])
+          .firstOrNull ??
+      PermissionMode.ask;
+  Set<String> blocked(int partner) => Set<String>.from(
+    jsonDecode(_policy(partner)?['blocked'] as String? ?? '[]') as List,
+  );
+  List<Record> runs({int? partner}) => _db.select(
+    'SELECT r.*,p.name FROM tool_runs r JOIN partners p ON p.id=r.partner_id WHERE (? IS NULL OR r.partner_id=?) ORDER BY r.id DESC LIMIT 50',
+    [partner, partner],
+  );
+
+  void cancel() {
+    for (final task in _active.values) {
+      if (!task.isCompleted) task.complete(ToolResult.cancelled);
+    }
+  }
+
+  void setEnabled(bool value) {
+    cancel();
+    _db.execute('UPDATE tool_global_settings SET enabled=?', [value ? 1 : 0]);
+  }
+
+  void configure(
+    Capability capability, {
+    required bool on,
+    required bool demoScope,
+  }) {
+    cancel();
+    _db.execute('INSERT OR REPLACE INTO tool_permissions VALUES(?,?,?)', [
+      capability.name,
+      on ? 1 : 0,
+      demoScope ? 1 : 0,
+    ]);
+  }
+
+  void setPartner(int id, PermissionMode mode, Set<String> blocked) {
+    cancel();
+    _db.execute('INSERT OR REPLACE INTO partner_permissions VALUES(?,?,?)', [
+      id,
+      mode.name,
+      jsonEncode(blocked.toList()),
+    ]);
+  }
+
+  Future<ToolResult> simulate({
+    required int partner,
+    required String tool,
+    required String target,
+    required Future<bool> Function(Approval, Future<ToolResult>) approve,
+    bool userStarted = false,
+    bool taskGranted = false,
+    bool modelSupportsTools = true,
+    Duration timeout = const Duration(seconds: 60),
+    Duration latency = const Duration(milliseconds: 500),
+  }) async {
+    if (_store.partner(partner) == null) return ToolResult.denied;
+    final action = DemoTool.values.where((e) => e.name == tool).firstOrNull;
+    final started = DateTime.now();
+    final deadline = started.add(timeout);
+    _db.execute(
+      "INSERT INTO tool_runs(partner_id,action,decision,reason,started) VALUES(?,?,'检查中','模拟',?)",
+      [partner, action?.title ?? '未知工具', started.millisecondsSinceEpoch],
+    );
+    final run = _db.lastInsertRowId;
+    final stop = Completer<ToolResult>();
+    _active[run] = stop;
+    final timer = Timer(timeout, () {
+      if (!stop.isCompleted) stop.complete(ToolResult.expired);
+    });
+    ToolResult finish(ToolResult status, String reason) {
+      if (!_store._closed) {
+        _db.execute(
+          'UPDATE tool_runs SET decision=?,reason=?,finished=? WHERE id=?',
+          [status.title, reason, _store._now, run],
+        );
+        _db.execute(
+          "UPDATE action_approvals SET status=? WHERE run_id=? AND status='等待批准'",
+          [status.title, run],
+        );
+      }
+      return status;
+    }
+
+    String? deny() {
+      if (action == null || target != 'sample' || action.risk >= 4) {
+        return '未知工具、目标越界或禁止操作';
+      }
+      if (!modelSupportsTools) return '模型能力未验证';
+      if (!enabled || !allowed(action.capability)) return '系统未开启该能力';
+      if (_store.partner(partner) == null ||
+          blocked(partner).contains(action.capability.name)) {
+        return '伙伴未授权';
+      }
+      if (!scoped(action.capability)) return '未授权示例资源';
+      if ((action.capability == Capability.screen ||
+              action.capability == Capability.mic) &&
+          !userStarted) {
+        return '须用户主动启动';
+      }
+      return null;
+    }
+
+    try {
+      final rejection = deny();
+      if (rejection != null) return finish(ToolResult.denied, rejection);
+      final modeNow = mode(partner);
+      final ask =
+          action!.risk >= 2 ||
+          modeNow == PermissionMode.ask ||
+          (modeNow == PermissionMode.review &&
+              action.risk == 1 &&
+              !taskGranted);
+      if (ask) {
+        _db.execute("INSERT INTO action_approvals VALUES(?,?,'等待批准')", [
+          run,
+          deadline.millisecondsSinceEpoch,
+        ]);
+        final result = await Future.any<Object>([
+          approve(Approval(run, partner, action, deadline), stop.future),
+          stop.future,
+        ]);
+        if (result is ToolResult) return finish(result, '批准失效');
+        if (result != true) return finish(ToolResult.denied, '用户拒绝');
+        if (stop.isCompleted || _store._closed) {
+          return finish(ToolResult.cancelled, '授权变更');
+        }
+        _db.execute("UPDATE action_approvals SET status='已批准' WHERE run_id=?", [
+          run,
+        ]);
+      }
+      if (stop.isCompleted || _store._closed) {
+        return finish(await stop.future, '已停止');
+      }
+      if (deny() != null) return finish(ToolResult.denied, '复核未通过');
+      if (!DateTime.now().isBefore(deadline)) {
+        return finish(ToolResult.expired, '超时');
+      }
+      _db.execute("UPDATE tool_runs SET decision='模拟运行中' WHERE id=?", [run]);
+      final result = await Future.any([
+        Future<ToolResult>.delayed(latency, () => ToolResult.completed),
+        stop.future,
+      ]);
+      if (stop.isCompleted) return finish(await stop.future, '任务已停止');
+      if (deny() != null) return finish(ToolResult.denied, '权限已失效');
+      if (!DateTime.now().isBefore(deadline)) {
+        return finish(ToolResult.expired, '超时');
+      }
+      if (action == DemoTool.edit) _samples[partner] = '示例笔记 · 已修改';
+      if (action == DemoTool.delete) _samples[partner] = '示例目录为空';
+      return finish(
+        result,
+        ask ? '单次批准' : '${modeNow.title} · P${action.risk}',
+      );
+    } catch (_) {
+      return finish(ToolResult.failed, '审批或模拟执行失败');
+    } finally {
+      timer.cancel();
+      _active.remove(run);
+    }
+  }
+}

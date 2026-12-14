@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 伴侣 · 桌面工作区对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:3vw;max-width:1700px;background:#061329;color:#e3efff;font:16px/1.6 "Microsoft YaHei UI",sans-serif}
+h1{font-size:24px;margin:0}p,label{color:#a7bfdd}header,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+select,button{color:inherit;background:#102948;border:1px solid #345070;border-radius:10px;font:inherit;padding:5px 13px;cursor:pointer}
+button[aria-pressed=true]{color:#041e31;background:#91d8ff}
+section{margin-top:22px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(520px,100%),1fr));gap:22px}
+figure{margin:0}figcaption{margin-bottom:10px;color:#a8ddff}img{width:100%;border-radius:14px;border:1px solid #234063}
+</style>
+<header><h1>AI 伴侣 · 桌面工作区</h1>
+<label>窗口尺寸 <select id="size"><option value="1280x800">1280 × 800</option><option value="1024x768">1024 × 768</option><option value="1440x900">1440 × 900</option><option value="1280x800-125pct">1280 × 800 · 125%</option></select></label></header>
+<p>使用虚构对话渲染。点击截图查看原尺寸。新增页面只展示新版。</p>
+<nav aria-label="页面"></nav><section></section>
+<script>
+const pages={chat:'聊天',home:'首页',memory:'记忆',shared:'共享总记忆',timeline:'事件时间线',queue:'发送队列',permissions:'能力与权限'}
+const nav=document.querySelector('nav'), panel=document.querySelector('section'), size=document.querySelector('#size')
+let current='chat'
+function show(page){
+  current=page
+  for(const button of nav.children)button.setAttribute('aria-pressed',String(button.value===page))
+  panel.replaceChildren()
+  for(const [suffix,version] of [['before','0.4.1'],['after','0.5.0']]){
+    if(suffix==='before'&&['timeline','queue','permissions'].includes(page))continue
+    const figure=document.createElement('figure'), caption=document.createElement('figcaption'), a=document.createElement('a'), img=new Image()
+    caption.textContent=version+'　'+pages[page]
+    img.alt=caption.textContent
+    a.href=img.src='../build/upgrade-'+suffix+'/'+size.value+'-'+page+'.png'
+    a.append(img)
+    figure.append(caption,a)
+    panel.append(figure)
+  }
+}
+for(const [key,title] of Object.entries(pages)){
+  const button=document.createElement('button')
+  button.textContent=title
+  button.value=key
+  button.onclick=()=>show(key)
+  nav.append(button)
+}
+size.onchange=()=>show(current)
+show(current)
+</script>
+</html>

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderCustomPaint;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 Record _memory(int id, {String? type, String? label, String? body}) => {
@@ -195,7 +196,7 @@ void main() {
       _host([_memory(4)], selectedId: 4, onResetSelection: () => resets++),
     );
     final viewport = tester.getRect(find.byType(MemoryGraph));
-    final focusIcon = find.byIcon(Icons.my_location);
+    final focusIcon = find.byIcon(LucideIcons.locate);
     for (var tab = 0; tab < 8; tab++) {
       if (Focus.of(tester.element(focusIcon)).hasPrimaryFocus) break;
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);

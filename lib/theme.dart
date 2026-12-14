@@ -1,3 +1,4 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'sky_motion.dart';
@@ -60,11 +61,43 @@ ThemeData companionTheme() {
         borderSide: const BorderSide(color: accent, width: 1.7),
       ),
     ),
+    iconTheme: const IconThemeData(size: 20, color: ink),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        shape: button,
+        minimumSize: const Size(38, 38),
+        foregroundColor: ink,
+        hoverColor: leaf,
+        focusColor: const Color(0x5053adef),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        shape: button,
+        minimumSize: const Size(0, 38),
+        foregroundColor: accent,
+      ),
+    ),
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 330),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: border),
+      ),
+      textStyle: const TextStyle(
+        color: ink,
+        fontSize: 13,
+        fontFamily: 'Microsoft YaHei UI',
+      ),
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, 42),
         shape: button,
         backgroundColor: accent,
+        disabledBackgroundColor: leaf,
+        disabledForegroundColor: muted,
         foregroundColor: canvas,
       ),
     ),
@@ -191,13 +224,13 @@ class CompanionBrand extends StatelessWidget {
             Positioned(
               left: 0,
               bottom: 0,
-              child: Icon(Icons.nightlight_round, size: 33, color: accent),
+              child: Icon(LucideIcons.moon, size: 33, color: accent),
             ),
             Positioned(
               right: 0,
               top: 0,
               child: Icon(
-                Icons.auto_awesome,
+                LucideIcons.sparkles,
                 size: 17,
                 color: Color(0xffffd6a5),
               ),

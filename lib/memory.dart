@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'forms.dart';
@@ -64,12 +65,25 @@ class _MemoryPageState extends State<MemoryPage> {
         .availableMemories(_id, includePending: true, search: _query.text)
         .where(
           (row) =>
-              (_status == 'all' || row['state'] == _status) &&
+              (_status == 'all' ||
+                  row['state'] == _status ||
+                  (_status == 'auto' && row['automatic'] == 1) ||
+                  (_status == 'timeline' &&
+                      row['partner_id'] == _id &&
+                      row['state'] == 'confirmed' &&
+                      (row['type'] == '关系里程碑' ||
+                          row['type'] == '共同经历' ||
+                          row['kind'] == '未来安排' ||
+                          row['kind'] == '个人事件'))) &&
               (_category == null || row['type'] == _category) &&
               (!_onlyPinned || row['pinned'] == 1),
         )
         .toList();
     results.sort((a, b) {
+      if (_status == 'timeline') {
+        String date(Record row) => row['event_day'] as String? ?? '';
+        return date(b).compareTo(date(a));
+      }
       if (!_recentFirst) {
         final pin = (b['pinned'] as int).compareTo(a['pinned'] as int);
         if (pin != 0) return pin;
@@ -108,11 +122,85 @@ class _MemoryPageState extends State<MemoryPage> {
 
   void _selectStatus(String status) => _change(() {
     _status = status;
+    if (status == 'timeline') _view(false);
     if (status != 'pending') {
       _reviewing = false;
       _checked.clear();
     }
   });
+
+  Future<void> _semantic() async {
+    final on = widget.store.semanticEnabled(_id);
+    if (!on &&
+        !await confirmAction(
+          context,
+          '启用模型辅助整理？',
+          '每轮结束后，除简短问候等内容外，会将本会话最近最多四条用户消息和本轮输入额外发给当前伙伴的模型，可能产生费用。提取建议仅当前伙伴可见。关闭后仍保留本地筛选。',
+          action: '启用',
+        )) {
+      return;
+    }
+    if (mounted) _update(() => widget.store.setSemantic(_id, !on));
+  }
+
+  Future<void> _portrait() async {
+    final entries = widget.store.profiles(_id);
+    var draft = entries.firstOrNull?['body'] as String? ?? '';
+    var revision = 0;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => FormDialog(
+          title: '相处画像',
+          titleIcon: LucideIcons.history,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '记录相处时逐渐形成的偏好。仅当前伙伴可用，随聊天发给模型。不会覆盖原始人设。',
+                style: caption,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                key: ValueKey(revision),
+                initialValue: draft,
+                onChanged: (value) => draft = value,
+                minLines: 3,
+                maxLines: 7,
+                maxLength: 800,
+                decoration: const InputDecoration(labelText: '相处方式与偏好'),
+              ),
+              for (final version in entries)
+                ListTile(
+                  title: Text(
+                    version['body'] == '' ? '空白画像' : version['body'] as String,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(displayTime(version['created'] as int)),
+                  trailing: TextButton(
+                    onPressed: () => refresh(() {
+                      draft = version['body'] as String;
+                      revision++;
+                    }),
+                    child: const Text('恢复此版'),
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, draft),
+              child: const Text('保存新版本'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != null && mounted) {
+      _update(() => widget.store.saveProfile(_id, result));
+    }
+  }
 
   Future<void> _edit([Record? memory]) async {
     await showDialog<bool>(
@@ -155,7 +243,7 @@ class _MemoryPageState extends State<MemoryPage> {
     final clear = memory == null;
     final confirmed = await confirmAction(
       context,
-      clear ? '清空伙伴的记忆？' : '删除这条记忆？',
+      clear ? '清空伙伴的记忆和画像版本？' : '删除这条记忆？',
       '已提升的共享副本需到系统设置中另行删除。$deletionNotice',
       action: clear ? '清空' : '删除',
     );
@@ -228,7 +316,7 @@ class _MemoryPageState extends State<MemoryPage> {
       context: context,
       builder: (context) => FormDialog(
         title: '批量审核结果',
-        titleIcon: Icons.fact_check_outlined,
+        titleIcon: LucideIcons.listChecks,
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -272,7 +360,7 @@ class _MemoryPageState extends State<MemoryPage> {
                       ),
                       TextButton.icon(
                         onPressed: () => Navigator.pop(context, item.incoming),
-                        icon: const Icon(Icons.arrow_forward, size: 15),
+                        icon: const Icon(LucideIcons.arrowRight, size: 15),
                         label: const Text('审阅此条'),
                       ),
                     ],
@@ -329,6 +417,57 @@ class _MemoryPageState extends State<MemoryPage> {
     return label.isEmpty ? preview : label;
   }
 
+  Widget _timelineItem(List<Record> items, int index) {
+    final item = items[index];
+    final day = item['event_day'] as String?;
+    final group = index == 0 || items[index - 1]['event_day'] != day;
+    final color = Theme.of(context).colorScheme.primary;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 28,
+            child: Column(
+              children: [
+                if (group) ...[
+                  const SizedBox(height: 6),
+                  Icon(LucideIcons.circleDot, size: 14, color: color),
+                  const SizedBox(height: 5),
+                ],
+                Expanded(
+                  child: Container(
+                    width: 1,
+                    color: color.withValues(alpha: .32),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (group)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 2, 0, 6),
+                    child: Text(
+                      day ?? '日期待补充',
+                      style: TextStyle(
+                        color: color,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                _card(item),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _card(
     Record memory, {
     VoidCallback? close,
@@ -340,7 +479,7 @@ class _MemoryPageState extends State<MemoryPage> {
       return _MemoryCard(memory, keyword: keyword, inInspector: inInspector);
     }
     final id = memory['id'] as int;
-    final message = memory['source_id'] as int?;
+    final message = (memory['evidence_id'] ?? memory['source_id']) as int?;
     return _MemoryCard(
       memory,
       keyword: keyword,
@@ -418,7 +557,7 @@ class _MemoryPageState extends State<MemoryPage> {
                 IconButton(
                   tooltip: '关闭详情',
                   onPressed: dismiss ?? close,
-                  icon: const Icon(Icons.close, size: 18),
+                  icon: const Icon(LucideIcons.x, size: 18),
                 ),
             ],
           ),
@@ -438,7 +577,7 @@ class _MemoryPageState extends State<MemoryPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(item.reason, style: caption),
-                trailing: const Icon(Icons.chevron_right, size: 16),
+                trailing: const Icon(LucideIcons.chevronRight, size: 16),
                 onTap: () => choose(item.memory),
               ),
           ],
@@ -457,7 +596,7 @@ class _MemoryPageState extends State<MemoryPage> {
         onChanged: (_) => _change(() {}),
         decoration: InputDecoration(
           hintText: '搜索正文或标签',
-          prefixIcon: const Icon(Icons.search, size: 19),
+          prefixIcon: const Icon(LucideIcons.search, size: 19),
           isDense: true,
           filled: true,
           fillColor: rail,
@@ -466,7 +605,7 @@ class _MemoryPageState extends State<MemoryPage> {
               : IconButton(
                   tooltip: '清除关键词',
                   onPressed: () => _change(_query.clear),
-                  icon: const Icon(Icons.close, size: 17),
+                  icon: const Icon(LucideIcons.x, size: 17),
                 ),
         ),
       );
@@ -485,12 +624,12 @@ class _MemoryPageState extends State<MemoryPage> {
         segments: const [
           ButtonSegment(
             value: false,
-            icon: Icon(Icons.view_list_outlined, size: 17),
+            icon: Icon(LucideIcons.list, size: 17),
             label: Text('列表'),
           ),
           ButtonSegment(
             value: true,
-            icon: Icon(Icons.hub_outlined, size: 17),
+            icon: Icon(LucideIcons.orbit, size: 17),
             label: Text('宇宙'),
           ),
         ],
@@ -503,15 +642,25 @@ class _MemoryPageState extends State<MemoryPage> {
       );
       final settings = PopupMenuButton<String>(
         tooltip: '记忆管理',
-        icon: const Icon(Icons.more_horiz, size: 21),
+        icon: const Icon(LucideIcons.ellipsis, size: 21),
         onSelected: (action) {
-          if (action == 'isolation') {
+          if (action == 'semantic') {
+            _semantic();
+          } else if (action == 'portrait') {
+            _portrait();
+          } else if (action == 'isolation') {
             _update(() => widget.store.setMemoryIsolation(_id, !isolated));
           } else {
             _delete();
           }
         },
         itemBuilder: (_) => [
+          CheckedPopupMenuItem(
+            value: 'semantic',
+            checked: widget.store.semanticEnabled(_id),
+            child: const Text('模型辅助整理'),
+          ),
+          const PopupMenuItem(value: 'portrait', child: Text('相处画像与版本')),
           CheckedPopupMenuItem(
             value: 'isolation',
             checked: isolated,
@@ -533,7 +682,7 @@ class _MemoryPageState extends State<MemoryPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                isolated ? Icons.lock_outline : Icons.group_outlined,
+                isolated ? LucideIcons.lock : LucideIcons.users,
                 color: lavender,
                 size: 17,
               ),
@@ -576,6 +725,8 @@ class _MemoryPageState extends State<MemoryPage> {
           ('all', '全部'),
           ('pending', pending == 0 ? '待确认' : '待确认 $pending'),
           ('confirmed', '已确认'),
+          ('auto', '自动保存'),
+          ('timeline', '事件时间线'),
         ])
           ChoiceChip(
             label: Text(label),
@@ -633,7 +784,7 @@ class _MemoryPageState extends State<MemoryPage> {
   Widget _compactFilters() => PopupMenuButton<String>(
     tooltip: '更多筛选',
     icon: Icon(
-      Icons.tune_rounded,
+      LucideIcons.slidersHorizontal,
       color: _category != null || _onlyPinned || !_recentFirst
           ? lavender
           : muted,
@@ -769,7 +920,7 @@ class _MemoryPageState extends State<MemoryPage> {
     }
     return FormDialog(
       title: '$name的记忆',
-      titleIcon: Icons.hub_outlined,
+      titleIcon: LucideIcons.orbit,
       width: 1120,
       scrollBody: false,
       body: Column(
@@ -799,7 +950,7 @@ class _MemoryPageState extends State<MemoryPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const Icon(
-                        Icons.auto_awesome_outlined,
+                        LucideIcons.sparkles,
                         color: lavender,
                         size: 26,
                       ),
@@ -821,8 +972,9 @@ class _MemoryPageState extends State<MemoryPage> {
             Expanded(
               child: ListView.builder(
                 itemCount: entries.length,
-                itemBuilder: (_, index) =>
-                    _card(entries[index], picker: _reviewing),
+                itemBuilder: (_, index) => _status == 'timeline'
+                    ? _timelineItem(entries, index)
+                    : _card(entries[index], picker: _reviewing),
               ),
             ),
         ],
@@ -848,7 +1000,7 @@ class _MemoryPageState extends State<MemoryPage> {
         ] else
           FilledButton.icon(
             onPressed: _edit,
-            icon: const Icon(Icons.add, size: 19),
+            icon: const Icon(LucideIcons.plus, size: 19),
             label: const Text('新增记忆'),
           ),
       ],
@@ -910,7 +1062,7 @@ class _MemoryCard extends StatelessWidget {
     final pending = memory['state'] == 'pending';
     final pinned = memory['pinned'] == 1;
     final shared = memory['shared_from'] as String?;
-    final sourceId = memory['source_id'];
+    final sourceId = memory['evidence_id'] ?? memory['source_id'];
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: inInspector
@@ -985,7 +1137,7 @@ class _MemoryCard extends StatelessWidget {
                         tooltip: pinned ? '取消置顶' : '置顶',
                         onPressed: pin,
                         icon: Icon(
-                          pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                          pinned ? LucideIcons.pinOff : LucideIcons.pin,
                           size: 17,
                           color: pinned ? lavender : muted,
                         ),
@@ -994,7 +1146,7 @@ class _MemoryCard extends StatelessWidget {
                       PopupMenuButton<String>(
                         tooltip: '记忆操作',
                         icon: const Icon(
-                          Icons.more_horiz,
+                          LucideIcons.ellipsis,
                           size: 19,
                           color: muted,
                         ),
@@ -1029,7 +1181,10 @@ class _MemoryCard extends StatelessWidget {
                 const SizedBox(height: 5),
                 Text(
                   [
-                    if (!pending) '已确认',
+                    if (!pending) memory['automatic'] == 1 ? '自动保存' : '已确认',
+                    if (memory['kind'] != null) memory['kind'],
+                    if (memory['event_day'] != null) memory['event_day'],
+                    if (memory['domain'] != null) '专属 · ${memory['domain']}',
                     if (memory['shared_id'] != null)
                       '已提升至总库'
                     else if (memory['managed_source'] != null)
@@ -1044,6 +1199,11 @@ class _MemoryCard extends StatelessWidget {
                   ].join(' · '),
                   style: caption,
                 ),
+                if (memory['reason'] != null)
+                  Text(
+                    '依据 · ${memory['reason']}   重要性 ${memory['importance']}   置信度 ${memory['confidence']}${memory['related'] == null ? "" : "   关联 #${memory['related']}"}',
+                    style: caption.copyWith(color: lavender),
+                  ),
                 if (source != null || (pending && edit != null))
                   Padding(
                     padding: const EdgeInsets.only(top: 5),
@@ -1065,7 +1225,10 @@ class _MemoryCard extends StatelessWidget {
                         if (source != null)
                           TextButton.icon(
                             onPressed: source,
-                            icon: const Icon(Icons.arrow_outward, size: 14),
+                            icon: const Icon(
+                              LucideIcons.arrowUpRight,
+                              size: 14,
+                            ),
                             label: const Text('查看来源'),
                           ),
                       ],
@@ -1131,6 +1294,12 @@ class MemoryForm extends StatefulWidget {
 class _MemoryFormState extends State<MemoryForm> {
   final _form = GlobalKey<FormState>();
   bool get _shared => widget.partnerId == null;
+  late final _eventDay = TextEditingController(
+    text: widget.memory?['event_day'] as String?,
+  );
+  bool get _hasDay =>
+      !_shared &&
+      (widget.memory?['kind'] != null || _type == '关系里程碑' || _type == '共同经历');
   Record? get _seed => widget.memory ?? widget.original;
   late String _type = switch (_seed?['type']) {
     '喜好／雷点' when _shared => '偏好',
@@ -1148,6 +1317,7 @@ class _MemoryFormState extends State<MemoryForm> {
 
   @override
   void dispose() {
+    _eventDay.dispose();
     _tag.dispose();
     _body.dispose();
     super.dispose();
@@ -1175,6 +1345,7 @@ class _MemoryFormState extends State<MemoryForm> {
           _tag.text,
           _body.text,
           confirmed: confirm,
+          eventDay: _hasDay ? _eventDay.text.trim() : null,
           pinned: _pinned,
           replaceId: replace,
         );
@@ -1236,7 +1407,7 @@ class _MemoryFormState extends State<MemoryForm> {
         : _pending
         ? '确认候选记忆'
         : '编辑记忆',
-    titleIcon: _pending ? Icons.fact_check_outlined : Icons.bookmark_border,
+    titleIcon: _pending ? LucideIcons.listChecks : LucideIcons.bookmark,
     body: Form(
       key: _form,
       child: Column(
@@ -1274,6 +1445,30 @@ class _MemoryFormState extends State<MemoryForm> {
           ),
           const SizedBox(height: 12),
           if (!_shared) _bodyField(),
+          if (_hasDay) ...[
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _eventDay,
+              decoration: const InputDecoration(
+                labelText: '事件日期（选填）',
+                helperText: '格式为 YYYY-MM-DD 或 YYYY-MM，日期不详可留空',
+              ),
+              validator: (value) {
+                final day = value!.trim();
+                if (day.isEmpty || day == widget.memory?['event_day']) {
+                  return null;
+                }
+                final full = day.length == 7 ? '$day-01' : day;
+                final date = DateTime.tryParse(full);
+                if (date == null ||
+                    full.length != 10 ||
+                    date.toIso8601String().substring(0, 10) != full) {
+                  return '请核对日期';
+                }
+                return null;
+              },
+            ),
+          ],
           const SizedBox(height: 6),
           CheckboxListTile(
             value: _pinned,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -7,6 +8,9 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'memory_candidate.dart';
+part 'insights.dart';
+part 'tool_runtime.dart';
+part 'outbox.dart';
 
 typedef Record = Map<String, Object?>;
 typedef Turn = ({int sessionId, int userId, int assistantId});
@@ -77,7 +81,7 @@ class Store {
   Store._(this.directory, this._db);
   final Directory directory;
   final Database _db;
-  static const _schemaVersion = 4;
+  static const _schemaVersion = 6;
 
   static Store open(Directory directory) {
     directory.createSync(recursive: true);
@@ -113,11 +117,26 @@ class Store {
             }
           }
           if (version < 4) db.execute(_sharedSchema);
+          if (version < 5) db.execute(_insightSchema);
+          if (version < 6) {
+            db.execute(_toolSchema);
+            db.execute(_outboxSchema);
+          }
           db.execute('PRAGMA user_version = $_schemaVersion');
         });
       }
       db.execute(
         "UPDATE messages SET state = 'interrupted', error = '应用关闭，请重试。' WHERE state = 'streaming'",
+      );
+      db.execute(
+        "UPDATE tool_runs SET decision='已取消',reason='上次运行中断',finished=? WHERE finished IS NULL",
+        [store._now],
+      );
+      db.execute(
+        "UPDATE action_approvals SET status='已失效' WHERE status='等待批准'",
+      );
+      db.execute(
+        'UPDATE drafts SET paused=1 WHERE session_id IN (SELECT session_id FROM outbox)',
       );
       return store;
     } catch (_) {
@@ -126,7 +145,13 @@ class Store {
     }
   }
 
-  void close() => _db.close();
+  late final tools = ToolRuntime(this);
+  bool _closed = false;
+  void close() {
+    tools.cancel();
+    _closed = true;
+    _db.close();
+  }
 
   // v2 gave each model a different reference, even for the same account.
   Future<void> groupLegacyProviders(
@@ -292,6 +317,7 @@ class Store {
       _db.execute('DELETE FROM api_providers WHERE id=?', [id]);
 
   void assignModel(int id, int? modelId) {
+    tools.cancel();
     if (modelId == null) {
       _db.execute('DELETE FROM partner_model_bindings WHERE partner_id=?', [
         id,
@@ -386,6 +412,7 @@ class Store {
   }
 
   void deletePartner(int id) {
+    tools.cancel();
     final avatar = _transaction(() {
       final path = partner(id)?['avatar'] as String?;
       _db.execute('DELETE FROM partners WHERE id = ?', [id]);
@@ -394,6 +421,11 @@ class Store {
     _deleteAvatar(avatar);
   }
 
+  List<Record> recentChats() => _db.select("""
+    SELECT s.id,s.partner_id,p.name,MAX(m.created) AS last_activity,
+      (SELECT u.body FROM messages u WHERE u.session_id=s.id AND u.role='user' ORDER BY u.id LIMIT 1) AS title
+    FROM sessions s JOIN partners p ON s.partner_id=p.id JOIN messages m ON m.session_id=s.id
+    GROUP BY s.id ORDER BY last_activity DESC,s.id DESC LIMIT 50""");
   List<Record> sessions(int partnerId) => _db.select(
     '''
     SELECT s.*, (SELECT substr(body, 1, 100) FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY id LIMIT 1) AS title,
@@ -444,7 +476,7 @@ class Store {
   }) {
     final rows = _db.select(
       '''
-      SELECT m.*, original.body AS turn_input FROM messages m
+      SELECT m.*, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM messages m
       JOIN sessions s ON s.id = m.session_id
       LEFT JOIN messages original ON m.role = 'assistant' AND original.session_id = m.session_id
         AND original.turn_id = m.turn_id AND original.role = 'user'
@@ -498,7 +530,12 @@ class Store {
     return (hits: hits, next: hits.last['id'] as int);
   }
 
-  Turn beginTurn(int partnerId, int sessionId, String text) => _transaction(() {
+  Turn beginTurn(
+    int partnerId,
+    int sessionId,
+    String text, {
+    int? queuedId,
+  }) => _transaction(() {
     final body = text.trim();
     if (body.isEmpty || body.length > 20000) {
       throw ArgumentError('请输入 1 至 20000 个字符。');
@@ -510,6 +547,7 @@ class Store {
     ).isNotEmpty) {
       throw StateError('当前会话已有回复正在生成。');
     }
+    if (queuedId != null) _dequeue(sessionId, queuedId, body);
     final now = _now;
     final next = _db.select(
       'SELECT COALESCE(MAX(turn_id), 0) + 1 AS next FROM messages WHERE session_id = ?',
@@ -529,24 +567,35 @@ class Store {
       userId: userId,
       assistantId: _db.lastInsertRowId,
     );
+    if (queuedId != null) {
+      _db.execute('INSERT INTO queued_turns VALUES(?)', [result.assistantId]);
+    }
     final requested = RegExp(r'^记住\s*[:：]\s*([\s\S]+)$')
         .firstMatch(body)
         ?.group(1)
         ?.trim();
+    if (credentialText.hasMatch(body) || skipLearning.hasMatch(body)) {
+      return result;
+    }
+    // Multi-fact turns are split only after a successful reply.
+    if (RegExp(r'[。！？!?；;\r\n]\s*[^。！？!?；;\s]').hasMatch(body)) return result;
     if (requested != null && requested.isNotEmpty && requested.length <= 4000) {
-      _candidate(partnerId, userId, requested);
+      _markPrivate(_candidate(partnerId, userId, requested), userId);
     } else if (suggestMemory(body) case final fact?) {
       final duplicate = _db.select(
         'SELECT id FROM memories WHERE partner_id = ? AND body = ? COLLATE NOCASE LIMIT 1',
         [partnerId, fact.body],
       );
       if (duplicate.isEmpty) {
-        _candidate(
-          partnerId,
+        _markPrivate(
+          _candidate(
+            partnerId,
+            userId,
+            fact.body,
+            type: fact.type,
+            label: fact.label,
+          ),
           userId,
-          fact.body,
-          type: fact.type,
-          label: fact.label,
         );
       }
     }
@@ -670,14 +719,16 @@ class Store {
     List<int>? ids,
   }) => _db.select(
     '''
-      SELECT m.*, links.shared_id, links.memory_id AS managed_source, CASE WHEN m.partner_id != viewer.id THEN owner.name END AS shared_from
+      SELECT m.*,e.kind,e.reason,e.confidence,e.importance,e.automatic,e.domain,e.event_day,e.related,
+        coalesce(m.source_id,e.message_id) AS evidence_id, links.shared_id, links.memory_id AS managed_source, CASE WHEN m.partner_id != viewer.id THEN owner.name END AS shared_from
       FROM memories m
+      LEFT JOIN memory_events e ON e.memory_id=m.id
       LEFT JOIN shared_memory_sources links ON links.memory_id=m.id
       JOIN partners owner ON owner.id = m.partner_id
       JOIN partners viewer ON viewer.id = ?
       WHERE (
         (m.partner_id = viewer.id AND (? = 1 OR m.state = 'confirmed'))
-        OR (links.memory_id IS NULL AND viewer.memory_isolated = 0 AND owner.memory_isolated = 0 AND m.state = 'confirmed')
+        OR (e.memory_id IS NULL AND links.memory_id IS NULL AND viewer.memory_isolated = 0 AND owner.memory_isolated = 0 AND m.state = 'confirmed')
       ) AND (instr(lower(m.body), lower(?)) > 0 OR instr(lower(m.label), lower(?)) > 0)
       ${ids == null ? '' : 'AND m.id IN (${ids.map((_) => '?').join(', ')})'}
       ORDER BY (m.partner_id != viewer.id), m.pinned DESC, m.updated DESC, m.id DESC
@@ -760,7 +811,7 @@ class Store {
       final original = _db
           .select(
             '''
-        SELECT m.source_id FROM memories m
+        SELECT coalesce(m.source_id,e.message_id) AS source_id FROM memories m LEFT JOIN memory_events e ON e.memory_id=m.id
         LEFT JOIN shared_memory_sources links ON links.memory_id=m.id
         WHERE m.id=? AND m.partner_id=? AND m.state='confirmed' AND links.shared_id IS NULL
       ''',
@@ -824,9 +875,11 @@ class Store {
           messageId,
           text.substring(0, min(4000, text.length)),
         );
-        return _db.select(
-          'SELECT * FROM memories WHERE partner_id = ? AND id = ?',
-          [partnerId, id],
+        _markPrivate(id, messageId);
+        return availableMemories(
+          partnerId,
+          includePending: true,
+          ids: [id],
         ).single;
       });
 
@@ -877,6 +930,7 @@ class Store {
     String body, {
     bool confirmed = true,
     bool pinned = false,
+    String? eventDay,
     int? replaceId,
   }) => _transaction(() {
     final text = body.trim();
@@ -909,6 +963,14 @@ class Store {
         deleteMemory(partnerId, replaceId!);
       }
     }
+    if (id != null) {
+      invalidateInsights(partnerId);
+      _db.execute(
+        '''UPDATE memory_events SET event_day=NULL,reason='手动修订',automatic=0
+        WHERE memory_id=? AND EXISTS (SELECT 1 FROM memories WHERE id=? AND body!=?)''',
+        [id, id, text],
+      );
+    }
     final now = _now;
     final values = [
       type,
@@ -923,7 +985,26 @@ class Store {
         'INSERT INTO memories(type, label, body, state, pinned, updated, partner_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [...values, partnerId, now],
       );
-      return _db.lastInsertRowId;
+      final saved = _db.lastInsertRowId;
+      if (type == '关系里程碑' || type == '共同经历' || eventDay?.isNotEmpty == true) {
+        _db.execute(
+          "INSERT INTO memory_events(memory_id,kind,reason,event_day,confidence,importance,automatic,domain) VALUES(?,?,'手动添加',?,100,90,0,'伙伴叙事')",
+          [saved, type, eventDay == '' ? null : eventDay],
+        );
+      }
+      return saved;
+    }
+    if (eventDay != null) {
+      if (type == '关系里程碑' || type == '共同经历') {
+        _db.execute(
+          "INSERT OR IGNORE INTO memory_events(memory_id,kind,reason,confidence,importance,automatic,domain) VALUES(?,?,'手动修订',100,90,0,'伙伴叙事')",
+          [id, type],
+        );
+      }
+      _db.execute("UPDATE memory_events SET event_day=? WHERE memory_id=?", [
+        eventDay.isEmpty ? null : eventDay,
+        id,
+      ]);
     }
     _db.execute(
       'UPDATE memories SET type = ?, label = ?, body = ?, state = ?, pinned = ?, updated = ? WHERE partner_id = ? AND id = ?',
@@ -939,13 +1020,19 @@ class Store {
     );
   }
 
-  void deleteMemory(int partnerId, int id) => _db.execute(
-    'DELETE FROM memories WHERE partner_id = ? AND id = ?',
-    [partnerId, id],
-  );
+  void deleteMemory(int partnerId, int id) {
+    invalidateInsights(partnerId);
+    _db.execute('DELETE FROM memories WHERE partner_id=? AND id=?', [
+      partnerId,
+      id,
+    ]);
+  }
 
-  void clearMemories(int partnerId) =>
-      _db.execute('DELETE FROM memories WHERE partner_id = ?', [partnerId]);
+  void clearMemories(int partnerId) => _transaction(() {
+    invalidateInsights(partnerId);
+    _db.execute('DELETE FROM profile_versions WHERE partner_id=?', [partnerId]);
+    _db.execute('DELETE FROM memories WHERE partner_id=?', [partnerId]);
+  });
 }
 
 const _initialSchema = '''

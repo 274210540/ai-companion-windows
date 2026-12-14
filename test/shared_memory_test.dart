@@ -34,7 +34,7 @@ void main() {
     store.close();
     final db = sqlite3.open(p.join(folder.path, 'companion.sqlite3'));
     db.execute(
-      'DROP TABLE shared_memory_sources; DROP TABLE shared_memories; DROP TABLE shared_memory_settings; PRAGMA user_version=3;',
+      'DROP TABLE queued_turns; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE action_approvals; DROP TABLE tool_runs; DROP TABLE tool_permissions; DROP TABLE tool_global_settings; DROP TABLE partner_permissions; DROP TABLE memory_events; DROP TABLE memory_preferences; DROP TABLE profile_versions; DROP TABLE shared_memory_sources; DROP TABLE shared_memories; DROP TABLE shared_memory_settings; PRAGMA user_version=3;',
     );
     db.close();
     store = Store.open(folder);

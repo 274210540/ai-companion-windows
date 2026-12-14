@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'memory.dart' show displayTime;
@@ -122,7 +123,7 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
           children: [
             Row(
               children: [
-                const Icon(Icons.manage_search, color: lavender, size: 23),
+                const Icon(LucideIcons.listFilter, color: lavender, size: 23),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
@@ -133,7 +134,7 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
                 IconButton(
                   tooltip: '关闭',
                   onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(LucideIcons.x),
                 ),
               ],
             ),
@@ -144,7 +145,7 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
               onChanged: (_) => _changed(),
               decoration: InputDecoration(
                 hintText: '输入关键词',
-                prefixIcon: const Icon(Icons.search, size: 20),
+                prefixIcon: const Icon(LucideIcons.search, size: 20),
                 isDense: true,
                 fillColor: rail,
                 suffixIcon: _query.text.isEmpty
@@ -155,7 +156,7 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
                           _query.clear();
                           _changed();
                         },
-                        icon: const Icon(Icons.close),
+                        icon: const Icon(LucideIcons.x),
                       ),
               ),
             ),
@@ -211,7 +212,7 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
       return Center(
         child: TextButton.icon(
           onPressed: () => _load(append: _hits.isNotEmpty),
-          icon: const Icon(Icons.refresh),
+          icon: const Icon(LucideIcons.refreshCw),
           label: const Text('搜索失败，重试'),
         ),
       );
@@ -267,8 +268,8 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
                   children: [
                     Icon(
                       hit['role'] == 'user'
-                          ? Icons.person_outline
-                          : Icons.forum_outlined,
+                          ? LucideIcons.userRound
+                          : LucideIcons.messagesSquare,
                       color: hit['role'] == 'user' ? accent : lavender,
                       size: 17,
                     ),
@@ -308,7 +309,11 @@ class _ChatSearchDialogState extends State<ChatSearchDialog> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    const Icon(Icons.arrow_outward, color: muted, size: 15),
+                    const Icon(
+                      LucideIcons.arrowUpRight,
+                      color: muted,
+                      size: 15,
+                    ),
                   ],
                 ),
               ),

@@ -1,8 +1,12 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <shellapi.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "utils.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +29,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  DragAcceptFiles(GetHandle(), TRUE);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -62,6 +67,28 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_DROPFILES: {
+      HDROP drop = reinterpret_cast<HDROP>(wparam);
+      flutter::EncodableList names;
+      const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+      for (UINT i = 0; i < count && i < 8; ++i) {
+        const UINT size = DragQueryFileW(drop, i, nullptr, 0);
+        if (size == 0 || size > 32767) continue;
+        std::wstring path(size + 1, L'\0');
+        if (DragQueryFileW(drop, i, path.data(), size + 1) != size) continue;
+        // Only a preview label crosses the channel, never a path or file contents.
+        const auto start = path.find_last_of(L"\\/") + 1;
+        names.emplace_back(Utf8FromUtf16(path.c_str() + start));
+      }
+      DragFinish(drop);
+      if (flutter_controller_ && !names.empty()) {
+        flutter::MethodChannel<flutter::EncodableValue> channel(
+            flutter_controller_->engine()->messenger(), "companion/files",
+            &flutter::StandardMethodCodec::GetInstance());
+        channel.InvokeMethod("preview", std::make_unique<flutter::EncodableValue>(names));
+      }
+      return 0;
+    }
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

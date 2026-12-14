@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat.dart';
 import 'forms.dart';
 import 'memory.dart';
+import 'permissions.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -45,7 +47,8 @@ class SystemSettings extends StatefulWidget {
 
 class _SystemSettingsState extends State<SystemSettings> {
   String? _notice;
-  bool _shared = false;
+  int _section = 0;
+  bool get _shared => _section == 1;
   String? _category;
   final _query = TextEditingController();
 
@@ -120,14 +123,14 @@ class _SystemSettingsState extends State<SystemSettings> {
           controller: _query,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
-            prefixIcon: const Icon(Icons.search_rounded),
+            prefixIcon: const Icon(LucideIcons.search),
             hintText: '搜索标签或正文',
             suffixIcon: _query.text.isEmpty
                 ? null
                 : IconButton(
                     tooltip: '清除搜索',
                     onPressed: () => setState(_query.clear),
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(LucideIcons.x),
                   ),
           ),
         ),
@@ -207,16 +210,12 @@ class _SystemSettingsState extends State<SystemSettings> {
           IconButton(
             tooltip: '编辑共享记忆',
             onPressed: () => _editShared(row),
-            icon: const Icon(Icons.edit_outlined, size: 19),
+            icon: const Icon(LucideIcons.pencil, size: 19),
           ),
           IconButton(
             tooltip: '删除共享记忆',
             onPressed: () => _deleteShared(row),
-            icon: const Icon(
-              Icons.delete_outline_rounded,
-              size: 19,
-              color: muted,
-            ),
+            icon: const Icon(LucideIcons.trash2, size: 19, color: muted),
           ),
         ],
       ),
@@ -259,185 +258,254 @@ class _SystemSettingsState extends State<SystemSettings> {
     final enabled = _shared && widget.store.sharedInjection;
     return FormDialog(
       title: '系统设置',
-      titleIcon: Icons.tune_rounded,
-      width: 780,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                value: false,
-                icon: Icon(Icons.dns_outlined),
-                label: Text('模型供应商'),
-              ),
-              ButtonSegment(
-                value: true,
-                icon: Icon(Icons.auto_awesome_outlined),
-                label: Text('共享总记忆'),
-              ),
-            ],
-            selected: {_shared},
-            onSelectionChanged: (v) => setState(() => _shared = v.single),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(panelRadius),
-              image: const DecorationImage(
-                image: starfall,
-                fit: BoxFit.cover,
-                alignment: Alignment(.2, -.25),
-                opacity: .42,
-              ),
-              color: canvas,
-              border: Border.all(color: border),
-            ),
-            child: _shared
-                ? Material(
-                    type: MaterialType.transparency,
-                    child: SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        '向伙伴提供共享记忆',
+      titleIcon: LucideIcons.slidersHorizontal,
+      width: 930,
+      scrollBody: false,
+      body: LayoutBuilder(
+        builder: (_, constraints) {
+          final wide = constraints.maxWidth >= 680;
+          Widget section(int index, String label, IconData icon) {
+            final selected = _section == index;
+            void select() => setState(() => _section = index);
+            return wide
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      selected: selected,
+                      selectedTileColor: leaf,
+                      leading: Icon(icon, size: 19),
+                      title: Text(
+                        label,
                         style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          color: selected ? accent : ink,
                         ),
                       ),
-                      subtitle: Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          '${enabled ? "仅未隔离的伙伴可读取总库。" : "已暂停读取，数据保留。"}伙伴间原有互通由各自的隔离开关控制。',
-                          style: const TextStyle(color: ink),
-                        ),
-                      ),
-                      value: enabled,
-                      onChanged: (value) {
-                        try {
-                          widget.store.setSharedInjection(value);
-                          setState(() {});
-                        } catch (_) {
-                          _showError();
-                        }
-                      },
+                      onTap: select,
                     ),
                   )
+                : ChoiceChip(
+                    label: Text(label),
+                    selected: selected,
+                    onSelected: (_) => select(),
+                    showCheckmark: false,
+                  );
+          }
+
+          final tabs = [
+            section(2, 'AI 能力与权限', LucideIcons.shieldCheck),
+            section(0, '模型供应商', LucideIcons.server),
+            section(1, '共享总记忆', LucideIcons.sparkles),
+          ];
+          final page = SingleChildScrollView(
+            key: ValueKey(_section),
+            primary: false,
+            child: _section == 2
+                ? AccessPanel(widget.store)
                 : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text(
-                        '接入模型服务',
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        '在这里接入服务，再为每位伙伴选择模型。',
-                        style: TextStyle(color: ink),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.lock_outline_rounded,
-                            color: accent,
-                            size: 16,
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(panelRadius),
+                          image: const DecorationImage(
+                            image: starfall,
+                            fit: BoxFit.cover,
+                            alignment: Alignment(.2, -.25),
+                            opacity: .42,
                           ),
-                          const SizedBox(width: 6),
-                          const Flexible(
+                          color: canvas,
+                          border: Border.all(color: border),
+                        ),
+                        child: _shared
+                            ? Material(
+                                type: MaterialType.transparency,
+                                child: SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text(
+                                    '向伙伴提供共享记忆',
+                                    style: TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: Text(
+                                      '${enabled ? "仅未隔离的伙伴可读取总库。" : "已暂停读取，数据保留。"}伙伴间原有互通由各自的隔离开关控制。',
+                                      style: const TextStyle(color: ink),
+                                    ),
+                                  ),
+                                  value: enabled,
+                                  onChanged: (value) {
+                                    try {
+                                      widget.store.setSharedInjection(value);
+                                      setState(() {});
+                                    } catch (_) {
+                                      _showError();
+                                    }
+                                  },
+                                ),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    '接入模型服务',
+                                    style: TextStyle(
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    '在这里接入服务，再为每位伙伴选择模型。',
+                                    style: TextStyle(color: ink),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        LucideIcons.lock,
+                                        color: accent,
+                                        size: 16,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      const Flexible(
+                                        child: Text(
+                                          'API Key 保存在 Windows 安全存储中',
+                                          style: TextStyle(
+                                            color: accent,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                      ),
+                      if (_shared) ...[
+                        const SizedBox(height: 16),
+                        _sharedList(),
+                      ] else ...[
+                        if (_notice != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
                             child: Text(
-                              'API Key 保存在 Windows 安全存储中',
-                              style: TextStyle(color: accent, fontSize: 12),
+                              _notice!,
+                              style: const TextStyle(color: accent),
                             ),
                           ),
-                        ],
-                      ),
+                        const SizedBox(height: 18),
+                        if (list.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: Text(
+                              '尚未添加供应商。可选择预设厂商，或接入兼容 OpenAI 的服务。',
+                              style: TextStyle(color: muted),
+                            ),
+                          ),
+                        for (final p in list)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Material(
+                              color: rail,
+                              borderRadius: BorderRadius.circular(14),
+                              child: ListTile(
+                                onTap: () => _edit(p),
+                                leading: Icon(
+                                  LucideIcons.server,
+                                  color: p['enabled'] == 1 ? accent : muted,
+                                ),
+                                title: Text(
+                                  p['name'] as String,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  "${p['enabled'] == 1 ? '已启用' : '已停用'}  ·  ${p['active']} / ${p['total']} 个模型  ·  ${p['partners']} 位伙伴",
+                                  style: caption,
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: '管理供应商',
+                                      onPressed: () => _edit(p),
+                                      icon: const Icon(
+                                        LucideIcons.slidersHorizontal,
+                                        size: 19,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '删除供应商',
+                                      onPressed: () => _remove(p),
+                                      icon: const Icon(
+                                        LucideIcons.trash2,
+                                        size: 19,
+                                        color: muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ],
                   ),
-          ),
-          if (_shared) ...[
-            const SizedBox(height: 16),
-            _sharedList(),
-          ] else ...[
-            if (_notice != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(_notice!, style: const TextStyle(color: accent)),
-              ),
-            const SizedBox(height: 18),
-            if (list.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  '尚未添加供应商。可选择预设厂商，或接入兼容 OpenAI 的服务。',
-                  style: TextStyle(color: muted),
-                ),
-              ),
-            for (final p in list)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Material(
-                  color: rail,
-                  borderRadius: BorderRadius.circular(14),
-                  child: ListTile(
-                    onTap: () => _edit(p),
-                    leading: Icon(
-                      Icons.dns_outlined,
-                      color: p['enabled'] == 1 ? accent : muted,
+          );
+          return wide
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 182,
+                      child: SingleChildScrollView(
+                        child: Column(children: tabs),
+                      ),
                     ),
-                    title: Text(
-                      p['name'] as String,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      "${p['enabled'] == 1 ? '已启用' : '已停用'}  ·  ${p['active']} / ${p['total']} 个模型  ·  ${p['partners']} 位伙伴",
-                      style: caption,
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: '管理供应商',
-                          onPressed: () => _edit(p),
-                          icon: const Icon(Icons.tune_rounded, size: 19),
-                        ),
-                        IconButton(
-                          tooltip: '删除供应商',
-                          onPressed: () => _remove(p),
-                          icon: const Icon(
-                            Icons.delete_outline_rounded,
-                            size: 19,
-                            color: muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ],
+                    const VerticalDivider(width: 36),
+                    Expanded(child: page),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(spacing: 6, children: tabs),
+                    const SizedBox(height: 12),
+                    Expanded(child: page),
+                  ],
+                );
+        },
       ),
       actions: [
-        if (_shared) ...[
+        if (_section == 2)
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('完成'),
+          )
+        else if (_shared) ...[
           TextButton(
             onPressed: () => _deleteShared(),
             child: const Text('清空总库'),
           ),
           FilledButton.icon(
             onPressed: () => _editShared(),
-            icon: const Icon(Icons.add_rounded),
+            icon: const Icon(LucideIcons.plus),
             label: const Text('新增共享记忆'),
           ),
         ] else
           FilledButton.icon(
             onPressed: () => _edit(),
-            icon: const Icon(Icons.add_rounded),
+            icon: const Icon(LucideIcons.plus),
             label: const Text('添加供应商'),
           ),
       ],
@@ -680,7 +748,7 @@ class _ProviderFormState extends State<_ProviderForm> {
       locked: _locked,
       width: 720,
       title: _old == null ? '添加供应商' : '管理供应商',
-      titleIcon: Icons.dns_outlined,
+      titleIcon: LucideIcons.server,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -749,7 +817,7 @@ class _ProviderFormState extends State<_ProviderForm> {
             }),
             decoration: InputDecoration(
               labelText: 'API Key',
-              prefixIcon: const Icon(Icons.lock_outline_rounded, size: 18),
+              prefixIcon: const Icon(LucideIcons.lock, size: 18),
               hintText: _old == null ? '保存至 Windows 安全存储' : '地址未变时留空保留当前密钥',
             ),
           ),
@@ -759,8 +827,8 @@ class _ProviderFormState extends State<_ProviderForm> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              action('测试连接', Icons.bolt_rounded),
-              action(fetch, Icons.refresh_rounded),
+              action('测试连接', LucideIcons.zap),
+              action(fetch, LucideIcons.refreshCw),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -839,7 +907,7 @@ class _ProviderFormState extends State<_ProviderForm> {
               enabled: !_locked,
               onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
               decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search),
+                prefixIcon: Icon(LucideIcons.search),
                 hintText: '筛选模型',
               ),
             ),
@@ -894,7 +962,7 @@ class _ProviderFormState extends State<_ProviderForm> {
                             }}",
                         ].join('\n'),
                         child: const Icon(
-                          Icons.info_outline,
+                          LucideIcons.info,
                           size: 17,
                           color: muted,
                         ),
@@ -951,7 +1019,7 @@ class _ModelPickerState extends State<ModelPicker> {
               .toList();
     return FormDialog(
       title: '选择聊天模型',
-      titleIcon: Icons.hub_outlined,
+      titleIcon: LucideIcons.orbit,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -985,7 +1053,7 @@ class _ModelPickerState extends State<ModelPicker> {
                     setState(() => _query = v.trim().toLowerCase()),
                 decoration: const InputDecoration(
                   hintText: '搜索已启用的模型',
-                  prefixIcon: Icon(Icons.search),
+                  prefixIcon: Icon(LucideIcons.search),
                 ),
               ),
               const SizedBox(height: 8),
@@ -1008,8 +1076,8 @@ class _ModelPickerState extends State<ModelPicker> {
                         selected: m['id'] == widget.modelId,
                         trailing: Icon(
                           m['id'] == widget.modelId
-                              ? Icons.check_rounded
-                              : Icons.chevron_right_rounded,
+                              ? LucideIcons.check
+                              : LucideIcons.chevronRight,
                         ),
                         onTap: () => Navigator.pop(context, m['id'] as int),
                       );

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show SemanticsProperties;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'sky_motion.dart';
@@ -888,7 +889,9 @@ class _MemoryGraphState extends State<MemoryGraph>
                     backgroundColor: const Color(0xa6101a30),
                   ),
                   icon: Icon(
-                    widget.immersive ? Icons.fullscreen_exit : Icons.fullscreen,
+                    widget.immersive
+                        ? LucideIcons.minimize
+                        : LucideIcons.maximize,
                     color: app.ink,
                   ),
                 ),
@@ -912,25 +915,25 @@ class _MemoryGraphState extends State<MemoryGraph>
                       _control(
                         size,
                         '聚焦选中',
-                        Icons.my_location,
+                        LucideIcons.locate,
                         () => _focus(selected, size),
                       ),
                     _control(
                       size,
                       '缩小脑图',
-                      Icons.remove,
+                      LucideIcons.minus,
                       () => _magnify(.8, size, size.center(Offset.zero)),
                     ),
                     _control(
                       size,
                       '重置视角',
-                      Icons.center_focus_strong_outlined,
+                      LucideIcons.focus,
                       () => _moveTo(_home),
                     ),
                     _control(
                       size,
                       '放大脑图',
-                      Icons.add,
+                      LucideIcons.plus,
                       () => _magnify(1.25, size, size.center(Offset.zero)),
                     ),
                   ],
@@ -1016,7 +1019,7 @@ class _MemoryGraphState extends State<MemoryGraph>
                 child:
                     widget.avatar ??
                     Icon(
-                      Icons.face_retouching_natural,
+                      LucideIcons.smile,
                       size: diameter * .45,
                       color: app.accent,
                     ),

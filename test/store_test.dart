@@ -161,7 +161,7 @@ void main() {
     store.close();
     final db = sqlite3.open(p.join(folder.path, 'companion.sqlite3'));
     db.execute(
-      'DROP TABLE shared_memory_sources; DROP TABLE shared_memories; DROP TABLE shared_memory_settings; DROP VIEW partner_profiles; DROP TABLE partner_model_bindings; DROP TABLE provider_models; DROP TABLE api_providers;',
+      'DROP TABLE queued_turns; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE action_approvals; DROP TABLE tool_runs; DROP TABLE tool_permissions; DROP TABLE tool_global_settings; DROP TABLE partner_permissions; DROP TABLE memory_events; DROP TABLE memory_preferences; DROP TABLE profile_versions; DROP TABLE shared_memory_sources; DROP TABLE shared_memories; DROP TABLE shared_memory_settings; DROP VIEW partner_profiles; DROP TABLE partner_model_bindings; DROP TABLE provider_models; DROP TABLE api_providers;',
     );
     db.execute('ALTER TABLE partners DROP COLUMN memory_isolated');
     db.execute('PRAGMA user_version = 1');
