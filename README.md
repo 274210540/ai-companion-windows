@@ -1,4 +1,4 @@
-# AI 伴侣 · Windows 0.8.4
+# AI 伴侣 · Windows 0.8.5
 
 中文桌面应用。可以创建伙伴、使用自己的 OpenAI 兼容模型聊天，并管理伙伴的长期记忆。首启时从欢迎页创建第一个伙伴。
 
@@ -6,7 +6,25 @@
 
 双击 [Windows 发行版](build/windows/x64/runner/Release/companion.exe)。移动或分享时，请保留整个 `Release` 目录，应用依赖同目录的 DLL 和 `data` 文件夹。
 
-从源码运行需要 Windows 10 或 11、Flutter 3.50 系列，以及 Visual Studio 的「使用 C++ 的桌面开发」工作负载、Windows SDK 和 C++ ATL 组件。Flutter 会在构建目录创建插件符号链接，通常需要启用 Windows 开发人员模式。[Flutter Windows 环境说明](https://docs.flutter.dev/platform-integration/windows/setup)
+### 本机使用 TRAE CN
+
+在 TRAE CN 打开包含 `pubspec.yaml` 的项目目录。按 `Ctrl+Shift+B` 执行「AI 伴侣 · 构建并运行」。也可以在命令面板选择「运行任务」，单独构建或运行静态检查和测试。启动前请关闭正在运行的 AI 伴侣。开发版和桌面版共用当前 Windows 用户的数据。
+
+[任务配置](.vscode/tasks.json) 调用 [本机构建脚本](tool/trae.ps1)。在 TRAE 的终端也可以运行以下命令。
+
+```powershell
+powershell.exe -NoProfile -File tool/trae.ps1 run
+powershell.exe -NoProfile -File tool/trae.ps1 build
+powershell.exe -NoProfile -File tool/trae.ps1 test
+```
+
+开发版输出到 `build/trae/Release`，不会覆盖桌面版。构建先离线解析依赖并运行测试，再用 Flutter AOT、MinGW 和系统 C# 编译器生成应用。此流程不支持 Flutter 热重载。
+
+本机使用 `E:\AI\companion-sdk-3.50.2\flutter`、`D:\mingw64\bin` 和已有的 Pub 缓存。脚本会复用 `build/windows/x64/runner/Release` 中的原生插件和运行库。请在清理 build 前备份整个正式版目录。仅有源码时需先恢复匹配的发行版目录，或者采用下方标准构建流程。变更 Flutter 或原生插件版本后需要重新构建匹配的依赖。
+
+### 标准 Flutter Windows 构建
+
+标准构建需要 Windows 10 或 11、Flutter 3.50 系列，以及 Visual Studio 的「使用 C++ 的桌面开发」工作负载、Windows SDK 和 C++ ATL 组件。Flutter 会在构建目录创建插件符号链接，通常需要启用 Windows 开发人员模式。[Flutter Windows 环境说明](https://docs.flutter.dev/platform-integration/windows/setup)
 
 ```powershell
 flutter pub get

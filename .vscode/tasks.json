@@ -1,0 +1,28 @@
+{
+  "version": "2.0.0",
+  "options": { "cwd": "${workspaceFolder}" },
+  "problemMatcher": [],
+  "tasks": [
+    {
+      "label": "AI 伴侣 · 构建并运行",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "tool/trae.ps1", "run"],
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "AI 伴侣 · 构建 Windows x64",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "tool/trae.ps1", "build"],
+      "group": "build"
+    },
+    {
+      "label": "AI 伴侣 · 静态检查和测试",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "tool/trae.ps1", "test"],
+      "group": { "kind": "test", "isDefault": true }
+    }
+  ]
+}

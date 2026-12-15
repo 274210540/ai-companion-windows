@@ -47,7 +47,7 @@ final _remember = RegExp(
   r'^(?:请你|麻烦你|请|你|劳烦你)?(?:帮我|给我|替我)?(?:记住(?:这件事)?|记一下|记下来|记下|记好|以后不要忘记|别忘了|(?:写入|存入|加入|保存到|记录到)(?:你的|长期|我的)?记忆(?:里|中)?)[，,:：\s]*',
 );
 final _clauseBreak = RegExp(
-  r'[，,]\s*(?=(?:我(?:的|是|叫|在|就读|目前|今年|现在|喜欢|最|讨厌|常|平时|不|主修|偏|习惯|对|这学期)|专业是|主修|就读于|今年大|现在大|在学|最喜欢|喜欢|不喜欢|爱喝|讨厌|以后叫我|请叫我|帮我|你能|你呢|请问|可以帮|能不能|请帮))',
+  r'[，,]\s*(?=(?:我(?:的|是|叫|在|就读|目前|今年|现在|喜欢|最|讨厌|常|平时|不|主修|偏|习惯|对|这学期)|专业是|平时(?:最喜欢|喜欢|不喜欢|爱喝|讨厌)|主修|就读于|今年大|现在大|在学|最喜欢|喜欢|不喜欢|爱喝|讨厌|以后叫我|请叫我|帮我|你能|你呢|请问|可以帮|能不能|请帮))',
 );
 final _uncertainClaim = RegExp(
   r'推测|猜测|猜的|估计|不清楚|不太确定|大约|也可能|似乎|假装|开玩笑|举例|例如|比如说|未确认|待确认|还不确定|据此|好比|你觉得|你猜|我猜|^(?:请问|你还记得|还记得)|[吗呢么][。！]?$',
@@ -177,7 +177,46 @@ String? eventDate(String text, DateTime at) {
   return null;
 }
 
+final _study = RegExp(
+  r'^(我(?:现在|目前)?在[\p{L}]{2,24}(?:大学|学院))(?:主修|读(?:的是)?)([\p{L}]{2,18}?)$',
+  unicode: true,
+);
+final _notMajor = RegExp(
+  r'^(?:过|了|完|到|着|书|一本|大[一二三四五]|研[一二三]|博士|硕士|本科|研究生|大学|高中|什么|哪个|多少|哪门)|(?:小说|论文|课本|书籍|几年|吗|呢|怎么|不是|可能|也许|好像|打算|想要|还是|或者|朋友|同学|室友|假设|如果|听说)',
+);
+
+// Keep the exact source clause when restoring an omitted subject or splitting a degree.
+Iterable<({String raw, String evidence})> _clauses(String input) sync* {
+  for (final match in RegExp(r'[^。！？!?；;\r\n]+[。！？!?；;]?').allMatches(input)) {
+    final sentence = match[0]!.trim();
+    final self = RegExp(r'^我(?!的?(?:朋友|同学|同事|室友|家人|爸|妈|弟|妹|哥|姐|老师))')
+        .hasMatch(sentence.replaceFirst(_remember, ''));
+    final parts = self ? sentence.split(_clauseBreak) : [sentence];
+    for (final (index, part) in parts.indexed) {
+      final clause = part.trim();
+      final evidence = clause.replaceFirst(RegExp(r'[。！!；;]$'), '').trim();
+      if (evidence.isEmpty) continue;
+      final study = _study.firstMatch(evidence.replaceFirst(_remember, ''));
+      if (study != null &&
+          !_notMajor.hasMatch(study[2]!) &&
+          !_privateText.hasMatch(evidence) &&
+          !_unsure.hasMatch(evidence) &&
+          !_uncertainClaim.hasMatch(evidence)) {
+        yield (raw: study[1]!, evidence: evidence);
+        yield (raw: '我的专业是${study[2]}', evidence: evidence);
+        continue;
+      }
+      final implicit =
+          index > 0 &&
+          RegExp(r'^(?:主修|就读于|今年大|现在大|在学|(?:平时)?(?:最喜欢|喜欢|不喜欢|爱喝|讨厌))')
+              .hasMatch(clause);
+      yield (raw: implicit ? '我$clause' : clause, evidence: evidence);
+    }
+  }
+}
+
 typedef Insight = ({
+  String evidence,
   String body,
   String type,
   String label,
@@ -209,21 +248,7 @@ List<Insight> extractInsights(
   final fiction =
       _imagined.hasMatch(input) ||
       (_imagined.hasMatch(context) && !input.contains('现实中'));
-  final segmented = input.split(RegExp(r'(?<=[。！？!?；;\r\n])')).map((sentence) {
-    final self = RegExp(r'^我(?!的?(?:朋友|同学|同事|室友|家人|爸|妈|弟|妹|哥|姐|老师))')
-        .hasMatch(sentence.trim().replaceFirst(_remember, ''));
-    if (!self) return sentence;
-    return sentence.replaceAllMapped(_clauseBreak, (m) {
-      final next = sentence.substring(m.end);
-      return RegExp(r'^(?:主修|就读于|今年大|现在大|在学|最喜欢|喜欢|不喜欢|爱喝|讨厌)').hasMatch(next)
-          ? '。我'
-          : '。';
-    });
-  }).join();
-  for (final match in RegExp(
-    r'[^。！？!?；;\r\n]+[。！？!?；;]?',
-  ).allMatches(segmented)) {
-    final raw = match.group(0)!.trim();
+  for (final (:raw, :evidence) in _clauses(input)) {
     final explicit = _remember.hasMatch(raw);
     final sentence = raw
         .replaceFirst(_remember, '')
@@ -335,6 +360,7 @@ List<Insight> extractInsights(
         ? '明确要求'
         : fact?.type ?? '重要话语';
     result.add((
+      evidence: evidence,
       body: body,
       type:
           fact?.type ??
@@ -652,8 +678,9 @@ extension SmartMemory on Store {
             )
             .where(
               (f) =>
-                  quotes.contains(f.body) &&
-                  input.contains(f.body) &&
+                  quotes.any(
+                    (q) => input.contains(q) && q.contains(f.evidence),
+                  ) &&
                   (f.save ||
                       f.type != '重要语句' ||
                       f.kind != '重要话语' ||

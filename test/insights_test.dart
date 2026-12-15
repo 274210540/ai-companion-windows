@@ -106,6 +106,56 @@ void main() {
       expect(db.recallMemories(b), isEmpty);
       expect(db.sharedMemories(), isEmpty);
     });
+    const intro = '我在重庆大学读自动化，平时喜欢打羽毛球。';
+    const expected = ['我在重庆大学', '我的专业是自动化', '我平时喜欢打羽毛球'];
+    test(
+      'a natural introduction saves school, major and hobby without tools',
+      () {
+        say(intro);
+        expect(
+          db.recallMemories(a).map((m) => m['body']),
+          unorderedEquals(expected),
+        );
+        expect(db.messages(a, session).last['saved_count'], 3);
+        expect(db.recallMemories(b), isEmpty);
+        say('我的专业是物理学。');
+        expect(db.pendingMemoryCount(a), 1);
+      },
+    );
+    test(
+      'native quotes cover only supported clauses, without duplicate learning',
+      () {
+        final turn = db.beginTurn(a, session, intro);
+        String write(List<String> quotes) =>
+            db.rememberQuotes(a, turn, quotes, db.analysisRevision(a));
+        write(['我在重庆大学读数学', '我平时喜欢打羽毛球']);
+        expect(db.recallMemories(a), isEmpty);
+        expect(write(['平时喜欢打羽毛球']), contains('记住了1条'));
+        expect(db.recallMemories(a).single['body'], expected.last);
+        expect(write([intro]), contains('记住了2条'));
+        db.finish(a, turn, '好的', 'complete');
+        db.learn(a, turn);
+        expect(
+          db.recallMemories(a).map((m) => m['body']),
+          unorderedEquals(expected),
+        );
+        expect(db.messages(a, session).last['saved_count'], 3);
+      },
+    );
+    test('exclude guessed, third-person and hypothetical study details', () {
+      for (final body in [
+        '我室友在重庆大学读自动化，平时喜欢打羽毛球。',
+        '我在重庆大学读自动化吗？',
+        '如果我在重庆大学读自动化，平时喜欢打羽毛球。',
+        '我在重庆大学读研究生。',
+        '别记住我在重庆大学读自动化。',
+        '我在重庆大学读什么专业？',
+        '我在重庆大学读过一本书。',
+      ]) {
+        say(body);
+      }
+      expect(db.recallMemories(a), isEmpty);
+    });
     test('retrospective request only uses evidenced, same-session facts', () {
       final other = db.newSession(a);
       final t = db.beginTurn(a, other, '我喜欢游泳');
