@@ -1231,7 +1231,12 @@ class _Halo extends CustomPainter {
       (_warm, r * 2.1 * pulse),
     ]) {
       final rect = Rect.fromCircle(center: Offset.zero, radius: radius);
-      canvas.drawOval(rect, Paint()..shader = gradient.createShader(rect));
+      canvas.drawOval(
+        rect,
+        Paint()
+          ..blendMode = BlendMode.screen
+          ..shader = gradient.createShader(rect),
+      );
     }
     final track = Rect.fromCircle(center: Offset.zero, radius: r * 1.36);
     final stroke = Paint()

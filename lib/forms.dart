@@ -159,12 +159,14 @@ class PartnerAvatar extends StatelessWidget {
     this.partner, {
     this.bytes,
     this.size = 42,
+    this.showRing = true,
     super.key,
   });
   final Store store;
   final Record? partner;
   final Uint8List? bytes;
   final double size;
+  final bool showRing;
   @override
   Widget build(BuildContext context) {
     final path = partner?['avatar'] as String?;
@@ -198,6 +200,9 @@ class PartnerAvatar extends StatelessWidget {
             cacheWidth: (size * 2).ceil(),
             errorBuilder: (_, _, _) => Center(child: fallback),
           );
+    if (!showRing) {
+      return SizedBox.square(dimension: size, child: Center(child: image));
+    }
     final colors = const [
       [Color(0xff566f9e), Color(0xff2e3c62)],
       [Color(0xff776ba6), Color(0xff43375f)],

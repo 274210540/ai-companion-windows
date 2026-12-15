@@ -879,7 +879,12 @@ class _MemoryPageState extends State<MemoryPage> {
                 memories: entries,
                 avatar: widget.partner['avatar'] == null
                     ? null
-                    : PartnerAvatar(widget.store, widget.partner, size: 82),
+                    : PartnerAvatar(
+                        widget.store,
+                        widget.partner,
+                        size: 82,
+                        showRing: false,
+                      ),
                 selectedId: _selectedId,
                 highlightMatches: _query.text.trim().isNotEmpty,
                 onResetSelection: () => setState(() => _selectedId = null),

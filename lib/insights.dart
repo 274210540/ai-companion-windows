@@ -595,9 +595,10 @@ extension SmartMemory on Store {
         ).where((f) => f.save).toList();
         if (row['folder'] case final String label) {
           final folder = label.substring('列出目录 · '.length);
+          final foldedFolder = folder.toLowerCase();
           if (folder.length > 3 &&
               folder.length <= 235 &&
-              body.contains(folder) &&
+              body.toLowerCase().contains(foldedFolder) &&
               allowAnalysis(folder)) {
             final names = entries
                 .where(
@@ -611,7 +612,9 @@ extension SmartMemory on Store {
                 )
                 .map((e) => e.substring(0, e.length - 1))
                 .take(12);
-            final detail = folder == activeDirectory && names.isNotEmpty
+            final detail =
+                foldedFolder == activeDirectory?.toLowerCase() &&
+                    names.isNotEmpty
                 ? '，其中有子目录 ${names.join('、')}'
                 : '';
             facts.addAll(

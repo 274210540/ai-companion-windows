@@ -14,7 +14,7 @@ void main() {
   late ToolRuntime engine;
   setUp(() {
     dir = Directory('build').absolute.createTempSync('scope-');
-    root = Directory(p.join(dir.path, '项目'))..createSync();
+    root = Directory(p.join(dir.path, '项目Demo'))..createSync();
     db = Store.open(dir);
     partner = db.savePartner(null, {'name': 'A', 'description': '朋友'});
     session = db.newSession(partner);
@@ -42,8 +42,9 @@ void main() {
     Map<String, dynamic> args, {
     bool accept = true,
     void Function()? prompt,
+    String input = '测试',
   }) async {
-    final turn = db.beginTurn(partner, session, '测试');
+    final turn = db.beginTurn(partner, session, input);
     try {
       return await engine.execute(
         engine.selectTask(partner, grant)!,
@@ -61,6 +62,25 @@ void main() {
     }
   }
 
+  test(
+    'directory recall ignores Windows path casing and keeps the source',
+    () async {
+      final source = engine.selectTask(partner, grant)!.root;
+      final typed = source.toLowerCase();
+      expect(typed, isNot(source));
+      await run('list_files', {'path': ''}, input: '查看 $typed 目录');
+      db.writeMemoryTurn(
+        partner,
+        session,
+        '把目前知道的写入记忆',
+        activeDirectory: typed,
+        entries: const ['线性代数/'],
+      );
+      final body = db.recallMemories(partner).single['body'];
+      expect(body, contains(source));
+      expect(body, contains('线性代数'));
+    },
+  );
   test('one-shot approval expires and cannot be replayed', () async {
     engine.setPartner(partner, PermissionMode.ask, {});
     final turn = db.beginTurn(partner, session, '查看目录');
