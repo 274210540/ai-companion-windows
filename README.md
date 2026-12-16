@@ -4,7 +4,7 @@
 
 ## 运行
 
-双击 [Windows 发行版](build/windows/x64/runner/Release/companion.exe)。移动或分享时，请保留整个 `Release` 目录，应用依赖同目录的 DLL 和 `data` 文件夹。
+打开 [Windows x64 最新版下载页](https://github.com/274210540/ai-companion-windows/releases/latest)，在 **Assets** 中下载文件名以 `Windows-x64.zip` 结尾的免安装包。全部解压后，双击 `companion.exe` 启动。移动或分享时，请保留整个解压目录。
 
 ### 本机使用 TRAE CN
 
