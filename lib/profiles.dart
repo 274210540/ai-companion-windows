@@ -300,16 +300,25 @@ class ProfileManager extends ChangeNotifier implements M2AccountsRepository {
 
   Future<void> setActivePin(String newPin, {String? previous}) =>
       _exclusive(() async {
-        if (_store == null || newPin.trim().length < 4 || newPin.length > 128) {
-          throw StateError('请输入 4 至 128 位 PIN。');
+        if (_store == null) {
+          throw StateError('请先解锁当前账户。');
         }
+        final trimmed = newPin.trim();
         final row = _row(_active!);
         await _verify(row, previous);
-        final salt = randomBytes(16);
-        final digest = await deriveKeyBytes(newPin.trim(), salt);
         final original = Map<String, dynamic>.of(row);
-        row['pin_hash'] = base64Encode(digest);
-        row['pin_salt'] = base64Encode(salt);
+        if (trimmed.isEmpty) {
+          row.remove('pin_hash');
+          row.remove('pin_salt');
+        } else {
+          if (trimmed.length < 4 || newPin.length > 128) {
+            throw StateError('请输入 4 至 128 位 PIN。');
+          }
+          final salt = randomBytes(16);
+          final digest = await deriveKeyBytes(trimmed, salt);
+          row['pin_hash'] = base64Encode(digest);
+          row['pin_salt'] = base64Encode(salt);
+        }
         try {
           _save();
         } catch (_) {

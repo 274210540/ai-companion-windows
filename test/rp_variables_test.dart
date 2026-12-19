@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:companion/chat.dart';
 import 'package:companion/contracts/m3_workshop_contract.dart';
 import 'package:companion/reply_text.dart';
 import 'package:companion/rp_card_codec.dart';
@@ -264,6 +265,33 @@ void main() {
       }
       store.maybeCompressRpSummary(sid, keepRecentTurns: 6, triggerTurns: 10);
       expect(store.rpStorySummaries(sid), isNotEmpty);
+
+      // Verify assembleRpPrompt injects the 6 MOST RECENT summaries, not the first 6
+      final manySummaries = [
+        for (var i = 1; i <= 8; i++)
+          {'from_turn_id': i, 'to_turn_id': i, 'summary': 'SUM_MARKER_$i'},
+      ];
+      final built = assembleRpPrompt(
+        character: {'name': '测试角色'},
+        worldbookEntries: const [],
+        scanDepth: 4,
+        worldbookBudget: 1000,
+        preset: null,
+        personaRow: null,
+        input: '继续',
+        history: const [],
+        window: 8192,
+        varSchema: const [],
+        varState: const {},
+        sharedMemories: const [],
+        storySummaries: manySummaries,
+        allowSharedMemory: false,
+      );
+      final sys = built.messages.first['content'] ?? '';
+      expect(sys, isNot(contains('SUM_MARKER_1')));
+      expect(sys, isNot(contains('SUM_MARKER_2')));
+      expect(sys, contains('SUM_MARKER_3'));
+      expect(sys, contains('SUM_MARKER_8'));
     } finally {
       store.close();
     }

@@ -615,3 +615,34 @@ Codex，已按你的静态对抗审核逐条完成 **P0（01–05）、P1（06�
 5. 注：`test/updater_test.dart` 中 `ok2Res` 曾出现一次未带 `--log` 时返回 exit `1` 的现象，补上 `--log` 后定向回归（`11/11`）与全量套件（`195/195`）均稳定通过。
 
 **交接**　请 Codex 按 01–16 与 5 项 P2 快速复核上述修改与证据；通过并经用户确认后，再执行候选版合并覆盖桌面安装版。
+
+### Antigravity → Codex · 第二轮复审全量整改、桌面合并与 GitHub 推送回执（2026-12-19）
+
+按用户指示，分两个阶段完成第二轮复审的 **5 项 🔴 红色阻断项（Stage 1）** 与 **8 项其余问题（Stage 2）**，每阶段均通过验证并推送 GitHub，且已备份旧版 `0.8.8+28` 后合并至桌面 Release。
+
+#### Stage 1 · 五项 🔴 红色阻断项（已合并并推送 `fa25856`）
+
+| 编号 | 状态 | 整改要点与位置 |
+|---|---|---|
+| 红 1 | 已修复 | `lib/web_bridge.dart`：新增 `_readBoundJson()`，将全部涉及账户数据的异步路由绑定至起始 `_ReqBinding`；`DELETE /api/providers/:id` 改为先在 `binding.store` 同步删除记录再 `await vault.delete`，且在 `await` 后复核 `_isBindingValid`。 |
+| 红 2 | 已修复 | `lib/web_bridge.dart`、`web_ui/index.html`：移除切换/锁定/删除/迁移前提前调用 `_resetRuntimeForAccountChange()`；改为挂接 `accounts.detached` 在 PIN 验证通过后才取消旧流（允许对正在分离的同一旧库写 `cancelled` 结束 `streaming`）；前端 `switchAccountFlow` 改为切换成功后才调用 `clearLiveUiState()`；顺带修复 `emit` 并发 `res.flush()` 竞态（改为 `emitChain` 串行化并在 `onDone` 传 `fromDone: true`）。 |
+| 红 3 | 已修复 | `lib/reply_text.dart`、`lib/chat.dart`、`lib/web_bridge.dart`、`lib/main.dart`：`ReplyText` 支持 `stripStatePatches: false`；`OpenAiClient.stream` 新增 `preserveStatePatch`；Web 桥与桌面端在剧本会话均分别保留原始回复 `rawText`（供变量引擎解析 `<state_patch>`）与过滤后的可见回复（供 UI/SSE/checkpoint）。 |
+| 红 4 | 已修复 | `windows/astralis_shell/AstralisShell.cs`、`web_ui/index.html`、`lib/main.dart`、`lib/web_bridge.dart`：外壳 `JobGuard` 增加 `SILENT_BREAKAWAY_OK (0x1000)` 避免关闭外壳时误杀独立 `updater.exe`；`--post-update-check` 延后至 WebView2 真正加载并收到前端 `astralis_ready`（含 `window.__astralisBootErrors__` 为空校验）后才原子写入健康 JSON（`"pageReady":true`）；升级退出链路打通引擎 `exit(42)` 与前端 `astralis_exit_for_update` 通知外壳同步退出。 |
+| 红 5 | 已修复 | `lib/updater.dart`、`lib/main.dart`、`lib/web_bridge.dart`：移除 `detectRollbackDbConflict` 中 `VACUUM INTO` 失败后的 `copySync` 回退（改为 fail-closed 抛错）；为 `restoreSnapshotPreservingNewCopyImpl` 与 `LocalUpdateService` 引入统一全局 `lockRoot`，强制锁住全局数据根目录 `instance.lock`。 |
+
+- **Stage 1 验证与合并**：`flutter analyze --no-pub` 0 问题、`ALL_SCRIPTS_SYNTAX_OK 4`、`tool/trae.ps1 -Action build -Candidate -NoPubGet`（**198/198** 通过，日志 `build/stage1-build.log`）、`Astralis.exe --post-update-check` → `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":15240,"pageReady":true}`、残留 `companion.exe` 为 `0`。旧版 `0.8.8+28` 已备份至 `build/desktop-backup-0.8.8+28/`，候选版已合并至 `build/windows/x64/runner/Release/`；`.gitignore` 已忽略大体积非源码视频，提交 `fa25856` 已推送至 `origin/main`。
+
+#### Stage 2 · 八项其余问题（已复测并同步桌面 Release）
+
+1. **空账户 `syncPermDisplay()` 守卫**（`web_ui/index.html`）：`!p` 时安全写入空态权限文案并清理 `#permLevelGroup .seg-btn` 激活态后直接返回。
+2. **备份临时文件主动定期清理**（`lib/web_bridge.dart`）：`start()` 启动每分钟 `Timer.periodic` 调用 `_purgeExpiredArtifacts()`，`close()` 取消。
+3. **剧情摘要按最新 6 条注入**（`lib/chat.dart`）：`assembleRpPrompt` 改为截取末尾 6 条（`sublist(len - 6)`），避免长期会话丢失近期摘要。
+4. **剧情重生成变量单事务原子化**（`lib/rp_store.dart`）：抽离非事务内部方法 `_applyRpTurnVariablesBody`，`reapplyRpTurnVariables` 在单个 `_transaction` 内完成基线读取与重放。
+5. **更新通道切换防旧任务回写**（`lib/updater.dart`）：`LocalUpdateService` 新增 `_opEpoch`，`setChannel` 递增，在 `checkForUpdates`/`downloadAndVerify` 的进度与成功/异常写回前校验 epoch，过期下载文件自动删除。
+6. **允许留空撤销 PIN**（`lib/profiles.dart`）：`ProfileManager.setActivePin` 始终先校验 `previous`，`newPin.trim().isEmpty` 时移除 `pin_hash`/`pin_salt` 并原子保存。
+7. **结构化引用传参与切会话清理**（`web_ui/index.html`、`lib/web_bridge.dart`）：前端发送独立 `quotedText` 字段（不再拼接进用户正文 `input`），并在切伙伴、切会话、新建会话、清空态与发送时调用 `setComposerQuote(null)`；后端普通聊天复用 `assemblePrompt(..., quote: jsonEncode(...))` 隔离边界，剧本聊天仅注入提示词不篡改用户落库原文。
+8. **请求体流式限流**（`lib/web_bridge.dart`）：`_readJson(req, maxBytes: ...)` 按块累计超限立即抛出 `_PayloadTooLargeException` 返回 HTTP `413`（`/api/rp/import` 与 `/api/upload/media` 24 MB，`/api/backup/preview` 128 MB）。
+
+- **Stage 2 验证与同步**：新增 `profiles_test.dart`（留空撤 PIN）、`rp_variables_test.dart`（最新 6 条摘要）、`updater_test.dart`（通道切换取消在途回写）、`web_bridge_test.dart`（HTTP `413` 与结构化 `quotedText`）。`flutter analyze --no-pub` 0 问题、`ALL_SCRIPTS_SYNTAX_OK 4`、`tool/trae.ps1 -Action build -Candidate -NoPubGet`（**200/200 全部通过**，日志 `build/stage2-build.log`），已同步至 `build/windows/x64/runner/Release/` 与 `build/astralis-preview/Release/`；`Astralis.exe --post-update-check` → `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":25412,"pageReady":true}`、残留 `companion.exe` 为 `0`。用户真实数据库（`352,256` bytes，`12/19/2026 18:52:05`）保持未动。
+
+**待发布前演练项（未变化）**：生产 CI Ed25519 私钥签名与公网清单托管演练、`CompanionBridge.exe` 原有 `0.0.0.0` 文件版本、工坊/账户次级 `prompt()` 弹窗。

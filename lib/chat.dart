@@ -966,10 +966,12 @@ assembleRpPrompt({
       : '当前剧本变量状态（仅可按以下变量名输出末尾 <state_patch>[...]</state_patch> 声明式更新，禁止脚本）：\n'
             '${jsonEncode(varState)}';
 
-  final summaryText = storySummaries.isEmpty
+  final recentSummaries = storySummaries.length <= 6
+      ? storySummaries
+      : storySummaries.sublist(storySummaries.length - 6);
+  final summaryText = recentSummaries.isEmpty
       ? ''
-      : storySummaries
-            .take(6)
+      : recentSummaries
             .map((s) => '- ${s['summary'] ?? ''}')
             .join('\n');
 

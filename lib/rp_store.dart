@@ -858,6 +858,41 @@ extension RpStoreExtension on Store {
     );
   }
 
+  RpPatchResult _applyRpTurnVariablesBody({
+    required int sessionId,
+    required int turnId,
+    required List<RpVarDef> schema,
+    required Map<String, Object?> current,
+    required String rawReply,
+  }) {
+    final result = applyStatePatch(
+      schema: schema,
+      currentState: current,
+      rawReply: rawReply,
+    );
+    final now = _now;
+    _db.execute(
+      '''INSERT OR REPLACE INTO rp_var_states(session_id, state_json, updated)
+         VALUES(?,?,?)''',
+      [sessionId, jsonEncode(result.nextState), now],
+    );
+    _db.execute(
+      '''INSERT INTO rp_var_snapshots(session_id, turn_id, state_json, diff_json, label, created)
+         VALUES(?,?,?,?,NULL,?)''',
+      [
+        sessionId,
+        turnId,
+        jsonEncode(result.nextState),
+        jsonEncode({
+          'changes': result.diff,
+          if (result.rejected.isNotEmpty) 'rejected': result.rejected,
+        }),
+        now,
+      ],
+    );
+    return result;
+  }
+
   RpPatchResult applyRpTurnVariables({
     required int sessionId,
     required int turnId,
@@ -871,40 +906,22 @@ extension RpStoreExtension on Store {
     if (schema.isEmpty) {
       return (nextState: rpVarState(sessionId), diff: {}, rejected: const []);
     }
-    final current = rpVarState(sessionId);
-    final result = applyStatePatch(
-      schema: schema,
-      currentState: current,
-      rawReply: rawReply,
-    );
-    final now = _now;
+    late final RpPatchResult result;
     _transaction(() {
-      _db.execute(
-        '''INSERT OR REPLACE INTO rp_var_states(session_id, state_json, updated)
-           VALUES(?,?,?)''',
-        [sessionId, jsonEncode(result.nextState), now],
-      );
-      _db.execute(
-        '''INSERT INTO rp_var_snapshots(session_id, turn_id, state_json, diff_json, label, created)
-           VALUES(?,?,?,?,NULL,?)''',
-        [
-          sessionId,
-          turnId,
-          jsonEncode(result.nextState),
-          jsonEncode({
-            'changes': result.diff,
-            if (result.rejected.isNotEmpty) 'rejected': result.rejected,
-          }),
-          now,
-        ],
+      result = _applyRpTurnVariablesBody(
+        sessionId: sessionId,
+        turnId: turnId,
+        schema: schema,
+        current: rpVarState(sessionId),
+        rawReply: rawReply,
       );
     });
     return result;
   }
 
-  /// Replays turn [turnId]'s variable patch against the snapshot strictly
-  /// prior to [turnId] (or schema defaults if none) so regenerate/edit never
-  /// double-applies incremental variable deltas.
+  /// Atomically replays turn [turnId]'s variable patch against the snapshot
+  /// strictly prior to [turnId] (or schema defaults if none) in one transaction
+  /// so regenerate/edit never double-applies deltas or leaves half-reset state.
   RpPatchResult reapplyRpTurnVariables({
     required int sessionId,
     required int turnId,
@@ -918,29 +935,32 @@ extension RpStoreExtension on Store {
     if (schema.isEmpty) {
       return (nextState: rpVarState(sessionId), diff: {}, rejected: const []);
     }
-    final prevRow = _db
-        .select(
-          '''SELECT state_json FROM rp_var_snapshots
-             WHERE session_id = ? AND turn_id < ?
-             ORDER BY turn_id DESC, id DESC LIMIT 1''',
-          [sessionId, turnId],
-        )
-        .firstOrNull;
-    final baseline = prevRow != null
-        ? Map<String, Object?>.from(
-            jsonDecode(prevRow['state_json'] as String) as Map,
+    late final RpPatchResult result;
+    _transaction(() {
+      final prevRow = _db
+          .select(
+            '''SELECT state_json FROM rp_var_snapshots
+               WHERE session_id = ? AND turn_id < ?
+               ORDER BY turn_id DESC, id DESC LIMIT 1''',
+            [sessionId, turnId],
           )
-        : <String, Object?>{for (final def in schema) def.name: def.defaultValue};
-    _db.execute(
-      '''INSERT OR REPLACE INTO rp_var_states(session_id, state_json, updated)
-         VALUES(?,?,?)''',
-      [sessionId, jsonEncode(baseline), _now],
-    );
-    return applyRpTurnVariables(
-      sessionId: sessionId,
-      turnId: turnId,
-      rawReply: rawReply,
-    );
+          .firstOrNull;
+      final baseline = prevRow != null
+          ? Map<String, Object?>.from(
+              jsonDecode(prevRow['state_json'] as String) as Map,
+            )
+          : <String, Object?>{
+              for (final def in schema) def.name: def.defaultValue,
+            };
+      result = _applyRpTurnVariablesBody(
+        sessionId: sessionId,
+        turnId: turnId,
+        schema: schema,
+        current: baseline,
+        rawReply: rawReply,
+      );
+    });
+    return result;
   }
 
   List<RpCheckpointSummary> rpCheckpoints(int sessionId) => [

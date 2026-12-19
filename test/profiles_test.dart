@@ -76,6 +76,12 @@ void main() {
       await manager.lockActiveProfile();
       await manager.switchProfile(id, pin: '4567');
       expect(manager.store, isNotNull);
+      await expectLater(
+        manager.setActivePin('', previous: '0000'),
+        throwsStateError,
+      );
+      await manager.setActivePin('', previous: '4567');
+      expect(manager.activeProfile().hasPin, isFalse);
     },
   );
   test('PIN lock, persisted backoff and cold start guard', () async {

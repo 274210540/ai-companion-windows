@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -521,5 +522,51 @@ class P { static int Main() { return 1; } }
     final restoredVer = restored.select('PRAGMA user_version').single.values.single;
     restored.close();
     expect(restoredVer, 14);
+  });
+
+  test('Stage 2: setChannel invalidates in-flight checkForUpdates writeback', () async {
+    final gate = Completer<void>();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final kp = await Ed25519().newKeyPair();
+    final pubB64 = base64Encode((await kp.extractPublicKey()).bytes);
+    final m = <String, Object?>{
+      'channel': 'beta',
+      'version': '0.12.0',
+      'build': 35,
+      'published_at': '2026-12-19T12:00:00Z',
+      'min_app_version': '0.10.0',
+      'schema_version': 14,
+      'package_url': 'https://example.com/app.zip',
+      'sha256': List.filled(64, 'b').join(),
+      'size_bytes': 1234,
+      'notes_md': 'beta',
+    };
+    final sig = await Ed25519().sign(
+      utf8.encode(canonicalManifestPayload(m)),
+      keyPair: kp,
+    );
+    m['signature_ed25519'] = base64Encode(sig.bytes);
+    server.listen((req) async {
+      await gate.future;
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode(m));
+      await req.response.close();
+    });
+
+    final svc = LocalUpdateService(
+      store: null,
+      manifestUrl: Uri.parse('http://127.0.0.1:${server.port}/manifest.json'),
+      publicKeyBase64: pubB64,
+    );
+    await svc.setChannel(UpdateChannel.beta);
+    final pendingCheck = svc.checkForUpdates();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await svc.setChannel(UpdateChannel.stable);
+    gate.complete();
+    await pendingCheck;
+    expect(svc.currentState().channel, UpdateChannel.stable);
+    expect(svc.currentState().phase, UpdatePhase.idle);
+    expect(svc.currentState().manifest, isNull);
   });
 }

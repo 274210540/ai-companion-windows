@@ -2832,6 +2832,21 @@
 
   function syncPermDisplay() {
     const p = PARTNERS[activeIdx];
+    if (!p) {
+      document.getElementById('sidebarPermTitle').textContent = '伙伴权限 · 仅聊天';
+      document.getElementById('sidebarPermSub').textContent = '请先创建伙伴';
+      document.getElementById('ctxPermText').textContent = '仅聊天';
+      document.getElementById('permModalTitle').textContent = '能力与权限';
+      document.getElementById('permMasterSwitch').classList.toggle('on', masterPermEnabled);
+      document.getElementById('setMasterPermSwitch').classList.toggle('on', masterPermEnabled);
+      document.querySelectorAll('#permLevelGroup .seg-btn').forEach(b => b.classList.remove('active'));
+      if (window.__ASTRALIS_LIVE__ && typeof window.__renderLiveSidebar__ === 'function') {
+        window.__renderLiveSidebar__();
+      } else {
+        renderPartners(document.getElementById('sidebarSearchInput').value.trim());
+      }
+      return;
+    }
     const effective = masterPermEnabled ? p.permLevel : '仅聊天';
     document.getElementById('sidebarPermTitle').textContent = `伙伴权限 · ${effective}`;
     document.getElementById('sidebarPermSub').textContent = masterPermEnabled ? '电脑协同总开关已开 · 点此管理' : '总开关已关 · 点此管理';
@@ -4329,6 +4344,7 @@
         el.addEventListener('click', async () => {
           activeIdx = idx;
           activeSessionIdx = 0;
+          if (typeof window.__setComposerQuote__ === 'function') window.__setComposerQuote__(null);
           await loadSessionMessages(PARTNERS[activeIdx]);
           renderLiveSidebarAndSessions();
           renderHeaderAndContext();
@@ -4363,6 +4379,7 @@
         item.addEventListener('click', async () => {
           cur.activeSessionId = s.id;
           activeSessionIdx = si;
+          if (typeof window.__setComposerQuote__ === 'function') window.__setComposerQuote__(null);
           await loadSessionMessages(cur);
           renderLiveSidebarAndSessions();
           renderChat();
@@ -4556,7 +4573,7 @@
     const quoteText = (prefillText === null && typeof window.__getComposerQuote__ === 'function')
       ? window.__getComposerQuote__()
       : null;
-    const text = quoteText ? `> ${quoteText}\n\n${rawText}` : rawText;
+    const text = rawText;
     const p = PARTNERS[activeIdx];
     if (!p || !p.dbId) return;
     if (prefillText === null) {
@@ -4592,7 +4609,12 @@
       const res = await fetch(API + '/api/chat/stream', {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({ partnerId: p.dbId, sessionId: p.activeSessionId, input: text }),
+        body: JSON.stringify({
+          partnerId: p.dbId,
+          sessionId: p.activeSessionId,
+          input: rawText,
+          quotedText: quoteText || null
+        }),
         signal: liveAbort.signal
       });
       if (!res.ok) {
@@ -4748,6 +4770,7 @@
       if (!p || !p.dbId) return;
       try {
         const res = await api('POST', '/api/partners/' + p.dbId + '/sessions');
+        if (typeof window.__setComposerQuote__ === 'function') window.__setComposerQuote__(null);
         syncFromState(res.state, p.dbId);
         PARTNERS[activeIdx].activeSessionId = res.sessionId;
         await loadSessionMessages(PARTNERS[activeIdx]);

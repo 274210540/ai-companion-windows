@@ -419,6 +419,7 @@ class LocalUpdateService implements M4UpdateService {
   final String launchExe;
   final String? ownerId;
 
+  int _opEpoch = 0;
   UpdateChannel _channel;
   UpdatePhase _phase = UpdatePhase.idle;
   VerifiedUpdateManifest? _manifest;
@@ -440,6 +441,7 @@ class LocalUpdateService implements M4UpdateService {
 
   @override
   Future<UpdateUiState> setChannel(UpdateChannel channel) async {
+    _opEpoch++;
     _channel = channel;
     _manifest = null;
     _packageUrl = null;
@@ -453,6 +455,7 @@ class LocalUpdateService implements M4UpdateService {
 
   @override
   Future<UpdateUiState> checkForUpdates() async {
+    final epoch = ++_opEpoch;
     final url = manifestUrl;
     if (url == null) {
       _phase = UpdatePhase.idle;
@@ -462,21 +465,25 @@ class LocalUpdateService implements M4UpdateService {
       _error = '尚未配置签名更新源（请在构建时注入 ASTRALIS_UPDATE_MANIFEST_URL 与 Ed25519 公钥）。';
       return currentState();
     }
+    final activeChannel = _channel;
     _phase = UpdatePhase.checking;
     _error = null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
     try {
       final req = await client.getUrl(url);
       final res = await req.close();
+      if (epoch != _opEpoch) return currentState();
       if (res.statusCode != HttpStatus.ok) {
         throw HttpException('无法拉取更新清单（HTTP ${res.statusCode}）', uri: url);
       }
       final body = await utf8.decoder.bind(res).join();
+      if (epoch != _opEpoch) return currentState();
       final decoded = Map<String, Object?>.from(jsonDecode(body) as Map);
       Map<String, Object?> raw = decoded;
       if (decoded['channels'] is Map) {
         final channels = Map<String, Object?>.from(decoded['channels'] as Map);
-        final selectedKey = _channel == UpdateChannel.beta ? 'beta' : 'stable';
+        final selectedKey =
+            activeChannel == UpdateChannel.beta ? 'beta' : 'stable';
         final picked = channels[selectedKey];
         if (picked is! Map) {
           throw FormatException('更新索引未包含当前通道（$selectedKey）的清单。');
@@ -487,7 +494,8 @@ class LocalUpdateService implements M4UpdateService {
         raw,
         publicKeyBase64: publicKeyBase64,
       );
-      if (_channel == UpdateChannel.stable &&
+      if (epoch != _opEpoch) return currentState();
+      if (activeChannel == UpdateChannel.stable &&
           verified.channel != UpdateChannel.stable) {
         throw const FormatException('当前为稳定通道，已拒绝非稳定通道清单。');
       }
@@ -514,6 +522,7 @@ class LocalUpdateService implements M4UpdateService {
       _phase = UpdatePhase.available;
       return currentState();
     } catch (e) {
+      if (epoch != _opEpoch) return currentState();
       _phase = UpdatePhase.failed;
       _manifest = null;
       _error = '$e';
@@ -525,6 +534,7 @@ class LocalUpdateService implements M4UpdateService {
 
   @override
   Future<UpdateUiState> downloadAndVerify() async {
+    final epoch = ++_opEpoch;
     final manifest = _manifest;
     final pkgUrl = _packageUrl;
     if (manifest == null || !manifest.signatureVerified || pkgUrl == null) {
@@ -540,17 +550,27 @@ class LocalUpdateService implements M4UpdateService {
         p.join(Directory.systemTemp.path, 'astralis_updates'),
       );
       final file = File(p.join(dir.path, 'astralis-${manifest.version}.zip'));
-      _verifiedPackage = await downloadAndVerifyPackage(
+      final downloaded = await downloadAndVerifyPackage(
         url: Uri.parse(pkgUrl),
         targetFile: file,
         expectedSize: manifest.sizeBytes,
         expectedSha256: manifest.sha256,
-        onProgress: (v) => _progress = v,
+        onProgress: (v) {
+          if (epoch == _opEpoch) _progress = v;
+        },
       );
+      if (epoch != _opEpoch) {
+        try {
+          if (downloaded.existsSync()) downloaded.deleteSync();
+        } catch (_) {}
+        return currentState();
+      }
+      _verifiedPackage = downloaded;
       _progress = 1;
       _phase = UpdatePhase.readyToInstall;
       return currentState();
     } catch (e) {
+      if (epoch != _opEpoch) return currentState();
       _phase = UpdatePhase.failed;
       _error = '$e';
       return currentState();

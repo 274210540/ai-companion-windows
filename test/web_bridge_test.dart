@@ -789,6 +789,107 @@ void main() {
       expect(store.rpVarState(rpSid)['affection'], 55);
     },
   );
+
+  test(
+    'Stage 2: streaming body limit returns HTTP 413 and quotedText stays separate from user message body',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('astralis_stage2_');
+      final store = Store.open(dir);
+      final theme = ThemeController(storageDirectory: dir);
+      const token = 'stage2-token-1234567890';
+      List<PromptMessage>? capturedPrompt;
+      final client = _CapturingChatClient((msgs) => capturedPrompt = msgs);
+      final bridge = AstralisWebBridge(
+        store: store,
+        themeController: theme,
+        token: token,
+        client: client,
+      );
+      final port = await bridge.start(port: 0);
+      final http = HttpClient();
+      addTearDown(() async {
+        http.close(force: true);
+        await bridge.close();
+        theme.dispose();
+        store.close();
+        dir.deleteSync(recursive: true);
+      });
+
+      // 1. Oversized Content-Length / streaming body on /api/rp/import rejected with 413
+      final bigReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/rp/import'),
+      );
+      bigReq.headers.set('X-Astralis-Token', token);
+      bigReq.headers.contentType = ContentType.json;
+      final bigPayload = utf8.encode('{"fileName":"x.json","dataBase64":"${'A' * (25 * 1024 * 1024)}"}');
+      bigReq.contentLength = bigPayload.length;
+      bigReq.add(bigPayload);
+      final bigRes = await bigReq.close();
+      await bigRes.drain<void>();
+      expect(bigRes.statusCode, 413);
+
+      // 2. Structured quotedText passed in prompt context, NOT concatenated into stored user message body
+      final prov = store.saveProvider(
+        name: 'Mock',
+        kind: 'openai_compatible',
+        base: 'http://127.0.0.1:9999/v1',
+        reference: 'ref_mock',
+        enabled: true,
+        models: [
+          CatalogModel(
+            'm',
+            name: 'm',
+            enabled: true,
+            source: 'manual',
+            fetchedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ],
+        checkedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      final modelId = store.catalog(prov).first['id'] as int;
+      final pid = store.savePartner(null, {'name': '引用测试', 'description': 'x'});
+      store.assignModel(pid, modelId);
+      final sid = store.newSession(pid);
+      final sReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      sReq.headers.set('X-Astralis-Token', token);
+      sReq.headers.contentType = ContentType.json;
+      sReq.write(
+        jsonEncode({
+          'partnerId': pid,
+          'sessionId': sid,
+          'input': '这句话什么意思？',
+          'quotedText': '原始被引用内容',
+        }),
+      );
+      final sRes = await sReq.close();
+      await sRes.drain<void>();
+      expect(sRes.statusCode, 200);
+      final userMsg = store.messages(pid, sid).firstWhere((m) => m['role'] == 'user');
+      expect(userMsg['body'], '这句话什么意思？');
+      expect(capturedPrompt, isNotNull);
+      expect(capturedPrompt!.last['content'], contains('原始被引用内容'));
+      expect(capturedPrompt!.last['content'], contains('引用资料（JSON）'));
+    },
+  );
+}
+
+class _CapturingChatClient implements ChatClient {
+  _CapturingChatClient(this.onMessages);
+  final void Function(List<PromptMessage>) onMessages;
+
+  @override
+  Stream<String> stream({
+    required String base,
+    required String model,
+    required String secret,
+    required List<PromptMessage> messages,
+    void Function()? onAccepted,
+  }) {
+    onMessages(messages);
+    return Stream.value('好的，我看到了引用。');
+  }
 }
 
 class _ControllableChatClient implements ChatClient {

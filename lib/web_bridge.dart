@@ -92,10 +92,11 @@ class AstralisWebBridge {
       identical(_maybeStore, b.store);
 
   Future<({_ReqBinding binding, Map<String, dynamic> body})?> _readBoundJson(
-    HttpRequest req,
-  ) async {
+    HttpRequest req, {
+    int? maxBytes,
+  }) async {
     final binding = _captureBinding();
-    final body = await _readJson(req);
+    final body = await _readJson(req, maxBytes: maxBytes);
     if (!_isBindingValid(binding)) {
       await _sendJson(req, {'error': 'account_changed'}, status: 409);
       return null;
@@ -129,6 +130,7 @@ class AstralisWebBridge {
 
   int _sessionEpoch = 0;
   HttpServer? _server;
+  Timer? _cleanupTimer;
   final _activeStreams = <int, _ActiveStreamHandle>{};
   final _rpInspectCache = <int, RequestInspectSnapshot>{};
   final _backupPreviews = <String, _StagedPreview>{};
@@ -208,11 +210,18 @@ class AstralisWebBridge {
       _customMediaDir.createSync(recursive: true);
     }
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    _cleanupTimer?.cancel();
+    _cleanupTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _purgeExpiredArtifacts(),
+    );
     unawaited(_serve());
     return _server!.port;
   }
 
   Future<void> close() async {
+    _cleanupTimer?.cancel();
+    _cleanupTimer = null;
     await _resetRuntimeForAccountChange();
     try {
       if (_exportsRoot.existsSync()) _exportsRoot.deleteSync(recursive: true);
@@ -280,8 +289,25 @@ class AstralisWebBridge {
     await res.close();
   }
 
-  Future<Map<String, dynamic>> _readJson(HttpRequest req) async {
-    final text = await utf8.decoder.bind(req).join();
+  Future<Map<String, dynamic>> _readJson(
+    HttpRequest req, {
+    int? maxBytes,
+  }) async {
+    if (maxBytes != null && req.contentLength > maxBytes) {
+      throw _PayloadTooLargeException(maxBytes);
+    }
+    final builder = BytesBuilder(copy: false);
+    var total = 0;
+    await for (final chunk in req) {
+      total += chunk.length;
+      if (maxBytes != null && total > maxBytes) {
+        throw _PayloadTooLargeException(maxBytes);
+      }
+      builder.add(chunk);
+    }
+    final bytes = builder.takeBytes();
+    if (bytes.isEmpty) return <String, dynamic>{};
+    final text = utf8.decode(bytes);
     if (text.trim().isEmpty) return <String, dynamic>{};
     final decoded = jsonDecode(text);
     if (decoded is Map<String, dynamic>) return decoded;
@@ -591,7 +617,7 @@ class AstralisWebBridge {
           await _sendJson(req, {'error': 'backup_unavailable'}, status: 400);
           return;
         }
-        final bound = await _readBoundJson(req);
+        final bound = await _readBoundJson(req, maxBytes: 128 * 1024 * 1024);
         if (bound == null) return;
         final binding = bound.binding;
         final body = bound.body;
@@ -1257,7 +1283,7 @@ class AstralisWebBridge {
 
       // POST /api/upload/media
       if (req.method == 'POST' && path == '/api/upload/media') {
-        final bound = await _readBoundJson(req);
+        final bound = await _readBoundJson(req, maxBytes: 24 * 1024 * 1024);
         if (bound == null) return;
         final body = bound.body;
         final mediaDir = Directory(
@@ -1347,7 +1373,7 @@ class AstralisWebBridge {
 
       // POST /api/rp/import (Base64 upload only with strict size & magic-byte validation)
       if (req.method == 'POST' && path == '/api/rp/import') {
-        final bound = await _readBoundJson(req);
+        final bound = await _readBoundJson(req, maxBytes: 24 * 1024 * 1024);
         if (bound == null) return;
         final binding = bound.binding;
         final body = bound.body;
@@ -1812,6 +1838,12 @@ class AstralisWebBridge {
         {'error': 'account_locked', 'locked': true},
         status: 423,
       );
+    } on _PayloadTooLargeException catch (e) {
+      await _sendJson(
+        req,
+        {'error': '请求体积超过限制（${e.maxBytes ~/ (1024 * 1024)} MB）。'},
+        status: HttpStatus.requestEntityTooLarge,
+      );
     } on ArgumentError catch (e) {
       await _sendJson(req, {
         'error': e.message.toString(),
@@ -1860,6 +1892,9 @@ class AstralisWebBridge {
     final sid = (body['sessionId'] as num?)?.toInt();
     final assistantMsgId = (body['messageId'] as num?)?.toInt();
     final input = (body['input'] as String? ?? '').trim();
+    final quotedText = (body['quotedText'] as String?)?.trim();
+    final safeQuote =
+        (quotedText != null && quotedText.isNotEmpty) ? quotedText : null;
     if (pid == null ||
         sid == null ||
         (!regenerate && input.isEmpty) ||
@@ -1933,7 +1968,9 @@ class AstralisWebBridge {
         worldbookBudget: (ctx.worldbook?['token_budget'] as int?) ?? 1500,
         preset: ctx.preset,
         personaRow: ctx.persona,
-        input: turnInput,
+        input: safeQuote == null
+            ? turnInput
+            : '引用资料（JSON）\n${jsonEncode({'body': safeQuote})}\n本轮输入\n$turnInput',
         history: historyPairs,
         window: window,
         varSchema: schema,
@@ -1952,6 +1989,7 @@ class AstralisWebBridge {
         history: historyPairs,
         memories: activeStore.recallMemories(pid),
         window: window,
+        quote: safeQuote == null ? null : jsonEncode({'body': safeQuote}),
         now: DateTime.now(),
       );
       messages = assembled.messages;
@@ -2379,6 +2417,11 @@ class AstralisWebBridge {
 
 class _AccountLockedException implements Exception {
   const _AccountLockedException();
+}
+
+class _PayloadTooLargeException implements Exception {
+  const _PayloadTooLargeException(this.maxBytes);
+  final int maxBytes;
 }
 
 class _ReqBinding {
