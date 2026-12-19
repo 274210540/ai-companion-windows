@@ -1,0 +1,3149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>星澜 · Astralis — Spatial UI v2 交互原型</title>
+<style>
+  /* =========================================================
+     1. Design Tokens & 5 Palettes (ALL preserve Dynamic Sky)
+     ========================================================= */
+  :root {
+    --spring: cubic-bezier(0.22, 1.38, 0.36, 1);
+    --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+    --font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --radius-island: 26px;
+    --radius-pill: 999px;
+    --bubble-alpha: 0.84;
+    --msg-font-size: 14px;
+    --veil-strength: 1;
+  }
+
+  /* Palette 1: 星夜流光 Starlight */
+  [data-palette="starlight"] {
+    --veil: linear-gradient(155deg, rgba(8, 14, 30, 0.22) 0%, rgba(11, 20, 44, 0.34) 55%, rgba(7, 13, 28, 0.46) 100%);
+    --aurora-a: rgba(110, 178, 255, 0.20);
+    --aurora-b: rgba(182, 148, 255, 0.16);
+    --glass: rgba(13, 21, 42, 0.58);
+    --glass-strong: rgba(15, 24, 48, 0.80);
+    --glass-hover: rgba(255, 255, 255, 0.08);
+    --glass-active: rgba(128, 186, 255, 0.18);
+    --rim: rgba(215, 232, 255, 0.16);
+    --rim-strong: rgba(154, 206, 255, 0.42);
+    --ink: #f2f6ff;
+    --ink-soft: rgba(220, 232, 255, 0.80);
+    --ink-muted: rgba(184, 204, 238, 0.58);
+    --accent: #7ec4ff;
+    --accent-2: #b8a4ff;
+    --accent-ink: #081224;
+    --bubble-ai-rgb: 16, 26, 50;
+    --bubble-user: linear-gradient(135deg, rgba(64, 126, 234, 0.84), rgba(108, 114, 242, 0.80));
+    --bubble-user-ink: #ffffff;
+    --shadow-island: 0 22px 54px rgba(3, 8, 22, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    --shadow-float: 0 14px 36px rgba(3, 8, 22, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    --modal-bg: rgba(14, 22, 44, 0.90);
+    --star-alpha: 0.96;
+    --star-filter: brightness(1.02) saturate(1.10);
+    --shooting-color: 196, 228, 255;
+    --spotlight-rgba: rgba(148, 208, 255, 0.22);
+  }
+
+  /* Palette 2: 晨光素白 Daylight Bloom */
+  [data-palette="daylight"] {
+    --veil: linear-gradient(145deg, rgba(244, 248, 255, 0.52) 0%, rgba(238, 244, 255, 0.46) 48%, rgba(250, 242, 248, 0.52) 100%);
+    --aurora-a: rgba(124, 174, 255, 0.22);
+    --aurora-b: rgba(255, 198, 224, 0.22);
+    --glass: rgba(255, 255, 255, 0.78);
+    --glass-strong: rgba(255, 255, 255, 0.90);
+    --glass-hover: rgba(48, 86, 178, 0.07);
+    --glass-active: rgba(84, 134, 245, 0.14);
+    --rim: rgba(255, 255, 255, 0.88);
+    --rim-strong: rgba(94, 140, 245, 0.48);
+    --ink: #19233a;
+    --ink-soft: #314266;
+    --ink-muted: #586c94;
+    --accent: #4c7ef0;
+    --accent-2: #8a7af6;
+    --accent-ink: #ffffff;
+    --bubble-ai-rgb: 255, 255, 255;
+    --bubble-user: linear-gradient(135deg, rgba(84, 134, 242, 0.86), rgba(122, 118, 244, 0.84));
+    --bubble-user-ink: #ffffff;
+    --shadow-island: 0 22px 54px rgba(34, 58, 116, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --shadow-float: 0 12px 32px rgba(34, 58, 116, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    --modal-bg: rgba(252, 253, 255, 0.94);
+    --star-alpha: 0.88;
+    --star-filter: brightness(1.14) saturate(1.18) contrast(0.95);
+    --shooting-color: 92, 136, 240;
+    --spotlight-rgba: rgba(96, 146, 255, 0.16);
+  }
+
+  /* Palette 3: 暖雾拿铁 Warm Paper */
+  [data-palette="warm"] {
+    --veil: linear-gradient(148deg, rgba(252, 246, 238, 0.54) 0%, rgba(248, 239, 228, 0.48) 52%, rgba(244, 234, 224, 0.56) 100%);
+    --aurora-a: rgba(246, 184, 126, 0.22);
+    --aurora-b: rgba(226, 158, 178, 0.18);
+    --glass: rgba(255, 251, 245, 0.80);
+    --glass-strong: rgba(255, 252, 247, 0.91);
+    --glass-hover: rgba(140, 88, 48, 0.07);
+    --glass-active: rgba(212, 128, 72, 0.15);
+    --rim: rgba(255, 248, 238, 0.90);
+    --rim-strong: rgba(214, 134, 78, 0.46);
+    --ink: #2b2018;
+    --ink-soft: #4c392c;
+    --ink-muted: #765c4a;
+    --accent: #c97340;
+    --accent-2: #d69658;
+    --accent-ink: #fffaf5;
+    --bubble-ai-rgb: 255, 251, 246;
+    --bubble-user: linear-gradient(135deg, rgba(206, 120, 72, 0.88), rgba(188, 98, 86, 0.86));
+    --bubble-user-ink: #fffaf5;
+    --shadow-island: 0 22px 54px rgba(84, 52, 28, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    --shadow-float: 0 12px 32px rgba(84, 52, 28, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+    --modal-bg: rgba(255, 250, 244, 0.94);
+    --star-alpha: 0.86;
+    --star-filter: brightness(1.08) sepia(0.18) saturate(1.16);
+    --shooting-color: 214, 132, 74;
+    --spotlight-rgba: rgba(224, 146, 84, 0.18);
+  }
+
+  /* Palette 4: 樱雾琉璃 Sakura Iris */
+  [data-palette="sakura"] {
+    --veil: linear-gradient(148deg, rgba(250, 240, 248, 0.52) 0%, rgba(242, 236, 254, 0.46) 52%, rgba(252, 238, 246, 0.52) 100%);
+    --aurora-a: rgba(244, 152, 206, 0.24);
+    --aurora-b: rgba(164, 146, 255, 0.22);
+    --glass: rgba(255, 249, 254, 0.78);
+    --glass-strong: rgba(255, 250, 255, 0.90);
+    --glass-hover: rgba(154, 78, 144, 0.07);
+    --glass-active: rgba(188, 102, 206, 0.16);
+    --rim: rgba(255, 245, 254, 0.90);
+    --rim-strong: rgba(196, 114, 214, 0.48);
+    --ink: #291c34;
+    --ink-soft: #4a325c;
+    --ink-muted: #75568c;
+    --accent: #b65ed0;
+    --accent-2: #e278a8;
+    --accent-ink: #ffffff;
+    --bubble-ai-rgb: 255, 250, 254;
+    --bubble-user: linear-gradient(135deg, rgba(186, 98, 212, 0.88), rgba(224, 116, 168, 0.86));
+    --bubble-user-ink: #ffffff;
+    --shadow-island: 0 22px 54px rgba(88, 40, 108, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    --shadow-float: 0 12px 32px rgba(88, 40, 108, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+    --modal-bg: rgba(254, 249, 255, 0.94);
+    --star-alpha: 0.88;
+    --star-filter: brightness(1.10) hue-rotate(10deg) saturate(1.20);
+    --shooting-color: 196, 110, 224;
+    --spotlight-rgba: rgba(212, 128, 236, 0.20);
+  }
+
+  /* Palette 5: 暗曜极简 Obsidian */
+  [data-palette="obsidian"] {
+    --veil: linear-gradient(155deg, rgba(10, 11, 15, 0.46) 0%, rgba(14, 15, 20, 0.54) 55%, rgba(8, 9, 12, 0.62) 100%);
+    --aurora-a: rgba(210, 220, 240, 0.12);
+    --aurora-b: rgba(154, 164, 190, 0.10);
+    --glass: rgba(20, 22, 28, 0.66);
+    --glass-strong: rgba(24, 26, 33, 0.86);
+    --glass-hover: rgba(255, 255, 255, 0.07);
+    --glass-active: rgba(255, 255, 255, 0.13);
+    --rim: rgba(255, 255, 255, 0.12);
+    --rim-strong: rgba(255, 255, 255, 0.30);
+    --ink: #f4f5f8;
+    --ink-soft: rgba(228, 231, 240, 0.78);
+    --ink-muted: rgba(168, 174, 190, 0.56);
+    --accent: #e8ecf8;
+    --accent-2: #a8b4d0;
+    --accent-ink: #12141a;
+    --bubble-ai-rgb: 24, 26, 34;
+    --bubble-user: linear-gradient(135deg, rgba(232, 236, 248, 0.90), rgba(202, 210, 232, 0.86));
+    --bubble-user-ink: #12141a;
+    --shadow-island: 0 24px 56px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --modal-bg: rgba(18, 20, 26, 0.92);
+    --star-alpha: 0.88;
+    --star-filter: brightness(0.92) saturate(0.32) contrast(1.08);
+    --shooting-color: 230, 236, 255;
+    --spotlight-rgba: rgba(255, 255, 255, 0.12);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  button, input, textarea { font-family: inherit; color: inherit; }
+
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    font-family: var(--font-sans); color: var(--ink);
+    background: #070d1c; -webkit-font-smoothing: antialiased; user-select: none;
+  }
+
+  /* =========================================================
+     2. Dynamic Wallpaper Engine + Auto-Animate Static Motion
+     ========================================================= */
+  .stage-bg { position: fixed; inset: -28px; z-index: 0; overflow: hidden; }
+  .starfall-img, .stage-video {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+    background-image: url('../assets/starfall.png');
+    background-size: cover; background-position: center;
+    opacity: var(--star-alpha); filter: var(--star-filter);
+    transform: scale(1.04);
+    transition: opacity 0.65s var(--ease-smooth), filter 0.65s var(--ease-smooth), transform 0.25s ease-out;
+    will-change: transform;
+  }
+  .stage-video { background-image: none; opacity: 0; pointer-events: none; }
+  .stage-video.active { opacity: var(--star-alpha); }
+
+  /* Optional Auto-Animate Static Wallpapers (Ken Burns / Light Sweep) */
+  .starfall-img.auto-kenburns { animation: bgKenBurns 22s ease-in-out infinite alternate; }
+  .starfall-img.auto-lightbreath { animation: bgLightBreath 14s ease-in-out infinite alternate; }
+  @keyframes bgKenBurns {
+    0%   { transform: scale(1.03) translate(0px, 0px); }
+    50%  { transform: scale(1.09) translate(-12px, -8px); }
+    100% { transform: scale(1.05) translate(12px, 6px); }
+  }
+  @keyframes bgLightBreath {
+    0%   { filter: var(--star-filter) brightness(0.96); transform: scale(1.03); }
+    100% { filter: var(--star-filter) brightness(1.10) saturate(1.15); transform: scale(1.06); }
+  }
+
+  .starfall-veil {
+    position: absolute; inset: 0; background: var(--veil);
+    opacity: var(--veil-strength);
+    transition: background 0.65s var(--ease-smooth), opacity 0.35s ease;
+  }
+  .light-sweep {
+    position: absolute; inset: -30%; pointer-events: none; opacity: 0;
+    background: linear-gradient(115deg, transparent 36%, rgba(255,255,255,0.14) 50%, transparent 64%);
+    transition: opacity 0.4s ease;
+  }
+  .light-sweep.on { opacity: 1; animation: sweepGlow 12s ease-in-out infinite alternate; }
+  @keyframes sweepGlow {
+    0%   { transform: translateX(-22%) rotate(-6deg); }
+    100% { transform: translateX(22%) rotate(6deg); }
+  }
+
+  .aurora-orb {
+    position: absolute; border-radius: 50%; filter: blur(80px); pointer-events: none;
+    transition: background 0.65s var(--ease-smooth);
+    animation: auroraDrift 18s ease-in-out infinite alternate;
+  }
+  .aurora-orb.a { width: 560px; height: 560px; left: 12%; top: -120px; background: var(--aurora-a); }
+  .aurora-orb.b { width: 520px; height: 520px; right: 6%; bottom: -140px; background: var(--aurora-b); animation-delay: -7s; }
+  @keyframes auroraDrift {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(34px, 24px) scale(1.08); }
+  }
+  #fxCanvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    z-index: 1; pointer-events: none; transition: opacity 0.35s ease;
+  }
+
+  /* =========================================================
+     3. Floating Spatial App Shell + Spotlight Glass
+     ========================================================= */
+  .app-shell { position: relative; z-index: 2; width: 100%; height: 100%; padding: 16px; display: flex; gap: 14px; }
+
+  .glass-island {
+    position: relative; background: var(--glass);
+    backdrop-filter: blur(28px) saturate(150%); -webkit-backdrop-filter: blur(28px) saturate(150%);
+    border: 1px solid var(--rim); box-shadow: var(--shadow-island);
+    transition: background 0.45s var(--ease-smooth), border-color 0.45s var(--ease-smooth),
+                box-shadow 0.45s var(--ease-smooth), width 0.48s var(--spring),
+                transform 0.42s var(--spring), opacity 0.32s ease;
+  }
+  .spotlight-surface { --mx: 50%; --my: 50%; }
+  .spotlight-surface::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit;
+    background: radial-gradient(240px circle at var(--mx) var(--my), var(--spotlight-rgba), transparent 70%);
+    opacity: 0; pointer-events: none; transition: opacity 0.35s ease;
+  }
+  .spotlight-surface:hover::after { opacity: 1; }
+
+  .bouncy {
+    transition: transform 0.34s var(--spring), background 0.22s ease, border-color 0.22s ease, box-shadow 0.28s ease, color 0.22s ease;
+    cursor: pointer;
+  }
+  .bouncy:hover { transform: translateY(-2.2px) scale(1.028); }
+  .bouncy:active { transform: translateY(0.5px) scale(0.95); }
+
+  /* Privacy blur mode */
+  body.privacy-on .privacy-blur { filter: blur(5px); opacity: 0.55; transition: filter 0.25s ease; }
+
+  /* =========================================================
+     4. Enriched Left Floating Companion Island
+     ========================================================= */
+  .nav-island {
+    width: 256px; height: 100%; border-radius: var(--radius-island);
+    display: flex; flex-direction: column; padding: 14px 12px; flex-shrink: 0; overflow: hidden;
+  }
+  .nav-island.collapsed { width: 72px; padding: 14px 10px; }
+
+  .brand-row { display: flex; align-items: center; justify-content: space-between; padding: 2px 3px 10px; min-height: 46px; }
+  .brand-mark { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+
+  /* Finalized Option G1 (Orbital Cut Balanced) Brand Icon */
+  .brand-orb {
+    width: 38px; height: 38px; border-radius: 11px;
+    background: linear-gradient(148deg, #192338 0%, #0C1322 48%, #060911 100%);
+    display: grid; place-items: center;
+    box-shadow: 0 8px 20px rgba(4, 10, 24, 0.48), inset 0 1px 1.2px rgba(255, 255, 255, 0.28);
+    border: 1px solid rgba(182, 214, 255, 0.22);
+    flex-shrink: 0; overflow: hidden;
+    transition: transform 0.36s var(--spring);
+  }
+  .brand-mark:hover .brand-orb { transform: scale(1.07); }
+  .brand-title { font-size: 15.5px; font-weight: 700; letter-spacing: 0.03em; white-space: nowrap; }
+  .brand-sub { font-size: 9.8px; color: var(--ink-muted); letter-spacing: 0.14em; text-transform: uppercase; }
+
+  .brand-tools { display: flex; align-items: center; gap: 3px; }
+  .nav-island.collapsed .hide-when-collapsed {
+    opacity: 0; width: 0; height: 0; overflow: hidden; pointer-events: none; margin: 0; padding: 0; border: 0;
+  }
+
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 10px;
+    border: 1px solid transparent; background: transparent;
+    color: var(--ink-soft); display: grid; place-items: center; flex-shrink: 0;
+  }
+  .icon-btn:hover { background: var(--glass-hover); color: var(--ink); border-color: var(--rim); }
+  .icon-btn.active { background: var(--glass-active); color: var(--accent); border-color: var(--rim-strong); }
+
+  /* Sidebar Quick Search Box */
+  .sidebar-search {
+    display: none; align-items: center; gap: 6px;
+    height: 32px; padding: 0 10px; margin-bottom: 8px; border-radius: 11px;
+    background: var(--glass-strong); border: 1px solid var(--rim-strong);
+  }
+  .sidebar-search.open { display: flex; }
+  .sidebar-search input {
+    flex: 1; border: none; outline: none; background: transparent; font-size: 12px; color: var(--ink);
+  }
+
+  /* Segmented Partner / Recent Pill Switcher */
+  .nav-seg {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+    padding: 3px; margin-bottom: 8px; border-radius: 12px;
+    background: var(--glass-hover); border: 1px solid var(--rim);
+  }
+  .nav-seg-btn {
+    height: 26px; border-radius: 9px; border: none; background: transparent;
+    font-size: 11.5px; color: var(--ink-muted); cursor: pointer;
+    transition: all 0.25s ease;
+  }
+  .nav-seg-btn.active { background: var(--glass-strong); color: var(--ink); font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+
+  .section-label {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 6px 5px; font-size: 11px; color: var(--ink-muted); letter-spacing: 0.06em;
+  }
+  .section-label .num { font-variant-numeric: tabular-nums; opacity: 0.65; margin-right: 5px; font-weight: 600; }
+
+  .partner-list { position: relative; display: flex; flex-direction: column; gap: 4px; }
+  .active-slider {
+    position: absolute; left: 0; right: 0; height: 46px; border-radius: 15px;
+    background: var(--glass-active); border: 1px solid var(--rim-strong);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08); pointer-events: none;
+    transition: transform 0.44s var(--spring), background 0.35s ease; z-index: 0;
+  }
+  .partner-item {
+    position: relative; z-index: 1; height: 46px; padding: 0 8px; border-radius: 15px;
+    display: flex; align-items: center; gap: 10px; cursor: pointer;
+    transition: transform 0.32s var(--spring);
+  }
+  .partner-item:hover { transform: translateX(3px); }
+  .nav-island.collapsed .partner-item { justify-content: center; padding: 0; }
+  .nav-island.collapsed .partner-item:hover { transform: translateY(-3px) scale(1.08); }
+
+  .avatar-orb {
+    position: relative; width: 32px; height: 32px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 13px; font-weight: 650; color: #fff;
+    flex-shrink: 0; overflow: hidden;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18), inset 0 1px 1px rgba(255, 255, 255, 0.45);
+    transition: transform 0.38s var(--spring);
+  }
+  .avatar-orb img, .avatar-orb svg { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .partner-item:hover .avatar-orb { transform: scale(1.1) translateY(-1.5px); }
+  .partner-item.active .avatar-orb { animation: gentleBob 3.6s ease-in-out infinite; }
+  @keyframes gentleBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
+
+  .status-dot {
+    position: absolute; right: 0; bottom: 0; width: 8px; height: 8px; border-radius: 50%;
+    background: #6ee7b7; border: 1.5px solid rgba(12, 20, 38, 0.85);
+    box-shadow: 0 0 8px rgba(110, 231, 183, 0.8); z-index: 2;
+  }
+  .partner-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+  .partner-name-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .partner-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .perm-mini-tag {
+    font-size: 9.5px; padding: 1px 6px; border-radius: 999px;
+    background: var(--glass-hover); border: 1px solid var(--rim);
+    color: var(--ink-muted); flex-shrink: 0;
+  }
+  .perm-mini-tag.elevated { color: var(--accent); border-color: var(--rim-strong); background: var(--glass-active); }
+  .partner-mood { font-size: 10.8px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .hairline { height: 1px; margin: 10px 6px 5px; background: linear-gradient(90deg, transparent, var(--rim), transparent); }
+
+  .session-list { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; padding-right: 2px; }
+  .session-pill {
+    height: 32px; padding: 0 9px; border-radius: 11px;
+    display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-soft);
+    cursor: pointer; transition: transform 0.28s var(--spring), background 0.2s ease, color 0.2s ease;
+  }
+  .session-pill:hover { background: var(--glass-hover); color: var(--ink); transform: translateX(3px); }
+  .session-pill.active { background: var(--glass-active); color: var(--ink); font-weight: 560; }
+  .session-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: 0.45; flex-shrink: 0; }
+  .session-pill.active .session-dot { opacity: 1; box-shadow: 0 0 8px var(--accent); }
+  .session-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+
+  /* Rich Sidebar Bottom Dock with Explicit Permission Pill + 3 Quick Tools */
+  .nav-footer { margin-top: auto; padding-top: 8px; display: flex; flex-direction: column; gap: 7px; }
+  .perm-dock-card {
+    padding: 9px 10px; border-radius: 14px;
+    background: var(--glass-hover); border: 1px solid var(--rim);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer;
+  }
+  .perm-dock-card:hover { border-color: var(--rim-strong); background: var(--glass-active); }
+  .nav-island.collapsed .perm-dock-card { justify-content: center; padding: 8px 0; }
+
+  .footer-quick-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .nav-island.collapsed .footer-quick-row { grid-template-columns: 1fr; }
+  .footer-chip-btn {
+    height: 34px; border-radius: 12px; border: 1px solid var(--rim);
+    background: var(--glass-hover); color: var(--ink-soft);
+    font-size: 11.2px; display: flex; align-items: center; justify-content: center; gap: 4px;
+  }
+  .footer-chip-btn:hover, .footer-chip-btn.on { border-color: var(--rim-strong); background: var(--glass-active); color: var(--ink); }
+
+  /* =========================================================
+     5. Center Open-Sky Stage
+     ========================================================= */
+  .center-stage {
+    position: relative; flex: 1; min-width: 0; height: 100%;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .top-capsules {
+    width: 100%; max-width: 890px; display: flex; align-items: center;
+    justify-content: space-between; gap: 10px; padding: 2px 6px 10px; z-index: 5;
+  }
+  .floating-capsule {
+    height: 44px; padding: 0 14px 0 8px; border-radius: var(--radius-pill);
+    background: var(--glass); backdrop-filter: blur(26px) saturate(150%);
+    -webkit-backdrop-filter: blur(26px) saturate(150%);
+    border: 1px solid var(--rim); box-shadow: var(--shadow-float);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .partner-capsule { cursor: pointer; }
+  .partner-capsule:hover { border-color: var(--rim-strong); }
+  .capsule-name { font-size: 13.8px; font-weight: 650; line-height: 1.15; }
+  .capsule-model { font-size: 10.8px; color: var(--ink-muted); display: flex; align-items: center; gap: 4px; }
+  .capsule-badge {
+    font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+    background: var(--glass-active); color: var(--accent); font-weight: 600;
+  }
+  .toolbar-capsule { padding: 0 8px; gap: 5px; }
+  .universe-pill {
+    height: 30px; padding: 0 11px; border-radius: 999px;
+    border: 1px solid var(--rim); background: var(--glass-hover);
+    color: var(--ink); font-size: 12px; font-weight: 560;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .universe-pill:hover { border-color: var(--rim-strong); background: var(--glass-active); }
+  .orbit-spin { display: inline-block; animation: slowOrbit 9s linear infinite; }
+  @keyframes slowOrbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+  .pearl-strip {
+    display: flex; align-items: center; gap: 6px; padding: 0 8px;
+    border-left: 1px solid var(--rim); border-right: 1px solid var(--rim); height: 22px;
+  }
+  .pearl {
+    width: 15px; height: 15px; border-radius: 50%;
+    border: 1.5px solid rgba(255, 255, 255, 0.78); cursor: pointer;
+    transition: transform 0.36s var(--spring), box-shadow 0.28s ease;
+  }
+  .pearl:hover { transform: translateY(-3px) scale(1.26); }
+  .pearl.active { transform: scale(1.22); box-shadow: 0 0 0 2.5px var(--accent), 0 4px 12px rgba(0, 0, 0, 0.22); }
+  .pearl[data-p="starlight"] { background: linear-gradient(135deg, #1b3b7c, #79c4ff); }
+  .pearl[data-p="daylight"]  { background: linear-gradient(135deg, #f9fbff, #a9cbff); }
+  .pearl[data-p="warm"]      { background: linear-gradient(135deg, #fff4e4, #dfa06b); }
+  .pearl[data-p="sakura"]    { background: linear-gradient(135deg, #ffeaf6, #cf83e6); }
+  .pearl[data-p="obsidian"]  { background: linear-gradient(135deg, #252832, #8b94a8); }
+
+  /* Dynamic Wallpaper + Built-in FX Popover (All 11 Wallpapers + 6 FX!) */
+  .sky-popover {
+    position: absolute; right: 12px; top: 56px; z-index: 12;
+    width: 396px; max-height: 76vh; overflow-y: auto;
+    padding: 14px; border-radius: 24px;
+    background: var(--glass-strong); backdrop-filter: blur(34px) saturate(165%);
+    border: 1px solid var(--rim-strong); box-shadow: var(--shadow-island);
+    opacity: 0; pointer-events: none; transform: translateY(-10px) scale(0.94);
+    transform-origin: top right;
+    transition: opacity 0.22s ease, transform 0.36s var(--spring);
+    display: flex; flex-direction: column; gap: 11px;
+  }
+  .sky-popover.open { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); }
+  .sky-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .sky-thumb {
+    position: relative; height: 58px; border-radius: 12px; overflow: hidden;
+    border: 1.5px solid var(--rim); background-size: cover; background-position: center;
+    background-color: #0b1326; cursor: pointer;
+    display: flex; align-items: flex-end; justify-content: space-between;
+    padding: 4px 6px; font-size: 10.2px; font-weight: 560; color: #fff;
+    text-shadow: 0 1px 6px rgba(0,0,0,.95);
+    transition: transform 0.3s var(--spring), border-color 0.2s ease;
+  }
+  .sky-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+  .sky-thumb::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,0.02) 30%, rgba(6,10,24,0.78) 100%);
+    pointer-events: none;
+  }
+  .sky-thumb > span { position: relative; z-index: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .live-badge {
+    position: absolute; top: 4px; right: 5px; z-index: 2;
+    font-size: 8.5px; font-weight: 700; padding: 1px 5px; border-radius: 999px;
+    background: rgba(16, 28, 56, 0.76); border: 1px solid rgba(164, 214, 255, 0.45); color: #b8e2ff;
+  }
+  .sky-thumb:hover { transform: scale(1.04); }
+  .sky-thumb.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--glass-active); }
+  .sky-upload-btn {
+    height: 58px; border-radius: 12px; border: 1.5px dashed var(--rim-strong);
+    background: var(--glass-hover); color: var(--ink-soft);
+    font-size: 10.5px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; cursor: pointer;
+  }
+  .sky-upload-btn:hover { background: var(--glass-active); color: var(--ink); }
+
+  .fx-section { padding-top: 9px; border-top: 1px solid var(--rim); display: flex; flex-direction: column; gap: 7px; }
+  .fx-chip-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+  .fx-chip {
+    height: 27px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid var(--rim); background: var(--glass-hover);
+    font-size: 11px; color: var(--ink-soft); display: inline-flex; align-items: center; gap: 4px;
+  }
+  .fx-chip.on { background: var(--glass-active); border-color: var(--rim-strong); color: var(--accent); font-weight: 600; }
+
+  .mini-pill-btn {
+    height: 26px; padding: 0 9px; border-radius: 999px;
+    border: 1px solid var(--rim); background: var(--glass-hover);
+    font-size: 11px; color: var(--ink-soft); display: inline-flex; align-items: center; gap: 4px;
+  }
+  .mini-pill-btn.on, .mini-pill-btn:hover { background: var(--glass-active); color: var(--ink); border-color: var(--rim-strong); }
+
+  /* =========================================================
+     6. Dialogue Stream
+     ========================================================= */
+  .chat-scroll {
+    width: 100%; max-width: 740px; flex: 1; overflow-y: auto;
+    padding: 16px 20px 28px; display: flex; flex-direction: column; gap: 18px;
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 5%, #000 94%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 5%, #000 94%, transparent 100%);
+  }
+  .msg-row { display: flex; align-items: flex-start; gap: 11px; animation: msgSpringIn 0.52s var(--spring) both; }
+  .msg-row.user { justify-content: flex-end; }
+  @keyframes msgSpringIn { 0% { opacity: 0; transform: translateY(18px) scale(0.95); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+
+  .msg-bubble-wrap { position: relative; max-width: 78%; display: flex; flex-direction: column; gap: 5px; }
+  .msg-speaker {
+    font-size: 11px; color: var(--ink-soft); padding: 2px 8px;
+    border-radius: 999px; background: var(--glass); backdrop-filter: blur(12px);
+    width: fit-content; border: 1px solid var(--rim); display: inline-flex; align-items: center; gap: 6px;
+  }
+  .msg-bubble {
+    padding: 13px 17px; font-size: var(--msg-font-size); line-height: 1.72; letter-spacing: 0.01em;
+    backdrop-filter: blur(22px) saturate(145%); -webkit-backdrop-filter: blur(22px) saturate(145%);
+    transition: transform 0.32s var(--spring), box-shadow 0.28s ease, background 0.35s ease; user-select: text;
+  }
+  .msg-row.ai .msg-bubble {
+    background: rgba(var(--bubble-ai-rgb), var(--bubble-alpha));
+    border: 1px solid var(--rim); border-radius: 7px 22px 22px 22px; box-shadow: var(--shadow-float); color: var(--ink);
+  }
+  .msg-row.user .msg-bubble {
+    background: var(--bubble-user); border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 22px 7px 22px 22px; box-shadow: 0 12px 28px rgba(48, 86, 196, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+    color: var(--bubble-user-ink);
+  }
+  .msg-bubble:hover { transform: translateY(-2px); }
+  .stage-dir { font-style: italic; color: var(--ink-muted); font-size: 0.94em; }
+
+  .msg-actions {
+    display: flex; align-items: center; gap: 6px; padding-left: 4px;
+    opacity: 0; transform: translateY(5px); transition: opacity 0.22s ease, transform 0.34s var(--spring);
+  }
+  .msg-row:hover .msg-actions { opacity: 1; transform: translateY(0); }
+  .micro-chip {
+    height: 24px; padding: 0 9px; border-radius: 999px;
+    border: 1px solid var(--rim); background: var(--glass-strong);
+    color: var(--ink-soft); font-size: 11px; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .micro-chip:hover { color: var(--ink); border-color: var(--rim-strong); }
+
+  .typing-dots { display: inline-flex; align-items: center; gap: 5px; padding: 4px 2px; }
+  .typing-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: dotHop 1.15s var(--spring) infinite; }
+  .typing-dots span:nth-child(2) { animation-delay: 0.14s; }
+  .typing-dots span:nth-child(3) { animation-delay: 0.28s; }
+  @keyframes dotHop { 0%, 70%, 100% { transform: translateY(0) scale(0.88); opacity: 0.45; } 35% { transform: translateY(-6px) scale(1.18); opacity: 1; } }
+
+  /* =========================================================
+     7. Compact 54px Floating Composer Capsule
+     ========================================================= */
+  .composer-anchor { position: relative; width: 100%; max-width: 680px; padding: 4px 12px 6px; z-index: 6; }
+  .quick-tray {
+    position: absolute; left: 16px; bottom: 72px; padding: 6px; border-radius: 18px;
+    background: var(--glass-strong); backdrop-filter: blur(28px) saturate(150%);
+    border: 1px solid var(--rim); box-shadow: var(--shadow-island);
+    display: flex; gap: 4px; opacity: 0; pointer-events: none;
+    transform: translateY(12px) scale(0.9); transform-origin: bottom left;
+    transition: opacity 0.24s ease, transform 0.38s var(--spring);
+  }
+  .quick-tray.open { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); }
+  .tray-pill {
+    height: 32px; padding: 0 11px; border-radius: 12px; border: none; background: transparent;
+    color: var(--ink-soft); font-size: 12px; display: flex; align-items: center; gap: 6px;
+  }
+  .tray-pill:hover { background: var(--glass-active); color: var(--ink); }
+
+  .composer-capsule {
+    position: relative; min-height: 54px; padding: 7px 8px 7px 10px; border-radius: 28px;
+    background: var(--glass-strong); backdrop-filter: blur(30px) saturate(160%);
+    border: 1px solid var(--rim); box-shadow: var(--shadow-island);
+    display: flex; align-items: center; gap: 8px;
+    transition: border-color 0.28s ease, box-shadow 0.32s ease, transform 0.36s var(--spring);
+  }
+  .composer-capsule:focus-within {
+    border-color: var(--rim-strong); transform: translateY(-2px);
+    box-shadow: 0 24px 58px rgba(34, 68, 168, 0.20), 0 0 0 3px var(--glass-active), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+  .plus-orb {
+    width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--rim);
+    background: var(--glass-hover); color: var(--ink-soft); display: grid; place-items: center; flex-shrink: 0;
+  }
+  .plus-orb svg { transition: transform 0.38s var(--spring); }
+  .plus-orb.open svg { transform: rotate(45deg); }
+  .composer-input {
+    flex: 1; border: none; outline: none; background: transparent;
+    color: var(--ink); font-size: 14px; line-height: 1.5; padding: 6px 4px; resize: none; max-height: 120px;
+  }
+  .composer-input::placeholder { color: var(--ink-muted); }
+  .send-orb {
+    width: 38px; height: 38px; border-radius: 50%; border: none;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: var(--accent-ink); display: grid; place-items: center; flex-shrink: 0;
+    box-shadow: 0 8px 20px rgba(76, 125, 240, 0.34);
+  }
+  .send-orb:hover { transform: translateY(-2px) scale(1.08); }
+  .send-orb:active { transform: scale(0.86); }
+
+  /* =========================================================
+     8. Living Smart Companion Pet (Real Multi-Frame Spritesheet + Context Dialogue!)
+     ========================================================= */
+  .desk-pet {
+    position: fixed; right: 24px; bottom: 84px; z-index: 9;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+    transition: opacity 0.32s ease, transform 0.42s var(--spring);
+  }
+  .desk-pet.hidden { opacity: 0; pointer-events: none; transform: scale(0.75) translateY(16px); }
+
+  .pet-bubble {
+    max-width: 248px; padding: 8px 13px; border-radius: 18px 18px 4px 18px;
+    background: var(--glass-strong); backdrop-filter: blur(24px) saturate(155%);
+    border: 1px solid var(--rim-strong); box-shadow: var(--shadow-float);
+    font-size: 12px; line-height: 1.5; color: var(--ink);
+    cursor: pointer; opacity: 0; transform: translateY(8px) scale(0.92);
+    transition: opacity 0.26s ease, transform 0.38s var(--spring);
+    pointer-events: none;
+  }
+  .pet-bubble.show { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+  .pet-bubble-hint { display: block; font-size: 10px; color: var(--accent); margin-top: 3px; opacity: 0.85; }
+
+  .pet-actions-ring {
+    display: flex; align-items: center; gap: 4px; padding: 3px 5px; border-radius: 999px;
+    background: var(--glass-strong); backdrop-filter: blur(20px);
+    border: 1px solid var(--rim); box-shadow: var(--shadow-float);
+    opacity: 0; transform: translateY(6px) scale(0.92); pointer-events: none;
+    transition: opacity 0.22s ease, transform 0.34s var(--spring);
+  }
+  .desk-pet:hover .pet-actions-ring { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+  .pet-mini-act {
+    height: 24px; padding: 0 8px; border-radius: 999px; border: none; background: transparent;
+    font-size: 10.8px; color: var(--ink-soft); display: inline-flex; align-items: center; gap: 3px; cursor: pointer;
+  }
+  .pet-mini-act:hover, .pet-mini-act.on { background: var(--glass-active); color: var(--ink); }
+
+  .pet-avatar-wrap {
+    width: 108px; height: 116px; display: grid; place-items: center;
+    cursor: grab; filter: drop-shadow(0 12px 20px rgba(10, 20, 48, 0.38));
+    transition: transform 0.34s var(--spring);
+    position: relative;
+  }
+  .pet-avatar-wrap:active { cursor: grabbing; }
+  .pet-avatar-wrap:hover { transform: scale(1.06) translateY(-3px); }
+  .pet-avatar-wrap canvas, .pet-avatar-wrap img, .pet-avatar-wrap svg {
+    width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+    image-rendering: auto;
+  }
+
+  /* =========================================================
+     9. Right Floating Context Island
+     ========================================================= */
+  .context-island {
+    width: 268px; height: 100%; border-radius: var(--radius-island);
+    padding: 16px 14px; display: flex; flex-direction: column; gap: 13px; flex-shrink: 0; overflow-y: auto;
+  }
+  .context-island.hidden { width: 0; padding: 0; margin-left: -14px; opacity: 0; border-width: 0; pointer-events: none; overflow: hidden; }
+  .mini-stage-card {
+    padding: 12px; border-radius: 18px; background: var(--glass-hover);
+    border: 1px solid var(--rim); display: flex; align-items: center; gap: 11px; cursor: pointer;
+  }
+  .mini-stage-card:hover { border-color: var(--rim-strong); }
+  .universe-preview {
+    position: relative; height: 88px; border-radius: 18px; overflow: hidden;
+    border: 1px solid var(--rim); background-image: url('../assets/starfall.png');
+    background-size: cover; background-position: center; padding: 11px 13px;
+    display: flex; flex-direction: column; justify-content: flex-end; cursor: pointer; color: #fff;
+  }
+  .universe-preview::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,16,36,0.12), rgba(8,16,36,0.68)); }
+  .universe-preview > * { position: relative; z-index: 1; }
+  .moment-item {
+    display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px; border-radius: 13px;
+    background: var(--glass-hover); font-size: 12px; line-height: 1.45; color: var(--ink-soft);
+  }
+  .moment-num { font-size: 10.5px; font-weight: 700; color: var(--accent); opacity: 0.85; margin-top: 2px; }
+
+  /* =========================================================
+     10. Modals: Studio / Permissions / Settings / Memory Universe
+     ========================================================= */
+  .overlay-backdrop {
+    position: fixed; inset: 0; z-index: 20;
+    background: rgba(6, 11, 24, 0.36); backdrop-filter: blur(14px);
+    display: grid; place-items: center; opacity: 0; pointer-events: none; transition: opacity 0.28s ease;
+  }
+  .overlay-backdrop.open { opacity: 1; pointer-events: auto; }
+
+  /* Studio Modal */
+  .studio-modal {
+    width: min(860px, 94vw); height: min(575px, 89vh); border-radius: 30px;
+    background: var(--modal-bg); backdrop-filter: blur(36px) saturate(160%);
+    border: 1px solid var(--rim-strong); box-shadow: 0 36px 96px rgba(4, 10, 28, 0.36);
+    padding: 24px 28px 20px; display: flex; flex-direction: column;
+    transform: translateY(22px) scale(0.94); transition: transform 0.48s var(--spring); overflow: hidden;
+  }
+  .overlay-backdrop.open .studio-modal { transform: translateY(0) scale(1); }
+  .studio-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .studio-eyebrow { font-size: 11px; color: var(--ink-muted); letter-spacing: 0.14em; display: flex; align-items: center; gap: 8px; }
+  .studio-eyebrow::before { content: ""; width: 18px; height: 1px; background: var(--ink-muted); }
+  .studio-title { margin-top: 4px; font-size: 26px; font-weight: 700; }
+  .studio-top-actions { display: flex; align-items: center; gap: 8px; }
+  .pill-toggle {
+    height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--rim-strong);
+    background: var(--glass-hover); font-size: 12px; color: var(--ink-soft); display: inline-flex; align-items: center; gap: 6px;
+  }
+  .pill-toggle.on { background: var(--glass-active); color: var(--accent); font-weight: 600; }
+
+  .studio-body { flex: 1; display: grid; grid-template-columns: 206px 1fr; gap: 22px; margin-top: 16px; min-height: 0; }
+  .studio-rail { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+  .studio-rail-title { font-size: 11px; color: var(--ink-muted); margin-bottom: 6px; padding: 0 10px; display: flex; justify-content: space-between; }
+  .studio-tab {
+    height: 40px; padding: 0 10px 0 12px; border-radius: 13px; background: transparent;
+    color: var(--ink-soft); display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; cursor: pointer; transition: transform 0.3s var(--spring), background 0.2s ease;
+  }
+  .studio-tab:hover { background: var(--glass-hover); color: var(--ink); transform: translateX(3px); }
+  .studio-tab.active { background: var(--glass-active); color: var(--ink); font-weight: 600; }
+  .studio-tab .idx { font-size: 10.5px; color: var(--ink-muted); margin-right: 9px; font-variant-numeric: tabular-nums; }
+  .pose-bind-btn { width: 24px; height: 24px; border-radius: 8px; border: 1px solid transparent; background: transparent; display: grid; place-items: center; font-size: 13px; color: var(--ink-muted); }
+  .pose-bind-btn:hover { background: var(--glass-strong); border-color: var(--rim-strong); color: var(--accent); }
+
+  .studio-right { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .studio-stage {
+    position: relative; flex: 1; min-height: 230px; border-radius: 24px;
+    background: radial-gradient(circle at 50% 44%, var(--glass-active), transparent 68%);
+    border: 1.5px dashed var(--rim); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; overflow: hidden;
+  }
+  .studio-stage.dragover { border-color: var(--accent); background: radial-gradient(circle at 50% 44%, var(--glass-active), rgba(100,160,255,0.14)); }
+  .stage-speech {
+    position: absolute; top: 14px; padding: 6px 14px; border-radius: 999px;
+    background: var(--glass-strong); border: 1px solid var(--rim-strong); box-shadow: var(--shadow-float);
+    font-size: 12px; color: var(--ink); opacity: 0; transform: translateY(8px) scale(0.92);
+    transition: opacity 0.24s ease, transform 0.36s var(--spring); pointer-events: none;
+  }
+  .stage-speech.show { opacity: 1; transform: translateY(0) scale(1); }
+
+  .hero-companion-orb {
+    position: relative; width: 196px; height: 208px; display: grid; place-items: center;
+    cursor: grab; filter: drop-shadow(0 18px 26px rgba(18, 36, 92, 0.28));
+    transition: transform 0.44s var(--spring);
+  }
+  .hero-companion-orb:active { cursor: grabbing; }
+  .hero-companion-orb canvas, .hero-companion-orb img, .hero-companion-orb svg {
+    width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+  }
+  /* Procedural poses for single imported static images */
+  .hero-companion-orb.static-pose-greeting { animation: poseGreeting 2.1s ease-in-out infinite; }
+  .hero-companion-orb.static-pose-drag     { animation: poseDragSway 2.4s ease-in-out infinite; }
+  .hero-companion-orb.static-pose-idle     { animation: poseBreath 3.6s ease-in-out infinite; }
+  .hero-companion-orb.static-pose-notify   { animation: poseNotifyHop 1.5s var(--spring) infinite; }
+  .hero-companion-orb.static-pose-working  { animation: poseWorkingNod 1.9s ease-in-out infinite; }
+  @keyframes poseGreeting { 0%,100%{transform:translateY(0) rotate(0deg);} 25%{transform:translateY(-14px) rotate(-5deg) scale(0.96,1.06);} 55%{transform:translateY(2px) rotate(4deg) scale(1.05,0.95);} }
+  @keyframes poseDragSway { 0%,100%{transform:translateX(0) rotate(0deg);} 30%{transform:translateX(-14px) rotate(-8deg);} 70%{transform:translateX(14px) rotate(8deg);} }
+  @keyframes poseBreath   { 0%,100%{transform:translateY(0) scale(1,1);} 50%{transform:translateY(-7px) scale(1.025,0.985);} }
+  @keyframes poseNotifyHop{ 0%,60%,100%{transform:translateY(0);} 18%{transform:translateY(-16px) rotate(-5deg);} 36%{transform:translateY(-10px) rotate(4deg);} }
+  @keyframes poseWorkingNod{ 0%,100%{transform:translateY(0);} 40%{transform:translateY(4px) rotate(-3deg);} 70%{transform:translateY(-5px) rotate(2.5deg);} }
+
+  .stage-shadow { width: 132px; height: 14px; border-radius: 50%; background: radial-gradient(ellipse at center, rgba(24,38,82,0.24), transparent 72%); }
+  .stage-caption { font-size: 11.8px; color: var(--ink-muted); display: flex; align-items: center; gap: 6px; }
+  .stage-caption::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+  .spark { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); pointer-events: none; animation: sparkPop 0.65s var(--ease-smooth) forwards; }
+  @keyframes sparkPop { 0% { opacity: 1; transform: translate(0,0) scale(1); } 100% { opacity: 0; transform: translate(var(--dx),var(--dy)) scale(0.1); } }
+
+  .figure-dock {
+    padding: 9px 12px; border-radius: 18px; background: var(--glass-hover);
+    border: 1px solid var(--rim); display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .preset-strip { display: flex; align-items: center; gap: 7px; overflow-x: auto; padding: 2px; }
+  .preset-card {
+    width: 46px; height: 46px; border-radius: 14px; border: 1.5px solid var(--rim);
+    background: var(--glass-strong); display: grid; place-items: center; cursor: pointer; overflow: hidden; flex-shrink: 0;
+    transition: transform 0.34s var(--spring), border-color 0.2s ease;
+  }
+  .preset-card:hover { transform: translateY(-3px) scale(1.07); }
+  .preset-card.active { border-color: var(--accent); box-shadow: 0 0 0 2.5px var(--glass-active); }
+  .preset-card img, .preset-card svg { width: 38px; height: 38px; object-fit: contain; }
+  .import-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+  .import-btn {
+    height: 36px; padding: 0 13px; border-radius: 13px; border: 1px solid var(--rim-strong);
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: var(--accent-ink); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .import-ghost { height: 36px; padding: 0 11px; border-radius: 13px; border: 1px solid var(--rim); background: var(--glass-strong); color: var(--ink-soft); font-size: 12px; }
+  .format-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 10.5px; }
+  .fmt-tag { padding: 2px 8px; border-radius: 999px; background: var(--glass-hover); border: 1px solid var(--rim); color: var(--ink-soft); }
+  .fmt-tag.highlight { background: var(--glass-active); border-color: var(--rim-strong); color: var(--accent); font-weight: 600; }
+
+  /* Full Spatial Settings & Permissions Modals */
+  .settings-modal {
+    width: min(940px, 94vw); height: min(620px, 88vh); border-radius: 30px;
+    background: var(--modal-bg); backdrop-filter: blur(38px) saturate(165%);
+    border: 1px solid var(--rim-strong); box-shadow: 0 36px 96px rgba(4, 10, 28, 0.38);
+    display: flex; flex-direction: column; overflow: hidden;
+    transform: translateY(20px) scale(0.94); transition: transform 0.46s var(--spring);
+  }
+  .overlay-backdrop.open .settings-modal { transform: translateY(0) scale(1); }
+  .settings-head { padding: 18px 24px 14px; border-bottom: 1px solid var(--rim); display: flex; align-items: center; justify-content: space-between; }
+  .settings-body { flex: 1; display: grid; grid-template-columns: 214px 1fr; min-height: 0; }
+  .settings-nav { padding: 14px 12px; border-right: 1px solid var(--rim); display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+  .set-tab {
+    height: 40px; padding: 0 12px; border-radius: 13px; border: 1px solid transparent; background: transparent;
+    color: var(--ink-soft); font-size: 12.6px; display: flex; align-items: center; gap: 9px; text-align: left; cursor: pointer;
+    transition: transform 0.28s var(--spring), background 0.2s ease;
+  }
+  .set-tab:hover { background: var(--glass-hover); color: var(--ink); transform: translateX(3px); }
+  .set-tab.active { background: var(--glass-active); border-color: var(--rim-strong); color: var(--ink); font-weight: 600; }
+  .set-tab .idx { font-size: 10.5px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .settings-content { padding: 18px 24px 22px; overflow-y: auto; display: flex; flex-direction: column; gap: 13px; }
+  .set-pane { display: none; flex-direction: column; gap: 13px; }
+  .set-pane.active { display: flex; animation: msgSpringIn 0.32s var(--spring) both; }
+  .set-card { padding: 14px 16px; border-radius: 18px; background: var(--glass-hover); border: 1px solid var(--rim); display: flex; flex-direction: column; gap: 11px; }
+  .set-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .set-row-title { font-size: 13.4px; font-weight: 600; }
+  .set-row-desc { font-size: 11.6px; color: var(--ink-muted); margin-top: 2px; line-height: 1.45; }
+  .switch {
+    position: relative; width: 42px; height: 24px; border-radius: 999px;
+    background: var(--glass-hover); border: 1px solid var(--rim-strong); cursor: pointer; flex-shrink: 0; transition: background 0.25s ease;
+  }
+  .switch::after {
+    content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px;
+    border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.22); transition: transform 0.34s var(--spring);
+  }
+  .switch.on { background: var(--accent); border-color: transparent; }
+  .switch.on::after { transform: translateX(18px); }
+  .seg-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg-btn {
+    height: 29px; padding: 0 11px; border-radius: 10px;
+    border: 1px solid var(--rim); background: var(--glass-strong); color: var(--ink-soft); font-size: 11.8px; cursor: pointer;
+  }
+  .seg-btn.active { background: var(--glass-active); border-color: var(--rim-strong); color: var(--accent); font-weight: 600; }
+  .set-input { width: 100%; height: 35px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--rim); background: var(--glass-strong); color: var(--ink); font-size: 12.5px; outline: none; }
+  .slider-row { display: flex; flex-direction: column; gap: 6px; font-size: 12.2px; color: var(--ink-soft); }
+  .slider-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+  .set-palette-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .set-pal-card {
+    padding: 9px 7px; border-radius: 14px; border: 1.5px solid var(--rim); background: var(--glass-strong);
+    display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11.2px; cursor: pointer;
+  }
+  .set-pal-card.active { border-color: var(--accent); background: var(--glass-active); font-weight: 600; }
+  .settings-foot { padding: 11px 24px; border-top: 1px solid var(--rim); display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--ink-muted); }
+
+  /* Dedicated Partner Permissions Sheet */
+  .perm-modal {
+    width: min(560px, 93vw); border-radius: 28px; background: var(--modal-bg);
+    backdrop-filter: blur(36px); border: 1px solid var(--rim-strong);
+    box-shadow: 0 36px 96px rgba(4, 10, 28, 0.38); padding: 22px 24px;
+    display: flex; flex-direction: column; gap: 14px;
+    transform: translateY(18px) scale(0.95); transition: transform 0.44s var(--spring);
+  }
+  .overlay-backdrop.open .perm-modal { transform: translateY(0) scale(1); }
+
+  /* AAA Celestial Memory Universe Modal */
+  .universe-modal {
+    width: min(1040px, 95vw); height: min(640px, 89vh); border-radius: 30px; background: #060b1c;
+    border: 1px solid rgba(182, 218, 255, 0.28);
+    box-shadow: 0 38px 110px rgba(2, 6, 22, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    position: relative; overflow: hidden; transform: scale(0.93); transition: transform 0.48s var(--spring);
+  }
+  .overlay-backdrop.open .universe-modal { transform: scale(1); }
+  .universe-space-bg { position: absolute; inset: -16px; background-image: url('../assets/deep-space.png'); background-size: cover; background-position: center; opacity: 0.42; pointer-events: none; }
+  .universe-space-veil { position: absolute; inset: 0; background: radial-gradient(circle at 46% 52%, rgba(28,54,118,0.24) 0%, rgba(7,13,30,0.62) 60%, rgba(4,8,20,0.86) 100%); pointer-events: none; }
+  #universeCanvas { position: relative; z-index: 2; width: 100%; height: 100%; display: block; cursor: grab; }
+  .universe-hud { position: absolute; left: 22px; top: 18px; right: 22px; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 12px; pointer-events: none; color: #eef5ff; }
+  .universe-hud > * { pointer-events: auto; }
+  .u-filter-bar { display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(12,21,44,0.68); backdrop-filter: blur(22px); border: 1px solid rgba(186,218,255,0.18); }
+  .u-filter-pill { height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: rgba(218,232,255,0.74); font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .u-filter-pill.active { background: rgba(126,192,255,0.22); border-color: rgba(164,214,255,0.42); color: #fff; font-weight: 600; }
+  .u-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .u-birth-btn { height: 32px; padding: 0 13px; border-radius: 999px; border: 1px solid rgba(164,214,255,0.36); background: linear-gradient(135deg, rgba(84,146,248,0.42), rgba(166,134,255,0.36)); color: #f4f8ff; font-size: 12px; font-weight: 560; display: inline-flex; align-items: center; gap: 6px; }
+  .universe-detail-card {
+    position: absolute; right: 20px; top: 76px; bottom: 20px; width: 286px; z-index: 4; border-radius: 24px; padding: 18px;
+    background: rgba(12, 20, 42, 0.78); backdrop-filter: blur(28px); border: 1px solid rgba(184, 218, 255, 0.24);
+    color: #eef4ff; display: flex; flex-direction: column; gap: 13px;
+    transform: translateX(320px); opacity: 0; pointer-events: none; transition: transform 0.46s var(--spring), opacity 0.28s ease;
+  }
+  .universe-detail-card.open { transform: translateX(0); opacity: 1; pointer-events: auto; }
+  .u-cat-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18); width: fit-content; }
+  .u-meta-box { padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); font-size: 12px; line-height: 1.55; color: rgba(214,228,255,0.82); }
+  .u-action-row { margin-top: auto; display: flex; gap: 8px; }
+  .u-action-btn { flex: 1; height: 34px; border-radius: 12px; border: 1px solid rgba(188,220,255,0.22); background: rgba(255,255,255,0.08); color: #eef5ff; font-size: 12px; }
+  .universe-tip { position: absolute; left: 22px; bottom: 18px; z-index: 4; padding: 8px 14px; border-radius: 999px; background: rgba(12,21,44,0.72); border: 1px solid rgba(188,220,255,0.22); color: rgba(226,238,255,0.88); font-size: 12px; }
+
+  .proto-toast {
+    position: fixed; left: 50%; top: 72px; transform: translateX(-50%) translateY(-16px) scale(0.92);
+    padding: 7px 15px; border-radius: 999px; background: var(--glass-strong); backdrop-filter: blur(22px);
+    border: 1px solid var(--rim-strong); box-shadow: var(--shadow-float);
+    font-size: 12px; color: var(--ink); opacity: 0; pointer-events: none; z-index: 30;
+    transition: opacity 0.24s ease, transform 0.38s var(--spring);
+  }
+  .proto-toast.show { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-thumb { background: var(--rim); border-radius: 999px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body data-palette="starlight">
+<script>
+  (function() {
+    var p = new URLSearchParams(location.search).get('palette');
+    if (p && ['starlight','daylight','warm','sakura','obsidian'].indexOf(p) !== -1) {
+      document.body.setAttribute('data-palette', p);
+    }
+  })();
+</script>
+
+  <!-- Hidden file inputs -->
+  <input type="file" id="figureFileInput" accept="image/png,image/webp,image/gif,image/jpeg,image/svg+xml,video/webm,video/mp4" hidden />
+  <input type="file" id="poseFileInput" accept="image/png,image/webp,image/gif,image/jpeg,image/svg+xml,video/webm" hidden />
+  <input type="file" id="skyFileInput" accept="image/png,image/webp,image/jpeg,video/mp4,video/webm" hidden />
+
+  <!-- 1. Living Full-Bleed Wallpaper + Built-in FX Canvas -->
+  <div class="stage-bg">
+    <div class="starfall-img auto-kenburns" id="starfallImg"></div>
+    <video class="stage-video" id="bgVideo" autoplay loop muted playsinline></video>
+    <div class="aurora-orb a"></div>
+    <div class="aurora-orb b"></div>
+    <div class="light-sweep" id="lightSweep"></div>
+    <div class="starfall-veil" id="starfallVeil"></div>
+  </div>
+  <canvas id="fxCanvas"></canvas>
+
+  <!-- 2. Floating Spatial Desktop Layout -->
+  <div class="app-shell">
+
+    <!-- Enriched Left Floating Companion Island -->
+    <aside class="glass-island spotlight-surface nav-island" id="navIsland">
+      <div class="brand-row">
+        <div class="brand-mark" id="brandHome" title="星澜 · Astralis（星河起微澜）">
+          <div class="brand-orb">
+            <img src="icons/icon_g1_balanced_256.png" alt="星澜 G1" style="width:100%;height:100%;object-fit:cover;display:block;">
+          </div>
+          <div class="hide-when-collapsed">
+            <div class="brand-title" id="brandTitleText">星澜</div>
+            <div class="brand-sub" id="brandSubText">ASTRALIS</div>
+          </div>
+        </div>
+        <div class="brand-tools">
+          <button class="icon-btn bouncy hide-when-collapsed" id="toggleSearchBtn" title="搜索伙伴与对话">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/>
+            </svg>
+          </button>
+          <button class="icon-btn bouncy hide-when-collapsed" id="addPartnerBtn" title="新建星辰伙伴">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/>
+              <line x1="20" y1="8" x2="20" y2="14"/><line x1="17" y1="11" x2="23" y2="11"/>
+            </svg>
+          </button>
+          <button class="icon-btn bouncy" id="toggleRailBtn" title="收起/展开悬浮栏">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <rect x="3" y="4" width="18" height="16" rx="4"/><line x1="9" y1="4" x2="9" y2="20"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-search hide-when-collapsed" id="sidebarSearch">
+        <span style="font-size:11px;opacity:.6;">🔍</span>
+        <input type="text" id="sidebarSearchInput" placeholder="搜索伙伴或对话关键词…" />
+      </div>
+
+      <div class="nav-seg hide-when-collapsed" id="navSeg">
+        <button class="nav-seg-btn active" data-view="partners">伙伴</button>
+        <button class="nav-seg-btn" data-view="recent">最近动态</button>
+      </div>
+
+      <div class="section-label hide-when-collapsed">
+        <span><span class="num">01</span>伙伴</span>
+        <span style="opacity:.7">4 位在线</span>
+      </div>
+
+      <div class="partner-list" id="partnerList">
+        <div class="active-slider" id="activeSlider"></div>
+      </div>
+
+      <div class="hairline hide-when-collapsed"></div>
+
+      <div class="section-label hide-when-collapsed">
+        <span><span class="num">02</span>近期对话</span>
+        <button class="icon-btn bouncy" id="newChatBtn" style="width:24px;height:24px;border-radius:8px;" title="新开对话">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="session-list hide-when-collapsed" id="sessionList"></div>
+
+      <!-- Rich Footer: Explicit Permission Management Pill + Quick 3-Button Bar -->
+      <div class="nav-footer">
+        <div class="perm-dock-card bouncy" id="sidebarPermCard" title="点击管理当前伙伴权限与电脑能力">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <span style="font-size:14px;">🛡️</span>
+            <div class="hide-when-collapsed" style="min-width:0;">
+              <div style="font-size:11.8px;font-weight:600;white-space:nowrap;" id="sidebarPermTitle">伙伴权限 · 仅聊天</div>
+              <div style="font-size:10px;color:var(--ink-muted);" id="sidebarPermSub">总开关已关 · 点此管理</div>
+            </div>
+          </div>
+          <span class="hide-when-collapsed" style="font-size:11px;color:var(--accent);">管理 ›</span>
+        </div>
+
+        <div class="footer-quick-row">
+          <button class="footer-chip-btn bouncy" id="openStudioFooter" title="角色展示室">
+            <span>✦</span><span class="hide-when-collapsed">展示室</span>
+          </button>
+          <button class="footer-chip-btn bouncy" id="privacyToggleBtn" title="隐私模式（模糊侧栏与会话标题）">
+            <span>🔒</span><span class="hide-when-collapsed">隐私</span>
+          </button>
+          <button class="footer-chip-btn bouncy" id="openSettingsBtn" title="完整系统设置">
+            <span>⚙</span><span class="hide-when-collapsed">设置</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Open-Sky Stage -->
+    <main class="center-stage">
+
+      <!-- Floating Top Twin Capsules -->
+      <div class="top-capsules">
+        <div class="floating-capsule partner-capsule bouncy" id="partnerCapsule" title="点击打开角色展示室 · 支持动作切换与自由导入">
+          <div class="avatar-orb" id="headerAvatar" style="width:32px;height:32px;"></div>
+          <div>
+            <div class="capsule-name" id="headerName">芙宁娜</div>
+            <div class="capsule-model">
+              <span id="headerModel">DeepSeek · flash</span>
+              <span style="opacity:.6">⌄</span>
+            </div>
+          </div>
+          <span class="capsule-badge" id="headerMood">灵动舞台</span>
+        </div>
+
+        <div class="floating-capsule toolbar-capsule">
+          <button class="universe-pill bouncy" id="openUniverseBtn">
+            <span class="orbit-spin">✦</span>
+            <span>记忆宇宙</span>
+            <span style="opacity:.62;font-variant-numeric:tabular-nums;">9</span>
+          </button>
+
+          <div class="pearl-strip" id="pearlStrip" title="五色主题切换（全色系保留动态壁纸）">
+            <span class="pearl active" data-p="starlight" title="星夜流光"></span>
+            <span class="pearl" data-p="daylight" title="晨光素白"></span>
+            <span class="pearl" data-p="warm" title="暖雾拿铁"></span>
+            <span class="pearl" data-p="sakura" title="樱雾琉璃"></span>
+            <span class="pearl" data-p="obsidian" title="暗曜极简"></span>
+          </div>
+
+          <button class="icon-btn bouncy" id="toggleSkyPickerBtn" title="全部 11 套壁纸 + 内置氛围特效">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.5"/>
+              <path d="M21 15l-4.5-4.5L9 18"/>
+            </svg>
+          </button>
+
+          <button class="icon-btn bouncy" id="openPermTopBtn" title="伙伴权限与电脑能力">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+          </button>
+
+          <button class="icon-btn bouncy" id="toggleContextBtn" title="展开/收起右侧悬浮档案卡">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <rect x="3" y="4" width="18" height="16" rx="4"/><line x1="15" y1="4" x2="15" y2="20"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Full 11-Wallpaper Library (100% Project-Local) + Auto-Animate + 6 Built-In FX Popover -->
+      <div class="sky-popover" id="skyPopover">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:600;">
+          <span>壁纸画布库（11 套已全部本地打包）</span>
+          <span style="font-size:10px;color:var(--accent);">零外链 · 可随 ZIP 导出</span>
+        </div>
+
+        <div class="sky-grid" id="skyGrid"></div>
+
+        <!-- Static Wallpaper Auto-Animate Option -->
+        <div class="fx-section">
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;">
+            <span style="font-weight:600;">静态图自动生成动态（可选项）</span>
+            <button class="mini-pill-btn on bouncy" id="quickAutoAnimBtn">✨ 自动动态：开</button>
+          </div>
+          <div class="fx-chip-grid" id="autoAnimModes">
+            <button class="fx-chip on bouncy" data-anim="kenburns">微风呼吸推拉</button>
+            <button class="fx-chip bouncy" data-anim="parallax">3D 视差景深</button>
+            <button class="fx-chip bouncy" data-anim="light">晨昏光影流转</button>
+          </div>
+        </div>
+
+        <!-- 6 Built-in Ambient FX Multi-Select -->
+        <div class="fx-section">
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;">
+            <span style="font-weight:600;">内置氛围特效（可自由多选叠加）</span>
+            <button class="mini-pill-btn bouncy" id="clearAllFxBtn">全部关闭</button>
+          </div>
+          <div class="fx-chip-grid" id="fxChips">
+            <button class="fx-chip on bouncy" data-fx="meteors">🌠 流星雨</button>
+            <button class="fx-chip on bouncy" data-fx="sparkles">✨ 星光闪闪</button>
+            <button class="fx-chip bouncy" data-fx="sakura">🌸 落樱花瓣</button>
+            <button class="fx-chip bouncy" data-fx="snow">❄️ 轻雪飘落</button>
+            <button class="fx-chip bouncy" data-fx="fireflies">🔥 暖光萤火</button>
+            <button class="fx-chip bouncy" data-fx="rain">🌧️ 细雨微光</button>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;padding-top:8px;border-top:1px solid var(--rim);">
+          <div style="display:flex;gap:5px;">
+            <button class="mini-pill-btn on bouncy" id="quickVideoPlayBtn">▶ 播放中</button>
+            <button class="mini-pill-btn bouncy" id="quickVideoMuteBtn">🔇 静音</button>
+          </div>
+          <button class="mini-pill-btn bouncy" id="openWallpaperSettingsBtn">完整壁纸设置 ↗</button>
+        </div>
+      </div>
+
+      <!-- Dialogue Stream -->
+      <section class="chat-scroll" id="chatScroll"></section>
+
+      <!-- Compact 54px Floating Composer Capsule -->
+      <div class="composer-anchor">
+        <div class="quick-tray" id="quickTray">
+          <button class="tray-pill bouncy" data-action="studio">✨ 换角色动作</button>
+          <button class="tray-pill bouncy" data-action="perm">🛡️ 伙伴权限</button>
+          <button class="tray-pill bouncy" data-action="petSpeak">💬 让小人搭话</button>
+          <button class="tray-pill bouncy" data-action="pet">🧸 显隐小人</button>
+        </div>
+
+        <div class="composer-capsule spotlight-surface">
+          <button class="plus-orb bouncy" id="plusBtn" title="更多工具">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+          </button>
+          <textarea
+            class="composer-input"
+            id="composerInput"
+            rows="1"
+            placeholder="和芙宁娜聊聊今晚的星光…（Enter 发送，右下角小人会实时回应你）"
+          ></textarea>
+          <button class="send-orb bouncy" id="sendBtn" title="发送">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right On-Demand Floating Context Island -->
+    <aside class="glass-island spotlight-surface context-island hidden" id="contextIsland">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <span class="section-label" style="padding:0;"><span class="num">03</span>伙伴档案</span>
+        <button class="icon-btn bouncy" id="closeContextBtn" style="width:26px;height:26px;">✕</button>
+      </div>
+
+      <div class="mini-stage-card bouncy" id="miniStageTrigger" title="点击打开伙伴档案与人设编辑">
+        <div class="avatar-orb" id="ctxAvatar" style="width:46px;height:46px;"></div>
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:14px;font-weight:650;" id="ctxName">芙宁娜</span>
+            <span style="font-size:10.5px;color:var(--accent);">编辑档案 ›</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--ink-muted);margin-top:2px;" id="ctxDesc">灵动活泼的枫丹舞台伙伴</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label" style="padding:0 2px 7px;"><span class="num">04</span>记忆宇宙</div>
+        <div class="universe-preview bouncy" id="ctxUniverseCard">
+          <div style="font-size:14px;font-weight:650;">9 颗星辰记忆</div>
+          <div style="font-size:11px;opacity:.82;">点击展开 3D 沉浸星图 ↗</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label" style="padding:0 2px 7px;"><span class="num">05</span>重要时刻</div>
+        <div style="display:flex;flex-direction:column;gap:6px;" id="ctxMoments"></div>
+      </div>
+
+      <div style="margin-top:auto;padding-top:8px;display:flex;flex-direction:column;gap:7px;">
+        <div class="section-label" style="padding:0 2px;"><span class="num">06</span>能力与权限</div>
+        <div class="moment-item" style="justify-content:space-between;align-items:center;">
+          <span id="ctxPermText">仅聊天 · 总开关已关</span>
+          <span style="color:var(--accent);font-weight:600;font-size:11px;">安全隔离</span>
+        </div>
+        <button class="mini-pill-btn on bouncy" id="ctxOpenPermBtn" style="height:32px;justify-content:center;width:100%;">🛡️ 查看与配置伙伴权限</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 3. Smart Context-Aware Animated Chibi Companion Pet -->
+  <div class="desk-pet" id="deskPet">
+    <div class="pet-bubble show" id="petBubble" title="点击把这句话接进主聊天流">
+      <span id="petBubbleText">哼哼～换上新星空和礼帽的我，是不是比以前灵动一百倍！</span>
+      <span class="pet-bubble-hint">点击冒泡继续聊 ↗</span>
+    </div>
+    <div class="pet-actions-ring">
+      <button class="pet-mini-act bouncy" id="petChatNowBtn" title="根据当前人设与聊天记录生成一句搭话">💬 随口聊聊</button>
+      <button class="pet-mini-act on bouncy" id="petAutoChatBtn" title="开启后小人会定期感知聊天与壁纸自动冒泡">💭 自动冒泡</button>
+      <button class="pet-mini-act bouncy" id="petPatBtn" title="贴贴互动">✨ 贴贴</button>
+      <button class="pet-mini-act bouncy" id="petStudioBtn" title="打开角色展示室">🎭</button>
+    </div>
+    <div class="pet-avatar-wrap" id="petAvatarWrap" title="点击贴贴 · 拖拽会跟着你奔跑 · 双击打开展示室"></div>
+  </div>
+
+  <!-- 4. Character Studio Modal (Real Multi-Frame Spritesheets + Auto-Cutout Import) -->
+  <div class="overlay-backdrop" id="studioOverlay">
+    <div class="studio-modal">
+      <div class="studio-header">
+        <div>
+          <div class="studio-eyebrow">角色展示室 · 多帧小人与自定义工坊</div>
+          <div class="studio-title" id="studioTitle">芙宁娜</div>
+        </div>
+        <div class="studio-top-actions">
+          <button class="pill-toggle on bouncy" id="autoCutoutToggle"><span>✂</span><span>自动抠底：开</span></button>
+          <button class="pill-toggle on bouncy" id="togglePetModeBtn"><span>✦</span><span>常驻小人：开</span></button>
+          <button class="icon-btn bouncy" id="closeStudioBtn" style="width:34px;height:34px;">✕</button>
+        </div>
+      </div>
+
+      <div class="studio-body">
+        <div class="studio-rail">
+          <div class="studio-rail-title"><span>60fps 丝滑物理动作</span><span style="opacity:.75;">+ 绑定图</span></div>
+          <div class="studio-tab active" data-pose="greeting"><span><span class="idx">01</span>轻快问候</span><button class="pose-bind-btn" data-bind="greeting" title="绑定自定义图">+</button></div>
+          <div class="studio-tab" data-pose="drag"><span><span class="idx">02</span>轻步 / 拖拽</span><button class="pose-bind-btn" data-bind="drag" title="绑定自定义图">+</button></div>
+          <div class="studio-tab" data-pose="idle"><span><span class="idx">03</span>丝滑呼吸</span><button class="pose-bind-btn" data-bind="idle" title="绑定自定义图">+</button></div>
+          <div class="studio-tab" data-pose="notify"><span><span class="idx">04</span>弹性跳跃</span><button class="pose-bind-btn" data-bind="notify" title="绑定自定义图">+</button></div>
+          <div class="studio-tab" data-pose="working"><span><span class="idx">05</span>专注思考</span><button class="pose-bind-btn" data-bind="working" title="绑定自定义图">+</button></div>
+        </div>
+
+        <div class="studio-right">
+          <div class="studio-stage" id="studioStage">
+            <div class="stage-speech" id="stageSpeech">被你戳到啦，再来一次！✨</div>
+            <div class="hero-companion-orb" id="heroOrb" title="移动鼠标看目光跟随 · 点击弹性跳跃 · 拖拽软体摇摆"></div>
+            <div class="stage-shadow"></div>
+            <div class="stage-caption" id="studioCaption">60fps 软体网格 + 弹簧物理实时驱动（零卡顿 · 移动鼠标会温柔望向你）</div>
+          </div>
+
+          <div class="figure-dock">
+            <div class="preset-strip" id="presetStrip"></div>
+            <div class="import-actions">
+              <button class="import-ghost bouncy" id="resetFigureBtn">恢复丝滑小人</button>
+              <button class="import-btn bouncy" id="importFigureBtn">
+                <span>↑ 导入图片自动丝滑驱动</span>
+              </button>
+            </div>
+          </div>
+          <div class="format-strip">
+            <span class="fmt-tag highlight">✦ 60fps 软体网格变形（告别像素卡顿）</span>
+            <span class="fmt-tag">高清无锯齿 Q 版小人 + 14 张光滑表情包</span>
+            <span class="fmt-tag">单图自动抠底+全套动作</span>
+            <span class="fmt-tag">Live2D · Spine · VRM</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Dedicated Partner Permissions & Capabilities Modal -->
+  <div class="overlay-backdrop" id="permOverlay">
+    <div class="perm-modal">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <div>
+          <div class="studio-eyebrow">安全边界与权限控制</div>
+          <div style="font-size:20px;font-weight:700;margin-top:2px;" id="permModalTitle">芙宁娜 · 能力与权限</div>
+        </div>
+        <button class="icon-btn bouncy" id="closePermBtn" style="width:32px;height:32px;">✕</button>
+      </div>
+
+      <div class="set-card">
+        <div class="set-row">
+          <div>
+            <div class="set-row-title">电脑协同总开关（全局熔断）</div>
+            <div class="set-row-desc">关闭时任何伙伴均无法读写本地文件或调用系统命令。</div>
+          </div>
+          <div class="switch" id="permMasterSwitch"></div>
+        </div>
+        <div class="set-row">
+          <div>
+            <div class="set-row-title">当前伙伴权限档位</div>
+            <div class="set-row-desc">独立控制该伙伴的能力范围，互不影响。</div>
+          </div>
+          <div class="seg-group" id="permLevelGroup">
+            <button class="seg-btn active" data-lvl="仅聊天">仅聊天</button>
+            <button class="seg-btn" data-lvl="只读查看">只读查看</button>
+            <button class="seg-btn" data-lvl="完整协同">完整协同</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <div class="set-row">
+          <div>
+            <div class="set-row-title">本地工作区文件读取</div>
+            <div class="set-row-desc">仅允许读取你明确授权的文件夹，自动过滤敏感路径与凭据。</div>
+          </div>
+          <div class="switch" id="permFileSwitch" onclick="this.classList.toggle('on');syncPermDisplay()"></div>
+        </div>
+        <div class="set-row">
+          <div>
+            <div class="set-row-title">主动定时提醒与日程创建</div>
+            <div class="set-row-desc">允许伙伴根据约定在聊天里向你确认创建待办提醒。</div>
+          </div>
+          <div class="switch on" id="permReminderSwitch" onclick="this.classList.toggle('on');syncPermDisplay()"></div>
+        </div>
+        <div class="set-row">
+          <div>
+            <div class="set-row-title">系统命令执行（高危需每次弹窗确认）</div>
+            <div class="set-row-desc">默认关闭；开启后仍须逐条预览影响并由你手动点击批准。</div>
+          </div>
+          <div class="switch" id="permCmdSwitch" onclick="this.classList.toggle('on');syncPermDisplay()"></div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--ink-muted);">
+        <span>所有权限更改即时生效并持久化至本地 SQLite</span>
+        <button class="mini-pill-btn on bouncy" id="donePermBtn" style="height:32px;padding:0 16px;">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5B. Partner Profile & Persona Editor Modal (Fixes 03 伙伴档案 click!) -->
+  <div class="overlay-backdrop" id="profileOverlay">
+    <div class="perm-modal" style="width:min(620px,93vw);">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+        <div>
+          <div class="studio-eyebrow">伙伴档案 · 资料与人设定制</div>
+          <div style="font-size:20px;font-weight:700;margin-top:2px;" id="profModalTitle">芙宁娜 · 伙伴档案</div>
+        </div>
+        <button class="icon-btn bouncy" id="closeProfileBtn" style="width:32px;height:32px;">✕</button>
+      </div>
+
+      <div class="set-card">
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div class="avatar-orb" id="profAvatarPreview" style="width:62px;height:62px;border:2px solid var(--rim-strong);"></div>
+          <div style="flex:1;display:flex;flex-direction:column;gap:7px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input class="set-input" id="profNameInput" placeholder="伙伴昵称" />
+              <input class="set-input" id="profMoodInput" placeholder="氛围标签（如：灵动舞台）" />
+            </div>
+            <input class="set-input" id="profDescInput" placeholder="一句话简介" />
+          </div>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <div class="set-row-title">人设与对话语态设定（小人冒泡与对话会同步遵循）</div>
+        <textarea id="profPersonaInput" rows="3" class="set-input" style="height:auto;padding:10px 12px;resize:vertical;line-height:1.55;"></textarea>
+        <div class="set-row">
+          <span style="font-size:12px;color:var(--ink-soft);">偏好模型</span>
+          <div class="seg-group" id="profModelGroup">
+            <button class="seg-btn active" data-m="DeepSeek · flash">DeepSeek · flash</button>
+            <button class="seg-btn" data-m="DeepSeek · chat">DeepSeek · chat</button>
+            <button class="seg-btn" data-m="DeepSeek · reasoner">DeepSeek · reasoner</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <div style="display:flex;gap:6px;">
+          <button class="mini-pill-btn bouncy" id="profToStudioBtn">✦ 切换小人形象</button>
+          <button class="mini-pill-btn bouncy" id="profToPermBtn">🛡️ 管理伙伴权限</button>
+        </div>
+        <button class="import-btn bouncy" id="saveProfileBtn" style="height:34px;padding:0 18px;">保存档案</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Complete 6-Tab Settings System Modal -->
+  <div class="overlay-backdrop" id="settingsOverlay">
+    <div class="settings-modal">
+      <div class="settings-head">
+        <div>
+          <div class="studio-eyebrow">系统设置 · 完整配置中心</div>
+          <div style="font-size:20px;font-weight:700;margin-top:2px;">权限、模型、记忆、壁纸特效与小人</div>
+        </div>
+        <button class="icon-btn bouncy" id="closeSettingsBtn" style="width:34px;height:34px;">✕</button>
+      </div>
+
+      <div class="settings-body">
+        <nav class="settings-nav" id="settingsNav">
+          <button class="set-tab" data-pane="pane-perm"><span class="idx">01</span>AI 能力与权限</button>
+          <button class="set-tab" data-pane="pane-model"><span class="idx">02</span>模型供应商</button>
+          <button class="set-tab" data-pane="pane-memory"><span class="idx">03</span>共享总记忆</button>
+          <button class="set-tab" data-pane="pane-proactive"><span class="idx">04</span>主动消息与隐私</button>
+          <button class="set-tab active" data-pane="pane-theme"><span class="idx">05</span>主题、壁纸与特效</button>
+          <button class="set-tab" data-pane="pane-avatar"><span class="idx">06</span>小人与品牌定制</button>
+        </nav>
+
+        <div class="settings-content">
+          <div class="set-pane" id="pane-perm">
+            <div class="set-card">
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">电脑协同总开关</div>
+                  <div class="set-row-desc">与左侧栏「伙伴权限」完全同步，一键切换全局安全隔离。</div>
+                </div>
+                <div class="switch" id="setMasterPermSwitch"></div>
+              </div>
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">高危命令与敏感目录屏蔽</div>
+                  <div class="set-row-desc">自动排除含密钥、隐私编号的路径进入记忆与上下文。</div>
+                </div>
+                <div class="switch on" onclick="this.classList.toggle('on')"></div>
+              </div>
+              <div>
+                <button class="mini-pill-btn on bouncy" onclick="closeSettings();openPermModal();">打开当前伙伴精细权限面板 ↗</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-pane" id="pane-model">
+            <div class="set-card">
+              <div class="set-row-title">模型供应商通道</div>
+              <div class="seg-group">
+                <button class="seg-btn active" onclick="selectSeg(this)">DeepSeek</button>
+                <button class="seg-btn" onclick="selectSeg(this)">OpenAI 兼容</button>
+                <button class="seg-btn" onclick="selectSeg(this)">Gemini</button>
+                <button class="seg-btn" onclick="selectSeg(this)">本地 Ollama</button>
+              </div>
+              <div class="slider-row">
+                <span>API 密钥（Windows 凭据管理器加密存储）</span>
+                <input class="set-input" type="password" value="sk-••••••••••••••••••••••••••••" />
+              </div>
+              <div class="set-row">
+                <span style="font-size:12px;color:var(--ink-muted);">默认模型：deepseek-flash</span>
+                <button class="mini-pill-btn on bouncy" onclick="showToast('✓ 模型通道连通正常（174ms）')">测试连接</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-pane" id="pane-memory">
+            <div class="set-card">
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">跨伙伴共享总记忆池</div>
+                  <div class="set-row-desc">仅同步你手动提升的长期偏好，删除消息绝不连删共享副本。</div>
+                </div>
+                <div class="switch on" onclick="this.classList.toggle('on')"></div>
+              </div>
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">限时状态到期自动恢复长期偏好</div>
+                  <div class="set-row-desc">短期心情/日程到期后自动退场，长期偏好无缝接管。</div>
+                </div>
+                <div class="switch on" onclick="this.classList.toggle('on')"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-pane" id="pane-proactive">
+            <div class="set-card">
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">隐私模式（侧栏与通知正文脱敏）</div>
+                  <div class="set-row-desc">开启后立刻模糊侧栏会话预览，保护公共场合屏幕隐私。</div>
+                </div>
+                <div class="switch" id="setPrivacySwitch"></div>
+              </div>
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">夜间免打扰时段（23:00 – 08:00）</div>
+                  <div class="set-row-desc">免打扰期间主动关心静默延后。</div>
+                </div>
+                <div class="switch on" onclick="this.classList.toggle('on')"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-pane active" id="pane-theme">
+            <div class="set-card">
+              <div class="set-row-title">五色 Bloom 系统色调</div>
+              <div class="set-palette-grid" id="settingsPaletteGrid">
+                <div class="set-pal-card active" data-p="starlight"><span class="pearl" data-p="starlight" style="pointer-events:none;"></span>星夜流光</div>
+                <div class="set-pal-card" data-p="daylight"><span class="pearl" data-p="daylight" style="pointer-events:none;"></span>晨光素白</div>
+                <div class="set-pal-card" data-p="warm"><span class="pearl" data-p="warm" style="pointer-events:none;"></span>暖雾拿铁</div>
+                <div class="set-pal-card" data-p="sakura"><span class="pearl" data-p="sakura" style="pointer-events:none;"></span>樱雾琉璃</div>
+                <div class="set-pal-card" data-p="obsidian"><span class="pearl" data-p="obsidian" style="pointer-events:none;"></span>暗曜极简</div>
+              </div>
+            </div>
+
+            <div class="set-card">
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">全部 11 套本地壁纸（含你的全部 10 套 Wallpaper Engine）</div>
+                  <div class="set-row-desc">均已复制到项目 `v2-media/`，打包导出给他人也能 100% 离线播放。</div>
+                </div>
+                <button class="mini-pill-btn on bouncy" id="setImportBgBtn">＋ 导入壁纸</button>
+              </div>
+              <div class="seg-group" id="settingsBgPills"></div>
+              <div class="set-row">
+                <span style="font-size:12px;color:var(--ink-soft);">动态壁纸控制</span>
+                <div class="seg-group">
+                  <button class="seg-btn" id="setPlayToggle">暂停动态</button>
+                  <button class="seg-btn" data-rate="0.5" onclick="setVideoRate(0.5, this)">0.5x</button>
+                  <button class="seg-btn active" data-rate="1" onclick="setVideoRate(1.0, this)">1.0x</button>
+                  <button class="seg-btn" data-rate="1.25" onclick="setVideoRate(1.25, this)">1.25x</button>
+                  <button class="seg-btn" id="setMuteToggle">原声：关</button>
+                </div>
+              </div>
+              <div class="slider-row">
+                <div style="display:flex;justify-content:space-between;">
+                  <span>背景柔和雾纱浓度</span><strong id="veilVal">100%</strong>
+                </div>
+                <input type="range" id="veilSlider" min="0" max="100" value="100" />
+              </div>
+              <div class="slider-row">
+                <div style="display:flex;justify-content:space-between;">
+                  <span>内置氛围特效浓度（流星 / 星光 / 落樱 / 轻雪 / 萤火 / 细雨）</span><strong id="fxIntVal">100%</strong>
+                </div>
+                <input type="range" id="fxIntSlider" min="30" max="180" value="100" />
+              </div>
+            </div>
+
+            <div class="set-card">
+              <div class="slider-row">
+                <div style="display:flex;justify-content:space-between;">
+                  <span>AI 气泡玻璃通透度</span><strong id="alphaVal">84%</strong>
+                </div>
+                <input type="range" id="alphaSlider" min="48" max="96" value="84" />
+              </div>
+              <div class="set-row">
+                <span class="set-row-title">消息字号档位</span>
+                <div class="seg-group" id="fontSegGroup">
+                  <button class="seg-btn" data-fs="13">90%</button>
+                  <button class="seg-btn active" data-fs="14">100%</button>
+                  <button class="seg-btn" data-fs="15.5">110%</button>
+                  <button class="seg-btn" data-fs="17">120%</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-pane" id="pane-avatar">
+            <div class="set-card">
+              <div class="set-row-title">品牌名称实时试装（搭配你的星月圆角图标）</div>
+              <div class="seg-group" id="brandNamePills">
+                <button class="seg-btn active" data-cn="星澜" data-en="ASTRALIS">星澜 · Astralis（已定版）</button>
+                <button class="seg-btn" data-cn="星栖" data-en="ASTRELA">星栖 · Astrela</button>
+                <button class="seg-btn" data-cn="月泊" data-en="LUNARA">月泊 · Lunara</button>
+                <button class="seg-btn" data-cn="知星" data-en="VESPERA">知星 · Vespera</button>
+                <button class="seg-btn" data-cn="拾星" data-en="LUMINA">拾星 · Lumina</button>
+              </div>
+            </div>
+            <div class="set-card">
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">小人结合人设与聊天上下文自动冒泡</div>
+                  <div class="set-row-desc">感知当前伙伴性格、最新聊天内容、壁纸氛围与时间段，轻声主动搭话。</div>
+                </div>
+                <div class="switch on" id="setAutoSpeakSwitch"></div>
+              </div>
+              <div class="set-row">
+                <div>
+                  <div class="set-row-title">常驻悬浮小伴侣</div>
+                  <div class="set-row-desc">已内置芙宁娜、胡桃、神里绫华三套 8×9 多帧透明小人精灵图。</div>
+                </div>
+                <div class="switch on" id="setPetSwitch"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-foot">
+        <span id="settingsFootBrand">星澜 · Astralis — Spatial UI v2 完整交互原型</span>
+        <button class="mini-pill-btn bouncy" id="resetAppearanceBtn">恢复默认外观</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. AAA Celestial Memory Universe Modal -->
+  <div class="overlay-backdrop" id="universeOverlay">
+    <div class="universe-modal">
+      <div class="universe-space-bg"></div>
+      <div class="universe-space-veil"></div>
+      <canvas id="universeCanvas"></canvas>
+      <div class="universe-hud">
+        <div>
+          <div style="font-size:10.5px;letter-spacing:.16em;opacity:.68;">MEMORY UNIVERSE · 3D ORBITAL MAP</div>
+          <div style="font-size:19px;font-weight:650;margin-top:2px;" id="universeTitle">芙宁娜的记忆宇宙</div>
+        </div>
+        <div class="u-filter-bar">
+          <button class="u-filter-pill active" data-cat="all">全部</button>
+          <button class="u-filter-pill" data-cat="偏好"><span class="u-dot" style="background:#6cc8ff"></span>偏好</button>
+          <button class="u-filter-pill" data-cat="约定"><span class="u-dot" style="background:#f6c478"></span>约定</button>
+          <button class="u-filter-pill" data-cat="事件"><span class="u-dot" style="background:#b99cff"></span>事件</button>
+          <button class="u-filter-pill" data-cat="习惯"><span class="u-dot" style="background:#6de2b8"></span>习惯</button>
+          <button class="u-filter-pill" data-cat="限时"><span class="u-dot" style="background:#f496c4"></span>限时</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="u-birth-btn bouncy" id="uBirthBtn">✦ 模拟星辰诞生</button>
+          <button class="icon-btn bouncy" id="closeUniverseBtn" style="color:#fff;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);">✕</button>
+        </div>
+      </div>
+      <div class="universe-detail-card" id="uDetailCard">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span class="u-cat-chip" id="uDetailCat"><span class="u-dot" style="background:#6cc8ff"></span>偏好</span>
+          <button class="icon-btn bouncy" id="uDetailClose" style="width:26px;height:26px;color:#dce8ff;">✕</button>
+        </div>
+        <div>
+          <div style="font-size:16px;font-weight:650;line-height:1.4;" id="uDetailTitle">偏爱窗外流星与静谧夜空</div>
+          <div style="font-size:11.5px;color:rgba(196,214,248,0.62);margin-top:4px;" id="uDetailTemporal">长期记忆 · 已确认</div>
+        </div>
+        <div class="u-meta-box"><div style="font-size:10.5px;opacity:.65;margin-bottom:4px;">来源对话摘录</div><div id="uDetailQuote"></div></div>
+        <div class="u-meta-box">
+          <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px;"><span>星辰共振强度</span><span id="uDetailWeight">94%</span></div>
+          <div style="height:5px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;"><div id="uDetailBar" style="width:94%;height:100%;border-radius:999px;background:linear-gradient(90deg,#6cc8ff,#b99cff);"></div></div>
+        </div>
+        <div class="u-action-row">
+          <button class="u-action-btn bouncy" onclick="showToast('已定位至记忆来源消息')">定位原文</button>
+          <button class="u-action-btn bouncy" onclick="showToast('打开记忆修正微调')">修正星辰</button>
+        </div>
+      </div>
+      <div class="universe-tip" id="universeTip">悬停星球暂停轨道 · 点击展开详情卡 · 滚轮缩放 / 拖拽视角</div>
+    </div>
+  </div>
+
+  <div class="proto-toast" id="toast"></div>
+
+<script>
+  /* =========================================================
+     1. 11 Project-Local Wallpapers (ZERO D: paths, 100% ZIP-ready!)
+     ========================================================= */
+  const WALLPAPERS = [
+    { id: 'starfall',  kind: 'image', src: '../assets/starfall.png',            label: '流星星海',       badge: '经典星空', defaultFx: ['meteors','sparkles'], veil: 100 },
+    { id: 'minecraft', kind: 'video', src: 'v2-media/minecraft-fireplace.mp4',  label: 'Minecraft 壁炉', badge: 'LIVE 4K',  defaultFx: ['fireflies'],          veil: 42 },
+    { id: 'dragon',    kind: 'video', src: 'v2-media/dragon-raja-erii.mp4',     label: '龙族 · 绘梨衣',   badge: 'LIVE 4K',  defaultFx: ['sparkles'],           veil: 40 },
+    { id: 'elaina',    kind: 'video', src: 'v2-media/elaina-window.mp4',        label: '白丝 · 伊蕾娜',   badge: '昼夜 LIVE',defaultFx: ['sparkles'],           veil: 42 },
+    { id: 'ayaka',     kind: 'video', src: 'v2-media/genshin-ayaka.mp4',        label: '原神 · 神里绫华', badge: 'LIVE',     defaultFx: ['sakura'],             veil: 42 },
+    { id: 'yoimiya',   kind: 'image', src: 'v2-media/yoimiya-ayaka.jpg',        label: '宵宫与绫华',     badge: '自动动态', defaultFx: ['sakura','sparkles'],  veil: 46 },
+    { id: 'fgo',       kind: 'image', src: 'v2-media/fgo-ring-of-light.png',    label: 'FGO 光之环',     badge: '自动动态', defaultFx: ['sparkles'],           veil: 44 },
+    { id: 'snow',      kind: 'image', src: 'v2-media/snow-petals.png',          label: '行雪落花',       badge: '自动动态', defaultFx: ['snow','sakura'],      veil: 44 },
+    { id: 'moshang',   kind: 'image', src: 'v2-media/moshangyun.jpg',           label: '陌上云',         badge: '自动动态', defaultFx: ['sparkles'],           veil: 44 },
+    { id: 'sunset',    kind: 'image', src: 'v2-media/quiet-sunset.jpg',         label: '静谧落日 4K',    badge: '自动动态', defaultFx: ['fireflies'],          veil: 44 },
+    { id: 'clouds',    kind: 'image', src: 'v2-media/sunset-clouds.jpg',        label: '落日云海',       badge: '自动动态', defaultFx: ['meteors'],            veil: 44 },
+  ];
+
+  /* =========================================================
+     2. TRUE 60fps Silky Live2D-Style Soft-Body Mesh & Spring Rig!
+        (36-strip horizontal mesh warp + cursor head-tracking +
+         volume-preserving breathing + secondary skirt/hair follow-through
+         + spring-damper jump/drag inertia — ZERO frame choppiness!)
+     ========================================================= */
+  const CHIBI_IMG_CACHE = {};
+  function getChibiImg(src) {
+    if (!src) return null;
+    if (!CHIBI_IMG_CACHE[src]) {
+      const im = new Image();
+      im.src = src;
+      CHIBI_IMG_CACHE[src] = im;
+    }
+    return CHIBI_IMG_CACHE[src];
+  }
+
+  const COLLECTED_STICKERS = [
+    'v2-media/chibi/ayaka_chibi_1.png',
+    'v2-media/chibi/hutao_chibi_1.png',
+    'v2-media/chibi/hutao_chibi_2.png',
+    'v2-media/chibi/hutao_chibi_3.png',
+    'v2-media/chibi/stickers/03_05_WINK.png',
+    'v2-media/chibi/stickers/04_06_smile.png',
+    'v2-media/chibi/stickers/06_05_Mona_Love.png',
+    'v2-media/chibi/stickers/10_08_Ganyu_Happy.png',
+    'v2-media/chibi/stickers/01_03_tea.png',
+    'v2-media/chibi/stickers/08_03_Think.png',
+    'v2-media/chibi/stickers/11_07_Gorou_Happy.png',
+    'v2-media/chibi/stickers/14_03_Cheers.png',
+  ];
+
+  let mouseNX = 0, mouseNY = 0;
+  let smoothLookX = 0, smoothLookY = 0;
+
+  const petPhys = { y: 0, vy: 0, rot: 0, vrot: 0, sx: 1, sy: 1, vsx: 0, vsy: 0, dragTilt: 0 };
+  const studioPhys = { y: 0, vy: 0, rot: 0, vrot: 0, sx: 1, sy: 1, vsx: 0, vsy: 0, dragTilt: 0 };
+
+  function impulseSpring(phys, jumpV = -8.5, tilt = 0.14) {
+    phys.vy = jumpV;
+    phys.vrot += (Math.random() < 0.5 ? -1 : 1) * tilt;
+    phys.sx = 1.13; phys.sy = 0.87;
+  }
+
+  function stepSpring(phys) {
+    phys.vy += (0 - phys.y) * 0.14;
+    phys.vy *= 0.80;
+    phys.y += phys.vy;
+    phys.vrot += (phys.dragTilt - phys.rot) * 0.16;
+    phys.vrot *= 0.78;
+    phys.rot += phys.vrot;
+    phys.vsx += (1 - phys.sx) * 0.18; phys.vsx *= 0.76; phys.sx += phys.vsx;
+    phys.vsy += (1 - phys.sy) * 0.18; phys.vsy *= 0.76; phys.sy += phys.vsy;
+  }
+
+  function drawSilkyChibi(ctx, img, W, H, t, mode, phys) {
+    ctx.clearRect(0, 0, W, H);
+    if (!img || !img.complete || img.naturalWidth === 0) return;
+
+    let bobY = Math.sin(t * 2.5) * 4.2;
+    let breathS = Math.sin(t * 2.5 - 0.5) * 0.022;
+    let headSway = Math.sin(t * 1.9) * 0.036 + smoothLookX * 0.065;
+    let waveAmp = 3.2;
+    let extraX = smoothLookX * 3.5;
+
+    if (mode === 'greeting') {
+      bobY = -Math.abs(Math.sin(t * 4.4)) * 12.5;
+      breathS = Math.sin(t * 4.4) * 0.042;
+      headSway = Math.sin(t * 4.4) * 0.075 + smoothLookX * 0.05;
+      waveAmp = 5.5;
+    } else if (mode === 'drag' || mode === 'runRight' || mode === 'runLeft') {
+      const dir = mode === 'runLeft' ? -1 : 1;
+      bobY = -Math.abs(Math.sin(t * 8.2)) * 9.0;
+      breathS = Math.sin(t * 8.2) * 0.035;
+      headSway = dir * 0.11 + Math.sin(t * 4.1) * 0.04;
+      waveAmp = 7.5;
+    } else if (mode === 'notify') {
+      const cycle = (t * 2.1) % 2.2;
+      if (cycle < 0.75) {
+        const k = Math.sin((cycle / 0.75) * Math.PI);
+        bobY = -k * 18;
+        breathS = k * 0.055;
+      } else {
+        bobY = Math.sin(t * 3.2) * 2.5;
+      }
+      headSway = Math.sin(t * 5.2) * 0.065;
+      waveAmp = 5.0;
+    } else if (mode === 'working') {
+      bobY = Math.sin(t * 3.6) * 3.2;
+      headSway = -0.05 + Math.sin(t * 3.6) * 0.035;
+      breathS = Math.sin(t * 3.6) * 0.018;
+      waveAmp = 2.6;
+    }
+
+    const totalRot = headSway + phys.rot;
+    const totalY = bobY + phys.y;
+    const sx = (1 - breathS * 0.7) * phys.sx;
+    const sy = (1 + breathS) * phys.sy;
+
+    const pad = 26;
+    const availW = W - pad * 2, availH = H - pad * 2;
+    const aspect = img.naturalWidth / img.naturalHeight;
+    let drawW = availW, drawH = availW / aspect;
+    if (drawH > availH) { drawH = availH; drawW = availH * aspect; }
+
+    ctx.save();
+    ctx.translate(W / 2 + extraX, H - 18 + totalY);
+    ctx.rotate(totalRot);
+    ctx.scale(sx, sy);
+
+    const strips = 36;
+    const sh = img.naturalHeight / strips;
+    const dh = drawH / strips;
+    for (let i = 0; i < strips; i++) {
+      const v = i / strips;
+      const topFollow = (1 - v) * smoothLookX * 4.5;
+      const silkWave = Math.sin(t * 3.0 - v * 3.4) * waveAmp * Math.sin(v * Math.PI * 0.88);
+      const dx = -drawW / 2 + topFollow + silkWave;
+      const dy = -drawH + i * dh;
+      ctx.drawImage(img, 0, i * sh, img.naturalWidth, sh + 0.8, dx, dy, drawW, dh + 0.8);
+    }
+
+    if (mode === 'greeting' || mode === 'working' || mode === 'notify') {
+      for (let k = 0; k < 3; k++) {
+        const a = t * 1.9 + k * 2.1;
+        const gx = Math.cos(a) * (drawW * 0.44);
+        const gy = -drawH * 0.56 + Math.sin(a * 1.3) * 18;
+        const alpha = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 4.2 + k));
+        ctx.fillStyle = `rgba(214, 238, 255, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        const r = 3.6;
+        ctx.moveTo(gx, gy - r); ctx.quadraticCurveTo(gx, gy, gx + r, gy);
+        ctx.quadraticCurveTo(gx, gy, gx, gy + r); ctx.quadraticCurveTo(gx, gy, gx - r, gy);
+        ctx.quadraticCurveTo(gx, gy, gx, gy - r);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /* =========================================================
+     3. Partners (Artistic Fanart Portraits + HD Smooth Chibis!)
+     ========================================================= */
+  const PARTNERS = [
+    {
+      id: 'furina', name: '芙宁娜', initial: '芙',
+      avatarImg: 'v2-media/chibi/furina_art.jpg',
+      silkyChibi: 'v2-media/chibi/furina_silky_chibi.png',
+      extraChibis: ['v2-media/chibi/furina_happy.webp', 'v2-media/chibi/furina_shocked.webp', ...COLLECTED_STICKERS.slice(4, 9)],
+      gradient: 'linear-gradient(135deg, #4b55b8, #7caeff)',
+      model: 'DeepSeek · flash', mood: '灵动舞台', desc: '灵动活泼的枫丹舞台伙伴',
+      persona: '枫丹大明星般的灵动与骄傲里藏着温柔体贴，说话爱带轻快的舞台感动作描写，会记得你的偏好并在夜晚轻声陪伴。',
+      permLevel: '仅聊天',
+      customImage: null, customVideo: null, poseImages: {}, selectedPreset: 'silky',
+      sessions: ['今晚的星光很柔和', '换个清透一点的界面', '周末歌剧排练小记'],
+      moments: ['一起完成了舞台排练', '在河岸边吹风喝热拿铁', '约定周末整理曲谱'],
+      personaLines: {
+        idle: [
+          '哼哼～换上高清丝滑画风的我，60帧摇晃帽檐是不是像 Live2D 一样顺滑！',
+          '这片星澜夜空配我的礼帽真是绝配……移动鼠标试试，我的目光会跟着你哦✨',
+          '偷偷看了一眼你的对话栏，今天心情还不错对吧？'
+        ],
+        tired: ['欸！怎么听起来有点累了？快把灯光调暖，本小姐特批你先喝口热茶歇五分钟！'],
+        sky: ['哇哦，这版动态壁纸太有剧场氛围感了，我都想在这儿即兴唱一段！'],
+        work: ['专注工作的样子很帅气嘛！我在右下角丝滑给你当啦啦队～'],
+        pat: ['呀！别总戳我礼帽啦，弹性跳起来的时候裙摆都会跟着飘呢✨', '哼哼，这种丝滑软体手感是不是超解压！'],
+        minecraft: ['温暖的壁炉噼啪作响，真想端一块小蛋糕坐在火堆旁边发呆呀～'],
+        dragon: ['东京铁塔的夕阳和白鸽……画面温柔得让人想把时间停在这一刻。'],
+        elaina: ['窗外的云慢慢从白天飘到夜色，好适合放空思绪聊点心事呢。']
+      },
+      messages: [
+        { role: 'user', text: '把头像换成好看的艺术立绘，再把小人升级成 60 帧丝滑画风看看！' },
+        { role: 'ai', dir: '（压住礼帽轻盈地晃了晃发尾，目光随着你的光标温柔转动）', text: '哼哼，你看现在——告别了呆板的大头证件照，换上了星光氛围感的**二创风艺术头像**！右下角的我也升级成了**高清光滑线稿 + 60fps 软体网格弹簧驱动**，呼吸、裙摆摆动、目光跟随和拖拽回弹全都丝般顺滑！' },
+        { role: 'user', text: '对了，「星澜 · Astralis」这个名字和右边的伙伴档案现在都能点开了吗？' },
+        { role: 'ai', dir: '（眼睛亮晶晶地指向左上角蓝宝石星月图标）', text: '全部搞定！软件名已定版 **「星澜 · Astralis」**；点右上角展开右侧栏后，点击 **`03 伙伴档案`** 卡片就能直接打开**伙伴档案与人设编辑器**，展示室里还多收录了 14 张光滑画风官方 Q 版表情包！' }
+      ],
+      replies: [
+        { dir: '（在右下角丝滑地轻跳起来，裙摆与星光一同漾开）', text: '收到！而且这套 **星澜 · Astralis** 空间悬浮 UI、6 重氛围特效和 60fps 丝滑小人也正同步落地到你的本地 Flutter 桌面程序里！' },
+        { dir: '（优雅地欠身行礼）', text: '试试拖着我在屏幕上晃一晃，松手时的软体阻尼回弹是不是和视频里一样灵动？' }
+      ]
+    },
+    {
+      id: 'ayaka', name: '神里绫华', initial: '神',
+      avatarImg: 'v2-media/chibi/ayaka_art.jpg',
+      silkyChibi: 'v2-media/chibi/ayaka_silky_chibi.png',
+      extraChibis: ['v2-media/chibi/ayaka_chibi_1.png', ...COLLECTED_STICKERS.slice(4, 10)],
+      gradient: 'linear-gradient(135deg, #2d7a78, #7ec6c9)',
+      model: 'DeepSeek · chat', mood: '静谧陪伴', desc: '温润沉静的稻妻庭院知己',
+      persona: '端庄温婉、细腻克制的稻妻名门淑女，善用清雅含蓄的措辞，习惯在夜色与樱雪中安静聆听你的心事。',
+      permLevel: '只读查看',
+      customImage: null, customVideo: null, poseImages: {}, selectedPreset: 'silky',
+      sessions: ['夜里微凉，沏一壶茶', '整理本周读书笔记'],
+      moments: ['傍晚在廊下看灯火亮起', '一起挑选了新茶具'],
+      personaLines: {
+        idle: ['微风拂过樱梢，我在桌角轻摇折扇陪着你，不必匆忙。', '换上丝滑画风后，连发丝随风轻晃都清晰可见了呢。'],
+        tired: ['夜色已深，我为你温着一盏清茶，先歇息片刻吧。'],
+        sky: ['这方风景甚是清雅，令人心境都随之平和了下来。'],
+        work: ['我在一旁安静守候，若需要整理思路，随时唤我即可。'],
+        pat: ['（轻轻合上折扇，耳尖微红）这样轻拍，倒让我有些不好意思呢。'],
+        minecraft: ['炉火融融，映得雪夜都温暖了许多。'],
+        dragon: ['暮色温柔如许，愿你此刻也觉得世界很温柔。'],
+        elaina: ['倚窗观云的午后，最适合慢读半卷闲书。']
+      },
+      messages: [
+        { role: 'ai', dir: '（轻持折扇，樱花在灯影下缓缓飘落）', text: '欢迎来到星澜。新的艺术头像与 60 帧丝滑小人温润柔和了许多，点击右侧「伙伴档案」即可随时调整我的人设与语态。' }
+      ],
+      replies: [{ dir: '（微笑着点点头）', text: '嗯，我都仔细听着呢。' }]
+    },
+    {
+      id: 'hutao', name: '胡桃', initial: '胡',
+      avatarImg: 'v2-media/chibi/hutao_art.jpg',
+      silkyChibi: 'v2-media/chibi/hutao_silky_chibi.png',
+      extraChibis: ['v2-media/chibi/hutao_chibi_1.png', 'v2-media/chibi/hutao_chibi_2.png', 'v2-media/chibi/hutao_chibi_3.png', ...COLLECTED_STICKERS.slice(6, 12)],
+      gradient: 'linear-gradient(135deg, #a84852, #e07b6c)',
+      model: 'DeepSeek · flash', mood: '元气灵感', desc: '古灵精怪的深夜灵感官',
+      persona: '古灵精怪、活泼俏皮的往生堂堂主，热爱押韵打油诗和突发奇想，总能用元气满满的脑洞驱散疲惫。',
+      permLevel: '仅聊天',
+      customImage: null, customVideo: null, poseImages: {}, selectedPreset: 'silky',
+      sessions: ['凌晨两点突发奇想', '给新企划起个好名字'],
+      moments: ['半夜一起想了三个绝妙标题', '画了一张可爱幽灵涂鸦'],
+      personaLines: {
+        idle: ['哟呼！丝滑版 60 帧本堂主驾到，一点都不卡啦，快戳我跳两下！', '太阳出来我晒太阳，月亮出来我赏星澜～要不要开个暖光萤火特效？'],
+        tired: ['哎呀呀可不许累垮了！快伸个大懒腰，不然本堂主就要念打油诗啦！'],
+        sky: ['哇塞这背景真带劲！配个萤火虫和流星雨简直绝杀！'],
+        work: ['干活加油干活加油！忙完这波咱们去吃辣锅庆祝！'],
+        pat: ['哇哈哈抓到你啦！连旁边的小幽灵都被你戳得晃来晃去咯！'],
+        minecraft: ['哇！方块壁炉烧得旺旺的，烤两个红薯刚刚好！'],
+        dragon: ['红发配上夕阳铁塔，这画面燃中带甜呀！'],
+        elaina: ['窗边发呆的小魔女～我也想靠着窗台晃脚丫！']
+      },
+      messages: [
+        { role: 'ai', dir: '（嗖地从右下角丝滑弹跳出来，双马尾轻盈飘动）', text: '哇哈哈！高清顺滑画风的本堂主和小幽灵正式上线，展示室里还塞了满满一排光滑 Q 版表情包任你挑！' }
+      ],
+      replies: [{ dir: '（得意地晃了晃小幽灵）', text: '收到收到！快把我的「暖光萤火」特效打开看看效果！' }]
+    },
+    {
+      id: 'xingyao', name: '星遥', initial: '星',
+      avatarImg: null,
+      silkyChibi: 'v2-media/chibi/stickers/10_08_Ganyu_Happy.png',
+      extraChibis: COLLECTED_STICKERS.slice(0, 8),
+      gradient: 'linear-gradient(135deg, #325e8c, #68a4d8)',
+      model: 'DeepSeek · reasoner', mood: '星图守望', desc: '专注记忆与日程的沉静旅伴',
+      persona: '沉静理性又温柔的星象观测者，擅长帮你梳理复杂任务、守护记忆星图秩序。',
+      permLevel: '仅聊天',
+      customImage: null, customVideo: null, poseImages: {}, selectedPreset: 'silky',
+      sessions: ['梳理下周计划节奏'],
+      moments: ['建立了第一版星图秩序'],
+      personaLines: {
+        idle: ['星澜星轨平稳运行中，60fps 软体物理渲染已就绪。', '需要我为你梳理今日待办或点亮一颗新记忆星辰吗？'],
+        tired: ['检测到节奏偏紧，建议先暂停十分钟放松眼睛。'],
+        sky: ['星辉已与当前画布完成色彩校准。'],
+        work: ['已保持低打扰守望状态，随时待命。'],
+        pat: ['星环微光已回应你的轻触。']
+      },
+      messages: [
+        { role: 'ai', dir: '（轻触空中漂浮的星环刻度）', text: '星澜 · Astralis 全部模块已就绪，点击右侧「伙伴档案」可随时编辑人设。' }
+      ],
+      replies: [{ dir: '（星环缓缓转动）', text: '已记录你的想法。' }]
+    }
+  ];
+
+  const PALETTE_NAMES = {
+    starlight: '星夜流光 · 深邃星空',
+    daylight: '晨光素白 · 透光瓷白',
+    warm: '暖雾拿铁 · 暮光暖纱',
+    sakura: '樱雾琉璃 · 樱紫微光',
+    obsidian: '暗曜极简 · 银灰静谧'
+  };
+
+  const BRAND_PRESETS = [
+    { cn: '星澜', en: 'ASTRALIS', desc: '星河起微澜（已定版）' },
+    { cn: '星栖', en: 'ASTRELA', desc: '星辰栖息之处' },
+    { cn: '月泊', en: 'LUNARA', desc: '明月停泊的港湾' },
+    { cn: '知星', en: 'VESPERA', desc: '知你心事的暮星' },
+    { cn: '拾星', en: 'LUMINA', desc: '拾起时光的星辰' }
+  ];
+
+  let brandIdx = 0;
+  let activeIdx = 0;
+  let activeSessionIdx = 0;
+  let activeBgIdx = 0;
+  let activePose = 'greeting';
+  let pendingBindPose = null;
+  let petVisible = true;
+  let petAutoSpeak = true;
+  let petCurrentState = 'idle';
+  let petStateResetTimer = null;
+  let autoCutoutEnabled = true;
+  let staticAutoAnim = true;
+  let staticAnimMode = 'kenburns';
+  let bgVideoPlaying = true;
+  let masterPermEnabled = false;
+  let privacyMode = false;
+  let replyCount = 0;
+  let lastPetQuote = '';
+
+  const activeFx = new Set(['meteors', 'sparkles']);
+  let fxIntensity = 1.0;
+
+  /* =========================================================
+     Toast & Text Helpers
+     ========================================================= */
+  let toastTimer = null;
+  function showToast(text) {
+    const el = document.getElementById('toast');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
+  }
+  function formatText(t) { return t.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'); }
+
+  function getAvatarHTML(p) {
+    if (p.customImage) return `<img src="${p.customImage}" alt="${p.name}">`;
+    if (p.avatarImg) return `<img src="${p.avatarImg}" alt="${p.name}">`;
+    return `<span>${p.initial}</span>`;
+  }
+
+  /* =========================================================
+     4. 60fps Silky Live-Mesh Animation Loop (Zero Stutter!)
+     ========================================================= */
+  const petCanvas = document.createElement('canvas');
+  petCanvas.width = 240; petCanvas.height = 256;
+  const petCtx = petCanvas.getContext('2d');
+
+  const studioCanvas = document.createElement('canvas');
+  studioCanvas.width = 360; studioCanvas.height = 380;
+  const studioCtx = studioCanvas.getContext('2d');
+
+  function activeChibiSrc(p, pose = null) {
+    if (pose && p.poseImages[pose]) return p.poseImages[pose];
+    if (p.customImage) return p.customImage;
+    if (p.selectedPreset === 'silky' && p.silkyChibi) return p.silkyChibi;
+    if (p.selectedPreset && p.selectedPreset.startsWith('v2-media/')) return p.selectedPreset;
+    return p.silkyChibi || p.avatarImg;
+  }
+
+  function renderSilkyLoop(ts) {
+    const t = ts * 0.001;
+    smoothLookX += (mouseNX - smoothLookX) * 0.08;
+    smoothLookY += (mouseNY - smoothLookY) * 0.08;
+    stepSpring(petPhys);
+    stepSpring(studioPhys);
+
+    const p = PARTNERS[activeIdx];
+    if (!p.customVideo) {
+      const petImg = getChibiImg(activeChibiSrc(p));
+      drawSilkyChibi(petCtx, petImg, petCanvas.width, petCanvas.height, t, petCurrentState, petPhys);
+    }
+    if (document.getElementById('studioOverlay').classList.contains('open') && !p.customVideo) {
+      const stImg = getChibiImg(activeChibiSrc(p, activePose));
+      drawSilkyChibi(studioCtx, stImg, studioCanvas.width, studioCanvas.height, t, activePose, studioPhys);
+    }
+    requestAnimationFrame(renderSilkyLoop);
+  }
+  requestAnimationFrame(renderSilkyLoop);
+
+  function setPetMotion(state, durationMs = 0) {
+    petCurrentState = state;
+    if (state === 'notify' || state === 'greeting') impulseSpring(petPhys, -7.5, 0.12);
+    clearTimeout(petStateResetTimer);
+    if (durationMs > 0) {
+      petStateResetTimer = setTimeout(() => { petCurrentState = 'idle'; }, durationMs);
+    }
+  }
+
+  /* =========================================================
+     5. Smart Context-Aware Companion Dialogue Generator!
+     ========================================================= */
+  function generateContextPetLine(trigger = 'auto') {
+    const p = PARTNERS[activeIdx];
+    const lines = p.personaLines;
+    if (trigger === 'pat') {
+      const arr = lines.pat || lines.idle;
+      return arr[Math.floor(Math.random() * arr.length)];
+    }
+    // 1. Check latest chat messages for context keywords!
+    const recentText = p.messages.slice(-3).map(m => m.text).join(' ');
+    if (trigger !== 'wallpaper') {
+      if (/(累|困|熬夜|加班|晚安|睡)/.test(recentText) && lines.tired) return lines.tired[0];
+      if (/(代码|工作|写|忙|计划|方案)/.test(recentText) && lines.work) return lines.work[0];
+      if (/(壁纸|星空|好看|漂亮|美|特效)/.test(recentText) && lines.sky) return lines.sky[0];
+    }
+    // 2. React to current active Wallpaper Engine canvas!
+    const wp = WALLPAPERS[activeBgIdx];
+    if (wp && lines[wp.id] && (trigger === 'wallpaper' || Math.random() < 0.45)) {
+      return lines[wp.id][0];
+    }
+    // 3. Fallback to persona idle monologue
+    const pool = lines.idle;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  let petBubbleTimer = null;
+  function showPetBubble(text, motion = 'greeting') {
+    if (!petVisible) return;
+    lastPetQuote = text;
+    document.getElementById('petBubbleText').textContent = text;
+    const b = document.getElementById('petBubble');
+    b.classList.add('show');
+    setPetMotion(motion, 2200);
+    clearTimeout(petBubbleTimer);
+    petBubbleTimer = setTimeout(() => b.classList.remove('show'), 6500);
+  }
+
+  // Autonomous periodic context whispers
+  setInterval(() => {
+    if (petVisible && petAutoSpeak && !document.querySelector('.overlay-backdrop.open')) {
+      showPetBubble(generateContextPetLine('auto'), 'greeting');
+    }
+  }, 18000);
+
+  /* =========================================================
+     6. Render Partners, Sessions, Header, Studio & Permissions
+     ========================================================= */
+  function renderPartners(filterText = '') {
+    const list = document.getElementById('partnerList');
+    const slider = document.getElementById('activeSlider');
+    list.querySelectorAll('.partner-item').forEach(n => n.remove());
+
+    PARTNERS.forEach((p, idx) => {
+      if (filterText && !p.name.includes(filterText) && !p.mood.includes(filterText)) return;
+      const item = document.createElement('div');
+      item.className = 'partner-item' + (idx === activeIdx ? ' active' : '');
+      const elevated = masterPermEnabled && p.permLevel !== '仅聊天';
+      item.innerHTML = `
+        <div class="avatar-orb" style="background:${p.gradient}">
+          ${getAvatarHTML(p)}
+          <span class="status-dot"></span>
+        </div>
+        <div class="partner-meta hide-when-collapsed">
+          <div class="partner-name-row">
+            <span class="partner-name">${p.name}</span>
+            <span class="perm-mini-tag ${elevated ? 'elevated' : ''}">${masterPermEnabled ? p.permLevel : '仅聊天'}</span>
+          </div>
+          <div class="partner-mood privacy-blur">${p.sessions[0] || p.mood}</div>
+        </div>
+      `;
+      item.addEventListener('click', () => {
+        activeIdx = idx;
+        activeSessionIdx = 0;
+        updateAll();
+        showPetBubble(generateContextPetLine('auto'), 'greeting');
+      });
+      list.appendChild(item);
+    });
+    slider.style.transform = `translateY(${activeIdx * 50}px)`;
+    slider.style.opacity = filterText ? '0' : '1';
+  }
+
+  function renderSessions(filterText = '') {
+    const p = PARTNERS[activeIdx];
+    const list = document.getElementById('sessionList');
+    list.innerHTML = '';
+    p.sessions.forEach((s, idx) => {
+      if (filterText && !s.includes(filterText)) return;
+      const el = document.createElement('div');
+      el.className = 'session-pill' + (idx === activeSessionIdx ? ' active' : '');
+      el.innerHTML = `<span class="session-dot"></span><span class="session-title privacy-blur">${s}</span>`;
+      el.addEventListener('click', () => {
+        activeSessionIdx = idx;
+        renderSessions(filterText);
+        showToast(`已切换会话：${s}`);
+      });
+      list.appendChild(el);
+    });
+  }
+
+  function renderStageAndPetVisuals() {
+    const p = PARTNERS[activeIdx];
+    // Header & Context Avatars
+    document.getElementById('headerAvatar').innerHTML = getAvatarHTML(p);
+    document.getElementById('headerAvatar').style.background = p.gradient;
+    document.getElementById('ctxAvatar').innerHTML = getAvatarHTML(p);
+    document.getElementById('ctxAvatar').style.background = p.gradient;
+
+    // Desk Pet visual (Always 60fps silky canvas unless custom video!)
+    const petWrap = document.getElementById('petAvatarWrap');
+    petWrap.innerHTML = '';
+    if (p.customVideo) {
+      petWrap.innerHTML = `<video autoplay loop muted playsinline src="${p.customVideo}" style="width:100%;height:100%;object-fit:contain;"></video>`;
+    } else {
+      getChibiImg(activeChibiSrc(p));
+      petWrap.appendChild(petCanvas);
+    }
+
+    // Studio Hero Stage visual (Always 60fps silky soft-body mesh canvas!)
+    const heroOrb = document.getElementById('heroOrb');
+    heroOrb.innerHTML = '';
+    if (p.customVideo) {
+      heroOrb.innerHTML = `<video autoplay loop muted playsinline src="${p.customVideo}" style="width:100%;height:100%;object-fit:contain;"></video>`;
+    } else {
+      getChibiImg(activeChibiSrc(p, activePose));
+      heroOrb.appendChild(studioCanvas);
+    }
+
+    // Studio preset strip (HD Silky Chibi + Smooth Official Stickers!)
+    const strip = document.getElementById('presetStrip');
+    strip.innerHTML = '';
+    const choices = [];
+    if (p.silkyChibi) choices.push({ id: 'silky', thumb: p.silkyChibi, title: `${p.name} · 60fps 高清丝滑全身小人` });
+    (p.extraChibis || []).forEach((src, i) => choices.push({ id: src, thumb: src, title: `光滑画风 Q 版表情包 #${i+1}` }));
+
+    choices.forEach(ch => {
+      const card = document.createElement('div');
+      card.className = 'preset-card' + (!p.customImage && p.selectedPreset === ch.id ? ' active' : '');
+      card.title = ch.title;
+      card.innerHTML = `<img src="${ch.thumb}" alt="">`;
+      card.addEventListener('click', () => {
+        p.customImage = null; p.customVideo = null;
+        p.selectedPreset = ch.id;
+        renderStageAndPetVisuals();
+        impulseSpring(studioPhys, -9, 0.14);
+        showToast(`已切换：${ch.title}`);
+      });
+      strip.appendChild(card);
+    });
+  }
+
+  function syncPermDisplay() {
+    const p = PARTNERS[activeIdx];
+    const effective = masterPermEnabled ? p.permLevel : '仅聊天';
+    document.getElementById('sidebarPermTitle').textContent = `伙伴权限 · ${effective}`;
+    document.getElementById('sidebarPermSub').textContent = masterPermEnabled ? '电脑协同总开关已开 · 点此管理' : '总开关已关 · 点此管理';
+    document.getElementById('ctxPermText').textContent = `${effective} · ${masterPermEnabled ? '总开关已开' : '总开关已关'}`;
+    document.getElementById('permModalTitle').textContent = `${p.name} · 能力与权限`;
+    document.getElementById('permMasterSwitch').classList.toggle('on', masterPermEnabled);
+    document.getElementById('setMasterPermSwitch').classList.toggle('on', masterPermEnabled);
+    document.querySelectorAll('#permLevelGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.lvl === p.permLevel));
+    renderPartners(document.getElementById('sidebarSearchInput').value.trim());
+  }
+
+  function renderHeaderAndContext() {
+    const p = PARTNERS[activeIdx];
+    document.getElementById('headerName').textContent = p.name;
+    document.getElementById('headerModel').textContent = p.model;
+    document.getElementById('headerMood').textContent = p.mood;
+    document.getElementById('composerInput').placeholder = `和${p.name}聊聊今晚的星光…（Enter 发送，右下角小人会实时回应你）`;
+    document.getElementById('ctxName').textContent = p.name;
+    document.getElementById('ctxDesc').textContent = p.desc;
+    document.getElementById('ctxMoments').innerHTML = p.moments.map((m, i) => `
+      <div class="moment-item"><span class="moment-num">0${i + 1}</span><span>${m}</span></div>
+    `).join('');
+    document.getElementById('studioTitle').textContent = p.name;
+    document.getElementById('universeTitle').textContent = `${p.name}的记忆宇宙`;
+    renderStageAndPetVisuals();
+    syncPermDisplay();
+  }
+
+  function createMsgNode(m, p) {
+    const row = document.createElement('div');
+    row.className = `msg-row ${m.role}`;
+    if (m.role === 'ai') {
+      row.innerHTML = `
+        <div class="avatar-orb" style="width:32px;height:32px;background:${p.gradient};margin-top:2px;">${getAvatarHTML(p)}</div>
+        <div class="msg-bubble-wrap">
+          <div class="msg-speaker"><span>${p.name}</span><span style="opacity:.55">· 刚刚</span></div>
+          <div class="msg-bubble">${m.dir ? `<span class="stage-dir">${m.dir}</span> ` : ''}${formatText(m.text)}</div>
+          <div class="msg-actions">
+            <button class="micro-chip bouncy" onclick="showToast('已复制消息正文')">复制</button>
+            <button class="micro-chip bouncy" onclick="showToast('已引用到悬浮输入框')">引用</button>
+            <button class="micro-chip bouncy" onclick="showToast('准备换一种说法重新生成')">重生成</button>
+          </div>
+        </div>
+      `;
+    } else {
+      row.innerHTML = `<div class="msg-bubble-wrap" style="align-items:flex-end;"><div class="msg-bubble">${formatText(m.text)}</div></div>`;
+    }
+    return row;
+  }
+
+  function renderChat() {
+    const p = PARTNERS[activeIdx];
+    const sc = document.getElementById('chatScroll');
+    sc.innerHTML = '';
+    p.messages.forEach((m, i) => {
+      const node = createMsgNode(m, p);
+      node.style.animationDelay = `${i * 0.05}s`;
+      sc.appendChild(node);
+    });
+    sc.scrollTop = sc.scrollHeight;
+  }
+
+  function updateAll() {
+    renderPartners();
+    renderSessions();
+    renderHeaderAndContext();
+    renderChat();
+  }
+
+  function sendMessage(prefillText = null) {
+    const input = document.getElementById('composerInput');
+    const text = (prefillText !== null ? prefillText : input.value).trim();
+    if (!text) return;
+    if (prefillText === null) { input.value = ''; input.style.height = 'auto'; }
+
+    const p = PARTNERS[activeIdx];
+    const sc = document.getElementById('chatScroll');
+    const userMsg = { role: 'user', text };
+    p.messages.push(userMsg);
+    sc.appendChild(createMsgNode(userMsg, p));
+    setPetMotion('working');
+
+    const typingRow = document.createElement('div');
+    typingRow.className = 'msg-row ai';
+    typingRow.innerHTML = `
+      <div class="avatar-orb" style="width:32px;height:32px;background:${p.gradient};margin-top:2px;">${getAvatarHTML(p)}</div>
+      <div class="msg-bubble-wrap"><div class="msg-bubble" style="padding:11px 16px;"><div class="typing-dots"><span></span><span></span><span></span></div></div></div>
+    `;
+    sc.appendChild(typingRow);
+    sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+
+    setTimeout(() => {
+      typingRow.remove();
+      const rep = p.replies[replyCount % p.replies.length];
+      replyCount++;
+      const aiMsg = { role: 'ai', dir: rep.dir, text: rep.text };
+      p.messages.push(aiMsg);
+      sc.appendChild(createMsgNode(aiMsg, p));
+      sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+      // Smart context-aware pet reaction right after message!
+      showPetBubble(generateContextPetLine('chat'), 'notify');
+    }, 800);
+  }
+
+  /* =========================================================
+     7. Wallpaper Library Builder + Auto-Animate Static Engine
+     ========================================================= */
+  const bgVideo = document.getElementById('bgVideo');
+  const starfallImg = document.getElementById('starfallImg');
+  const skyGrid = document.getElementById('skyGrid');
+  const settingsBgPills = document.getElementById('settingsBgPills');
+
+  function buildWallpaperSelectors() {
+    skyGrid.innerHTML = '';
+    settingsBgPills.innerHTML = '';
+    WALLPAPERS.forEach((wp, idx) => {
+      const th = document.createElement('div');
+      th.className = 'sky-thumb' + (idx === activeBgIdx ? ' active' : '');
+      if (wp.kind === 'video') {
+        th.innerHTML = `<video muted loop playsinline preload="metadata" src="${wp.src}#t=2"></video><span class="live-badge">${wp.badge}</span><span>${wp.label}</span>`;
+        const v = th.querySelector('video');
+        th.addEventListener('mouseenter', () => v.play().catch(() => {}));
+        th.addEventListener('mouseleave', () => v.pause());
+      } else {
+        th.style.backgroundImage = `url('${wp.src}')`;
+        th.innerHTML = `<span class="live-badge">${wp.badge}</span><span>${wp.label}</span>`;
+      }
+      th.addEventListener('click', () => selectBackgroundByIdx(idx));
+      skyGrid.appendChild(th);
+
+      const pill = document.createElement('button');
+      pill.className = 'seg-btn' + (idx === activeBgIdx ? ' active' : '');
+      pill.textContent = wp.label;
+      pill.addEventListener('click', () => selectBackgroundByIdx(idx));
+      settingsBgPills.appendChild(pill);
+    });
+
+    const up = document.createElement('button');
+    up.className = 'sky-upload-btn bouncy';
+    up.innerHTML = '<strong style="font-size:12px;">＋ 导入壁纸</strong><span style="font-size:9px;opacity:.75;">图自动动态/MP4</span>';
+    up.addEventListener('click', () => document.getElementById('skyFileInput').click());
+    skyGrid.appendChild(up);
+  }
+
+  function applyStaticAnimStyle() {
+    starfallImg.classList.remove('auto-kenburns', 'auto-lightbreath');
+    document.getElementById('lightSweep').classList.remove('on');
+    if (!staticAutoAnim) return;
+    if (staticAnimMode === 'kenburns') starfallImg.classList.add('auto-kenburns');
+    else if (staticAnimMode === 'light') {
+      starfallImg.classList.add('auto-lightbreath');
+      document.getElementById('lightSweep').classList.add('on');
+    }
+  }
+
+  function selectBackgroundByIdx(idx, silent = false) {
+    const wp = WALLPAPERS[idx];
+    if (!wp) return;
+    activeBgIdx = idx;
+    skyGrid.querySelectorAll('.sky-thumb').forEach((x, i) => x.classList.toggle('active', i === idx));
+    settingsBgPills.querySelectorAll('.seg-btn').forEach((x, i) => x.classList.toggle('active', i === idx));
+
+    if (wp.kind === 'video') {
+      bgVideo.src = wp.src;
+      bgVideo.classList.add('active');
+      bgVideo.play().catch(() => {});
+      bgVideoPlaying = true;
+      updateVideoButtons();
+    } else {
+      bgVideo.pause();
+      bgVideo.classList.remove('active');
+      starfallImg.style.backgroundImage = `url('${wp.src}')`;
+      applyStaticAnimStyle();
+    }
+    setVeilStrength(wp.veil);
+    if (!silent) {
+      showToast(`已切换壁纸：${wp.label}`);
+      showPetBubble(generateContextPetLine('wallpaper'), 'greeting');
+    }
+  }
+
+  function setVeilStrength(pct) {
+    document.documentElement.style.setProperty('--veil-strength', (pct / 100).toFixed(2));
+    document.getElementById('veilSlider').value = pct;
+    document.getElementById('veilVal').textContent = pct + '%';
+  }
+
+  function updateVideoButtons() {
+    const qb = document.getElementById('quickVideoPlayBtn');
+    const sb = document.getElementById('setPlayToggle');
+    qb.textContent = bgVideoPlaying ? '▶ 播放中' : '⏸ 已暂停';
+    qb.classList.toggle('on', bgVideoPlaying);
+    sb.textContent = bgVideoPlaying ? '暂停动态' : '继续播放';
+    const qm = document.getElementById('quickVideoMuteBtn');
+    const sm = document.getElementById('setMuteToggle');
+    qm.textContent = bgVideo.muted ? '🔇 静音' : '🔊 原声';
+    qm.classList.toggle('on', !bgVideo.muted);
+    sm.textContent = bgVideo.muted ? '原声：关' : '原声：开';
+    sm.classList.toggle('active', !bgVideo.muted);
+  }
+
+  /* =========================================================
+     8. 6-Layer Built-In Ambient FX Engine (Canvas 60fps!)
+        meteors | sparkles | sakura | snow | fireflies | rain
+     ========================================================= */
+  const fxCanvas = document.getElementById('fxCanvas');
+  const fctx = fxCanvas.getContext('2d');
+  let fxParticles = { sparkles: [], sakura: [], snow: [], fireflies: [], rain: [], meteors: [] };
+
+  function resizeFx() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = window.innerWidth, H = window.innerHeight;
+    fxCanvas.width = W * dpr; fxCanvas.height = H * dpr;
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    fxParticles.sparkles = Array.from({ length: 72 }, () => ({
+      x: Math.random() * W, y: Math.random() * H * 0.85,
+      s: 2 + Math.random() * 4.5, phase: Math.random() * Math.PI * 2, sp: 1.2 + Math.random() * 2.2
+    }));
+    fxParticles.sakura = Array.from({ length: 34 }, () => ({
+      x: Math.random() * W, y: Math.random() * H,
+      vx: -0.6 - Math.random() * 0.9, vy: 0.7 + Math.random() * 1.1,
+      rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 0.04,
+      size: 6 + Math.random() * 6, wobble: Math.random() * Math.PI * 2
+    }));
+    fxParticles.snow = Array.from({ length: 60 }, () => ({
+      x: Math.random() * W, y: Math.random() * H,
+      r: 1.4 + Math.random() * 3.4, vy: 0.6 + Math.random() * 1.3,
+      vx: (Math.random() - 0.5) * 0.6, phase: Math.random() * Math.PI * 2
+    }));
+    fxParticles.fireflies = Array.from({ length: 36 }, () => ({
+      x: Math.random() * W, y: Math.random() * H,
+      r: 2 + Math.random() * 3.5, vy: -0.25 - Math.random() * 0.55,
+      phase: Math.random() * Math.PI * 2, sp: 1.0 + Math.random() * 1.8
+    }));
+    fxParticles.rain = Array.from({ length: 95 }, () => ({
+      x: Math.random() * W, y: Math.random() * H,
+      len: 14 + Math.random() * 18, vy: 11 + Math.random() * 7
+    }));
+  }
+  resizeFx();
+  window.addEventListener('resize', resizeFx);
+
+  setInterval(() => {
+    if (activeFx.has('meteors') && Math.random() < 0.72 * fxIntensity) {
+      fxParticles.meteors.push({
+        x: window.innerWidth * (0.2 + Math.random() * 0.72),
+        y: window.innerHeight * (0.04 + Math.random() * 0.28),
+        vx: -7 - Math.random() * 3.5, vy: 3.3 + Math.random() * 1.8,
+        life: 0, maxLife: 40 + Math.random() * 24
+      });
+    }
+  }, 2200);
+
+  function drawFxLoop(ts) {
+    const t = ts * 0.001;
+    const W = window.innerWidth, H = window.innerHeight;
+    fctx.clearRect(0, 0, W, H);
+    const rgb = getComputedStyle(document.body).getPropertyValue('--shooting-color').trim() || '196, 228, 255';
+    const lim = (arr) => Math.min(arr.length, Math.round(arr.length * Math.min(1, fxIntensity * 0.75 + 0.25)));
+
+    // 1. ✨ 星光闪闪 (4-point diamond stars!)
+    if (activeFx.has('sparkles')) {
+      const n = lim(fxParticles.sparkles);
+      for (let i = 0; i < n; i++) {
+        const s = fxParticles.sparkles[i];
+        const a = Math.pow(0.5 + 0.5 * Math.sin(t * s.sp + s.phase), 2) * 0.88;
+        if (a < 0.08) continue;
+        fctx.save();
+        fctx.translate(s.x, s.y);
+        fctx.fillStyle = `rgba(${rgb}, ${a.toFixed(2)})`;
+        const r = s.s * (0.6 + 0.5 * a);
+        fctx.beginPath();
+        fctx.moveTo(0, -r); fctx.quadraticCurveTo(0, 0, r, 0);
+        fctx.quadraticCurveTo(0, 0, 0, r); fctx.quadraticCurveTo(0, 0, -r, 0);
+        fctx.quadraticCurveTo(0, 0, 0, -r);
+        fctx.fill();
+        fctx.restore();
+      }
+    }
+
+    // 2. 🌠 流星雨
+    if (activeFx.has('meteors')) {
+      for (let i = fxParticles.meteors.length - 1; i >= 0; i--) {
+        const m = fxParticles.meteors[i];
+        m.x += m.vx; m.y += m.vy; m.life++;
+        const alpha = Math.sin((m.life / m.maxLife) * Math.PI) * 0.86;
+        const grad = fctx.createLinearGradient(m.x, m.y, m.x - m.vx * 10, m.y - m.vy * 10);
+        grad.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(2)})`);
+        grad.addColorStop(1, `rgba(${rgb}, 0)`);
+        fctx.strokeStyle = grad; fctx.lineWidth = 1.8;
+        fctx.beginPath(); fctx.moveTo(m.x, m.y); fctx.lineTo(m.x - m.vx * 10, m.y - m.vy * 10); fctx.stroke();
+        if (m.life >= m.maxLife) fxParticles.meteors.splice(i, 1);
+      }
+    }
+
+    // 3. 🌸 落樱花瓣
+    if (activeFx.has('sakura')) {
+      const n = lim(fxParticles.sakura);
+      for (let i = 0; i < n; i++) {
+        const p = fxParticles.sakura[i];
+        p.x += p.vx + Math.sin(t * 1.4 + p.wobble) * 0.45;
+        p.y += p.vy; p.rot += p.vr;
+        if (p.y > H + 20) { p.y = -15; p.x = Math.random() * W; }
+        if (p.x < -20) p.x = W + 15;
+        fctx.save();
+        fctx.translate(p.x, p.y); fctx.rotate(p.rot);
+        fctx.fillStyle = 'rgba(255, 198, 224, 0.78)';
+        fctx.beginPath();
+        fctx.ellipse(0, 0, p.size, p.size * 0.56, 0, 0, Math.PI * 2);
+        fctx.fill();
+        fctx.restore();
+      }
+    }
+
+    // 4. ❄️ 轻雪飘落
+    if (activeFx.has('snow')) {
+      const n = lim(fxParticles.snow);
+      for (let i = 0; i < n; i++) {
+        const s = fxParticles.snow[i];
+        s.x += s.vx + Math.sin(t + s.phase) * 0.35; s.y += s.vy;
+        if (s.y > H + 10) { s.y = -10; s.x = Math.random() * W; }
+        const g = fctx.createRadialGradient(s.x, s.y, 0.2, s.x, s.y, s.r * 1.6);
+        g.addColorStop(0, 'rgba(255,255,255,0.88)'); g.addColorStop(1, 'rgba(220,240,255,0)');
+        fctx.fillStyle = g;
+        fctx.beginPath(); fctx.arc(s.x, s.y, s.r * 1.6, 0, Math.PI * 2); fctx.fill();
+      }
+    }
+
+    // 5. 🔥 暖光萤火
+    if (activeFx.has('fireflies')) {
+      const n = lim(fxParticles.fireflies);
+      for (let i = 0; i < n; i++) {
+        const f = fxParticles.fireflies[i];
+        f.y += f.vy; f.x += Math.sin(t * 1.2 + f.phase) * 0.45;
+        if (f.y < -15) { f.y = H + 15; f.x = Math.random() * W; }
+        const a = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * f.sp + f.phase));
+        const g = fctx.createRadialGradient(f.x, f.y, 0.5, f.x, f.y, f.r * 3.4);
+        g.addColorStop(0, `rgba(255, 224, 146, ${a.toFixed(2)})`);
+        g.addColorStop(1, 'rgba(255, 168, 72, 0)');
+        fctx.fillStyle = g;
+        fctx.beginPath(); fctx.arc(f.x, f.y, f.r * 3.4, 0, Math.PI * 2); fctx.fill();
+      }
+    }
+
+    // 6. 🌧️ 细雨微光
+    if (activeFx.has('rain')) {
+      const n = lim(fxParticles.rain);
+      fctx.strokeStyle = `rgba(${rgb}, 0.32)`; fctx.lineWidth = 1.1;
+      fctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const r = fxParticles.rain[i];
+        r.y += r.vy; r.x -= r.vy * 0.16;
+        if (r.y > H + 20) { r.y = -20; r.x = Math.random() * (W + 160); }
+        fctx.moveTo(r.x, r.y); fctx.lineTo(r.x - r.len * 0.16, r.y + r.len);
+      }
+      fctx.stroke();
+    }
+
+    requestAnimationFrame(drawFxLoop);
+  }
+  requestAnimationFrame(drawFxLoop);
+
+  /* =========================================================
+     9. Wire All Interactive Events (Pet, Studio, Permissions, Settings, Import)
+     ========================================================= */
+  // Brand name preview click
+  function setBrand(cn, en) {
+    document.getElementById('brandTitleText').textContent = cn;
+    document.getElementById('brandSubText').textContent = en;
+    document.title = `${cn} · ${en} — Spatial UI v2`;
+    document.getElementById('settingsFootBrand').textContent = `${cn} · ${en} — Spatial UI v2 完整交互原型`;
+    document.querySelectorAll('#brandNamePills .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.cn === cn));
+  }
+  document.getElementById('brandHome').addEventListener('click', () => {
+    brandIdx = (brandIdx + 1) % BRAND_PRESETS.length;
+    const b = BRAND_PRESETS[brandIdx];
+    setBrand(b.cn, b.en);
+    showToast(`品牌名预览：${b.cn} · ${b.en}（${b.desc}）`);
+  });
+  document.querySelectorAll('#brandNamePills .seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      setBrand(btn.dataset.cn, btn.dataset.en);
+      showToast(`已切换品牌名预览：${btn.dataset.cn} · ${btn.dataset.en}`);
+    });
+  });
+
+  // Sidebar Search, Segmented Tabs, Privacy & Add Partner
+  document.getElementById('toggleSearchBtn').addEventListener('click', (e) => {
+    const box = document.getElementById('sidebarSearch');
+    box.classList.toggle('open');
+    e.currentTarget.classList.toggle('active', box.classList.contains('open'));
+    if (box.classList.contains('open')) document.getElementById('sidebarSearchInput').focus();
+  });
+  document.getElementById('sidebarSearchInput').addEventListener('input', (e) => {
+    const q = e.target.value.trim();
+    renderPartners(q); renderSessions(q);
+  });
+  document.querySelectorAll('#navSeg .nav-seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#navSeg .nav-seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      showToast(btn.dataset.view === 'partners' ? '显示全部星辰伙伴' : '按最近聊天活跃排序');
+    });
+  });
+  document.getElementById('addPartnerBtn').addEventListener('click', () => showToast('打开「新建伙伴」向导（支持一键导入角色卡与小人）'));
+
+  function togglePrivacy() {
+    privacyMode = !privacyMode;
+    document.body.classList.toggle('privacy-on', privacyMode);
+    document.getElementById('privacyToggleBtn').classList.toggle('on', privacyMode);
+    document.getElementById('setPrivacySwitch').classList.toggle('on', privacyMode);
+    showToast(privacyMode ? '🔒 隐私模式已开启（侧栏摘要与标题已脱敏模糊）' : '已关闭隐私模式');
+  }
+  document.getElementById('privacyToggleBtn').addEventListener('click', togglePrivacy);
+  document.getElementById('setPrivacySwitch').addEventListener('click', togglePrivacy);
+
+  // Permissions Modal
+  const permOverlay = document.getElementById('permOverlay');
+  function openPermModal() { syncPermDisplay(); permOverlay.classList.add('open'); }
+  function closePermModal() { permOverlay.classList.remove('open'); }
+  document.getElementById('sidebarPermCard').addEventListener('click', openPermModal);
+  document.getElementById('openPermTopBtn').addEventListener('click', openPermModal);
+  document.getElementById('ctxOpenPermBtn').addEventListener('click', openPermModal);
+  document.getElementById('closePermBtn').addEventListener('click', closePermModal);
+  document.getElementById('donePermBtn').addEventListener('click', closePermModal);
+  permOverlay.addEventListener('click', (e) => { if (e.target === permOverlay) closePermModal(); });
+
+  function toggleMasterPerm() {
+    masterPermEnabled = !masterPermEnabled;
+    syncPermDisplay();
+    showToast(masterPermEnabled ? '🛡️ 电脑协同总开关已开启（按伙伴档位生效）' : '🛡️ 总开关已关闭，所有伙伴恢复仅聊天安全隔离');
+  }
+  document.getElementById('permMasterSwitch').addEventListener('click', toggleMasterPerm);
+  document.getElementById('setMasterPermSwitch').addEventListener('click', toggleMasterPerm);
+  document.querySelectorAll('#permLevelGroup .seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      PARTNERS[activeIdx].permLevel = btn.dataset.lvl;
+      if (btn.dataset.lvl !== '仅聊天' && !masterPermEnabled) masterPermEnabled = true;
+      syncPermDisplay();
+      showToast(`已将 ${PARTNERS[activeIdx].name} 权限设为：${btn.dataset.lvl}`);
+    });
+  });
+
+  // Palette Switcher
+  function applyPalette(id) {
+    document.body.setAttribute('data-palette', id);
+    document.querySelectorAll('.pearl').forEach(x => x.classList.toggle('active', x.dataset.p === id));
+    document.querySelectorAll('.set-pal-card').forEach(x => x.classList.toggle('active', x.dataset.p === id));
+    showToast(PALETTE_NAMES[id]);
+  }
+  document.querySelectorAll('.pearl').forEach(p => p.addEventListener('click', () => applyPalette(p.dataset.p)));
+  document.querySelectorAll('.set-pal-card').forEach(c => c.addEventListener('click', () => applyPalette(c.dataset.p)));
+
+  // Wallpaper Popover + Auto-Animate + 6 FX Toggles
+  const skyPopover = document.getElementById('skyPopover');
+  document.getElementById('toggleSkyPickerBtn').addEventListener('click', (e) => { e.stopPropagation(); skyPopover.classList.toggle('open'); });
+  skyPopover.addEventListener('click', (e) => e.stopPropagation());
+
+  document.getElementById('quickAutoAnimBtn').addEventListener('click', (e) => {
+    staticAutoAnim = !staticAutoAnim;
+    e.currentTarget.classList.toggle('on', staticAutoAnim);
+    e.currentTarget.textContent = `✨ 自动动态：${staticAutoAnim ? '开' : '关'}`;
+    applyStaticAnimStyle();
+    showToast(staticAutoAnim ? '静态壁纸自动生成动态已开启' : '已关闭静态壁纸自动动态');
+  });
+  document.querySelectorAll('#autoAnimModes .fx-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#autoAnimModes .fx-chip').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      staticAnimMode = btn.dataset.anim;
+      staticAutoAnim = true;
+      document.getElementById('quickAutoAnimBtn').classList.add('on');
+      document.getElementById('quickAutoAnimBtn').textContent = '✨ 自动动态：开';
+      applyStaticAnimStyle();
+      showToast(`静态动态模式：${btn.textContent}`);
+    });
+  });
+
+  document.querySelectorAll('#fxChips .fx-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.fx;
+      if (activeFx.has(k)) { activeFx.delete(k); btn.classList.remove('on'); }
+      else { activeFx.add(k); btn.classList.add('on'); }
+      showToast(`${btn.textContent}：${activeFx.has(k) ? '已开启' : '已关闭'}`);
+    });
+  });
+  document.getElementById('clearAllFxBtn').addEventListener('click', () => {
+    activeFx.clear();
+    document.querySelectorAll('#fxChips .fx-chip').forEach(b => b.classList.remove('on'));
+    showToast('已关闭全部前景特效（纯净壁纸）');
+  });
+
+  function toggleVideoPlay() {
+    if (!bgVideo.classList.contains('active')) { showToast('当前为静态/自动动态图画布'); return; }
+    if (bgVideo.paused) { bgVideo.play().catch(() => {}); bgVideoPlaying = true; }
+    else { bgVideo.pause(); bgVideoPlaying = false; }
+    updateVideoButtons();
+  }
+  function toggleVideoMute() { bgVideo.muted = !bgVideo.muted; updateVideoButtons(); showToast(bgVideo.muted ? '壁纸原声已静音' : '已开启壁纸环境原声'); }
+  window.setVideoRate = (rate, btn) => {
+    bgVideo.playbackRate = rate;
+    btn.parentElement.querySelectorAll('[data-rate]').forEach(b => b.classList.toggle('active', b === btn));
+  };
+  window.selectSeg = (btn) => btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+
+  document.getElementById('quickVideoPlayBtn').addEventListener('click', toggleVideoPlay);
+  document.getElementById('setPlayToggle').addEventListener('click', toggleVideoPlay);
+  document.getElementById('quickVideoMuteBtn').addEventListener('click', toggleVideoMute);
+  document.getElementById('setMuteToggle').addEventListener('click', toggleVideoMute);
+  document.getElementById('openWallpaperSettingsBtn').addEventListener('click', () => { skyPopover.classList.remove('open'); openSettings('pane-theme'); });
+  document.getElementById('setImportBgBtn').addEventListener('click', () => document.getElementById('skyFileInput').click());
+
+  document.getElementById('skyFileInput').addEventListener('change', (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    if (file.type.startsWith('video/')) {
+      bgVideo.src = URL.createObjectURL(file); bgVideo.classList.add('active'); bgVideo.play().catch(() => {});
+      bgVideoPlaying = true; updateVideoButtons(); setVeilStrength(42);
+      showToast(`已导入本地动态壁纸：${file.name} ✨`);
+    } else if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        bgVideo.pause(); bgVideo.classList.remove('active');
+        starfallImg.style.backgroundImage = `url('${ev.target.result}')`;
+        applyStaticAnimStyle(); setVeilStrength(44);
+        showToast(staticAutoAnim ? `已导入「${file.name}」并自动生成动态效果 ✨` : `已导入静态壁纸：${file.name}`);
+      };
+      reader.readAsDataURL(file);
+    }
+    e.target.value = '';
+  });
+
+  // Desk Pet Interactions (Smart Dialogue, Click Bubble to Chat, Drag-to-Run!)
+  const deskPet = document.getElementById('deskPet');
+  const petWrap = document.getElementById('petAvatarWrap');
+  document.getElementById('petBubble').addEventListener('click', () => {
+    if (!lastPetQuote) return;
+    const p = PARTNERS[activeIdx];
+    const sc = document.getElementById('chatScroll');
+    const aiMsg = { role: 'ai', dir: '（从右下角轻盈跃上对话框）', text: lastPetQuote };
+    p.messages.push(aiMsg);
+    sc.appendChild(createMsgNode(aiMsg, p));
+    sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+    document.getElementById('composerInput').focus();
+    showToast('已把小人的搭话接进主对话，快回复她吧 ✨');
+  });
+  document.getElementById('petChatNowBtn').addEventListener('click', () => showPetBubble(generateContextPetLine('chat'), 'greeting'));
+  document.getElementById('petPatBtn').addEventListener('click', () => showPetBubble(generateContextPetLine('pat'), 'notify'));
+  document.getElementById('petStudioBtn').addEventListener('click', () => openStudio());
+
+  function toggleAutoSpeak() {
+    petAutoSpeak = !petAutoSpeak;
+    document.getElementById('petAutoChatBtn').classList.toggle('on', petAutoSpeak);
+    document.getElementById('setAutoSpeakSwitch').classList.toggle('on', petAutoSpeak);
+    showToast(petAutoSpeak ? '小人自动上下文冒泡已开启' : '小人将保持安静，仅点击时回应');
+  }
+  document.getElementById('petAutoChatBtn').addEventListener('click', toggleAutoSpeak);
+  document.getElementById('setAutoSpeakSwitch').addEventListener('click', toggleAutoSpeak);
+
+  let dragPet = null;
+  petWrap.addEventListener('pointerdown', (e) => {
+    petWrap.setPointerCapture(e.pointerId);
+    const r = deskPet.getBoundingClientRect();
+    dragPet = { ox: e.clientX - r.left, oy: e.clientY - r.top, lx: e.clientX, moved: false };
+    deskPet.style.transition = 'none';
+  });
+  petWrap.addEventListener('pointermove', (e) => {
+    if (!dragPet) return;
+    const dx = e.clientX - dragPet.lx;
+    if (Math.abs(dx) > 1.5) {
+      dragPet.moved = true;
+      setPetMotion(dx > 0 ? 'runRight' : 'runLeft');
+      petPhys.dragTilt = Math.max(-0.32, Math.min(0.32, dx * 0.025));
+    }
+    dragPet.lx = e.clientX;
+    const nx = Math.max(10, Math.min(window.innerWidth - 130, e.clientX - dragPet.ox));
+    const ny = Math.max(60, Math.min(window.innerHeight - 140, e.clientY - dragPet.oy));
+    deskPet.style.left = nx + 'px'; deskPet.style.top = ny + 'px';
+    deskPet.style.right = 'auto'; deskPet.style.bottom = 'auto';
+  });
+  petWrap.addEventListener('pointerup', () => {
+    if (!dragPet) return;
+    const moved = dragPet.moved; dragPet = null; deskPet.style.transition = '';
+    petPhys.dragTilt = 0;
+    if (!moved) {
+      impulseSpring(petPhys, -10.5, 0.16);
+      showPetBubble(generateContextPetLine('pat'), 'notify');
+    } else {
+      impulseSpring(petPhys, -4.5, 0.08);
+      setPetMotion('idle');
+    }
+  });
+  petWrap.addEventListener('dblclick', () => openStudio());
+
+  // Studio, Auto-Cutout, Settings, Composer, Rail & Parallax
+  function autoRemoveSolidBg(dataUrl, callback) {
+    if (!autoCutoutEnabled) { callback(dataUrl); return; }
+    const img = new Image();
+    img.onload = () => {
+      const w = Math.min(img.width, 512), h = Math.round(img.height * (w / img.width));
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, w, h);
+      const im = ctx.getImageData(0, 0, w, h); const d = im.data;
+      let tc = 0;
+      for (const [cx, cy] of [[0,0],[w-1,0],[0,h-1],[w-1,h-1]]) if (d[(cy*w+cx)*4+3] < 220) tc++;
+      if (tc >= 2) { callback(dataUrl); return; }
+      const br = d[0], bg = d[1], bb = d[2], tol = 46;
+      const vis = new Uint8Array(w*h), st = [[0,0],[w-1,0],[0,h-1],[w-1,h-1]];
+      while (st.length) {
+        const [x,y] = st.pop();
+        if (x<0||y<0||x>=w||y>=h) continue;
+        const p = y*w+x; if (vis[p]) continue; vis[p] = 1;
+        const i = p*4, dist = Math.hypot(d[i]-br, d[i+1]-bg, d[i+2]-bb);
+        if (dist < tol) { d[i+3]=0; st.push([x+1,y],[x-1,y],[x,y+1],[x,y-1]); }
+      }
+      ctx.putImageData(im, 0, 0); callback(c.toDataURL('image/png'));
+    };
+    img.onerror = () => callback(dataUrl); img.src = dataUrl;
+  }
+
+  function readFigureFile(file, onLoad) {
+    if (!file) return;
+    if (file.type.startsWith('video/')) { onLoad(URL.createObjectURL(file), true); return; }
+    if (!file.type.startsWith('image/')) { showToast('支持 PNG/JPG/WebP/GIF/WebM'); return; }
+    const r = new FileReader();
+    r.onload = (ev) => {
+      if (file.type === 'image/gif' || file.type === 'image/svg+xml') onLoad(ev.target.result, false);
+      else autoRemoveSolidBg(ev.target.result, (out) => onLoad(out, false));
+    };
+    r.readAsDataURL(file);
+  }
+
+  function applyImportedFigure(src, isVideo) {
+    PARTNERS[activeIdx].customImage = isVideo ? null : src;
+    PARTNERS[activeIdx].customVideo = isVideo ? src : null;
+    updateAll();
+    showToast('已导入并自动合成 01–05 全套动作，已同步至右下角小人 ✨');
+  }
+  document.getElementById('importFigureBtn').addEventListener('click', () => document.getElementById('figureFileInput').click());
+  document.getElementById('figureFileInput').addEventListener('change', (e) => { readFigureFile(e.target.files[0], applyImportedFigure); e.target.value = ''; });
+  document.getElementById('poseFileInput').addEventListener('change', (e) => {
+    if (!pendingBindPose) return;
+    const pose = pendingBindPose;
+    readFigureFile(e.target.files[0], (src) => { PARTNERS[activeIdx].poseImages[pose] = src; activePose = pose; renderStageAndPetVisuals(); showToast('已绑定专属动作图 ✨'); });
+    e.target.value = '';
+  });
+  document.getElementById('resetFigureBtn').addEventListener('click', () => {
+    const p = PARTNERS[activeIdx]; p.customImage = null; p.customVideo = null; p.poseImages = {}; p.selectedPreset = 'silky';
+    updateAll(); impulseSpring(studioPhys, -9, 0.14); showToast('已恢复 60fps 高清丝滑小人');
+  });
+
+  const studioStage = document.getElementById('studioStage');
+  studioStage.addEventListener('dragover', (e) => { e.preventDefault(); studioStage.classList.add('dragover'); });
+  studioStage.addEventListener('dragleave', () => studioStage.classList.remove('dragover'));
+  studioStage.addEventListener('drop', (e) => { e.preventDefault(); studioStage.classList.remove('dragover'); readFigureFile(e.dataTransfer.files[0], applyImportedFigure); });
+
+  document.getElementById('heroOrb').addEventListener('click', () => {
+    impulseSpring(studioPhys, -12, 0.18);
+    const sp = document.getElementById('stageSpeech');
+    sp.textContent = generateContextPetLine('pat');
+    sp.classList.add('show');
+    setTimeout(() => sp.classList.remove('show'), 2200);
+  });
+
+  // Partner Profile Modal (Fixes 03 伙伴档案 click!)
+  const profileOverlay = document.getElementById('profileOverlay');
+  function openProfileModal() {
+    const p = PARTNERS[activeIdx];
+    document.getElementById('profModalTitle').textContent = `${p.name} · 伙伴档案`;
+    const av = document.getElementById('profAvatarPreview');
+    av.innerHTML = getAvatarHTML(p); av.style.background = p.gradient;
+    document.getElementById('profNameInput').value = p.name;
+    document.getElementById('profMoodInput').value = p.mood;
+    document.getElementById('profDescInput').value = p.desc;
+    document.getElementById('profPersonaInput').value = p.persona || '';
+    document.querySelectorAll('#profModelGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.m === p.model));
+    profileOverlay.classList.add('open');
+  }
+  function closeProfileModal() { profileOverlay.classList.remove('open'); }
+  document.getElementById('miniStageTrigger').addEventListener('click', openProfileModal);
+  document.getElementById('closeProfileBtn').addEventListener('click', closeProfileModal);
+  profileOverlay.addEventListener('click', (e) => { if (e.target === profileOverlay) closeProfileModal(); });
+  document.querySelectorAll('#profModelGroup .seg-btn').forEach(b => b.addEventListener('click', () => selectSeg(b)));
+  document.getElementById('profToStudioBtn').addEventListener('click', () => { closeProfileModal(); openStudio(); });
+  document.getElementById('profToPermBtn').addEventListener('click', () => { closeProfileModal(); openPermModal(); });
+  document.getElementById('saveProfileBtn').addEventListener('click', () => {
+    const p = PARTNERS[activeIdx];
+    p.name = document.getElementById('profNameInput').value.trim() || p.name;
+    p.mood = document.getElementById('profMoodInput').value.trim() || p.mood;
+    p.desc = document.getElementById('profDescInput').value.trim() || p.desc;
+    p.persona = document.getElementById('profPersonaInput').value.trim();
+    const actM = document.querySelector('#profModelGroup .seg-btn.active');
+    if (actM) p.model = actM.dataset.m;
+    updateAll();
+    closeProfileModal();
+    showToast(`已保存 ${p.name} 的伙伴档案与人设 ✨`);
+  });
+
+  const studioOverlay = document.getElementById('studioOverlay');
+  function openStudio() { studioOverlay.classList.add('open'); renderStageAndPetVisuals(); }
+  function closeStudio() { studioOverlay.classList.remove('open'); }
+  document.getElementById('partnerCapsule').addEventListener('click', openStudio);
+  document.getElementById('openStudioFooter').addEventListener('click', openStudio);
+  document.getElementById('closeStudioBtn').addEventListener('click', closeStudio);
+  studioOverlay.addEventListener('click', (e) => { if (e.target === studioOverlay) closeStudio(); });
+
+  document.querySelectorAll('.studio-tab').forEach(tab => {
+    tab.addEventListener('click', (e) => {
+      if (e.target.closest('.pose-bind-btn')) return;
+      document.querySelectorAll('.studio-tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active'); activePose = tab.dataset.pose;
+      renderStageAndPetVisuals();
+    });
+  });
+  document.querySelectorAll('.pose-bind-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => { e.stopPropagation(); pendingBindPose = btn.dataset.bind; document.getElementById('poseFileInput').click(); });
+  });
+
+  document.getElementById('autoCutoutToggle').addEventListener('click', (e) => {
+    autoCutoutEnabled = !autoCutoutEnabled;
+    e.currentTarget.classList.toggle('on', autoCutoutEnabled);
+    e.currentTarget.innerHTML = `<span>✂</span><span>自动抠底：${autoCutoutEnabled ? '开' : '关'}</span>`;
+  });
+  function togglePetMode() {
+    petVisible = !petVisible;
+    deskPet.classList.toggle('hidden', !petVisible);
+    const b = document.getElementById('togglePetModeBtn');
+    b.classList.toggle('on', petVisible); b.innerHTML = `<span>✦</span><span>常驻小人：${petVisible ? '开' : '关'}</span>`;
+    document.getElementById('setPetSwitch').classList.toggle('on', petVisible);
+  }
+  document.getElementById('togglePetModeBtn').addEventListener('click', togglePetMode);
+  document.getElementById('setPetSwitch').addEventListener('click', togglePetMode);
+
+  // Settings Modal
+  const settingsOverlay = document.getElementById('settingsOverlay');
+  function openSettings(paneId = 'pane-theme') {
+    settingsOverlay.classList.add('open');
+    document.querySelectorAll('.set-tab').forEach(t => t.classList.toggle('active', t.dataset.pane === paneId));
+    document.querySelectorAll('.set-pane').forEach(p => p.classList.toggle('active', p.id === paneId));
+  }
+  function closeSettings() { settingsOverlay.classList.remove('open'); }
+  document.getElementById('openSettingsBtn').addEventListener('click', () => openSettings('pane-theme'));
+  document.getElementById('closeSettingsBtn').addEventListener('click', closeSettings);
+  settingsOverlay.addEventListener('click', (e) => { if (e.target === settingsOverlay) closeSettings(); });
+  document.querySelectorAll('.set-tab').forEach(t => t.addEventListener('click', () => openSettings(t.dataset.pane)));
+
+  document.getElementById('veilSlider').addEventListener('input', (e) => setVeilStrength(e.target.value));
+  document.getElementById('fxIntSlider').addEventListener('input', (e) => {
+    fxIntensity = e.target.value / 100;
+    document.getElementById('fxIntVal').textContent = e.target.value + '%';
+  });
+  document.getElementById('alphaSlider').addEventListener('input', (e) => {
+    document.getElementById('alphaVal').textContent = e.target.value + '%';
+    document.documentElement.style.setProperty('--bubble-alpha', (e.target.value / 100).toFixed(2));
+  });
+  document.querySelectorAll('#fontSegGroup .seg-btn').forEach(b => b.addEventListener('click', () => {
+    selectSeg(b); document.documentElement.style.setProperty('--msg-font-size', b.dataset.fs + 'px');
+  }));
+  document.getElementById('resetAppearanceBtn').addEventListener('click', () => {
+    applyPalette('starlight'); selectBackgroundByIdx(0);
+    document.documentElement.style.setProperty('--bubble-alpha', '0.84');
+    document.documentElement.style.setProperty('--msg-font-size', '14px');
+    showToast('已恢复默认外观');
+  });
+
+  // Rail, Context, Composer & Quick Tray
+  document.getElementById('toggleRailBtn').addEventListener('click', () => document.getElementById('navIsland').classList.toggle('collapsed'));
+  document.getElementById('toggleContextBtn').addEventListener('click', () => document.getElementById('contextIsland').classList.toggle('hidden'));
+  document.getElementById('closeContextBtn').addEventListener('click', () => document.getElementById('contextIsland').classList.add('hidden'));
+  document.getElementById('newChatBtn').addEventListener('click', () => { PARTNERS[activeIdx].sessions.unshift(`新的星光对话 ${PARTNERS[activeIdx].sessions.length + 1}`); activeSessionIdx = 0; renderSessions(); });
+
+  const plusBtn = document.getElementById('plusBtn'), quickTray = document.getElementById('quickTray');
+  plusBtn.addEventListener('click', (e) => { e.stopPropagation(); plusBtn.classList.toggle('open'); quickTray.classList.toggle('open'); });
+  document.addEventListener('click', () => { plusBtn.classList.remove('open'); quickTray.classList.remove('open'); skyPopover.classList.remove('open'); });
+  quickTray.querySelectorAll('.tray-pill').forEach(btn => btn.addEventListener('click', () => {
+    const a = btn.dataset.action;
+    if (a === 'studio') openStudio();
+    else if (a === 'perm') openPermModal();
+    else if (a === 'petSpeak') showPetBubble(generateContextPetLine('chat'), 'greeting');
+    else if (a === 'pet') togglePetMode();
+  }));
+
+  const composerInput = document.getElementById('composerInput');
+  composerInput.addEventListener('input', () => { composerInput.style.height = 'auto'; composerInput.style.height = Math.min(composerInput.scrollHeight, 120) + 'px'; });
+  composerInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } });
+  document.getElementById('sendBtn').addEventListener('click', () => sendMessage());
+
+  // Parallax + Spotlight
+  document.querySelectorAll('.spotlight-surface').forEach(el => el.addEventListener('mousemove', (e) => {
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+    el.style.setProperty('--my', (e.clientY - r.top) + 'px');
+  }));
+  window.addEventListener('mousemove', (e) => {
+    mouseNX = (e.clientX / window.innerWidth - 0.5) * 2;
+    mouseNY = (e.clientY / window.innerHeight - 0.5) * 2;
+    const mult = (staticAutoAnim && staticAnimMode === 'parallax') ? -22 : -10;
+    const nx = (e.clientX / window.innerWidth - 0.5) * mult;
+    const ny = (e.clientY / window.innerHeight - 0.5) * (mult * 0.8);
+    if (!starfallImg.classList.contains('auto-kenburns')) starfallImg.style.transform = `scale(1.06) translate(${nx.toFixed(1)}px, ${ny.toFixed(1)}px)`;
+    bgVideo.style.transform = `scale(1.04) translate(${(nx*0.6).toFixed(1)}px, ${(ny*0.6).toFixed(1)}px)`;
+  });
+
+  /* =========================================================
+     10. AAA Celestial Memory Universe Canvas
+     ========================================================= */
+  const universeOverlay = document.getElementById('universeOverlay');
+  const openUniverse = () => { universeOverlay.classList.add('open'); resizeUniverseCanvas(); };
+  const closeUniverse = () => universeOverlay.classList.remove('open');
+  document.getElementById('openUniverseBtn').addEventListener('click', openUniverse);
+  document.getElementById('ctxUniverseCard').addEventListener('click', openUniverse);
+  document.getElementById('closeUniverseBtn').addEventListener('click', closeUniverse);
+  universeOverlay.addEventListener('click', (e) => { if (e.target === universeOverlay) closeUniverse(); });
+
+  const uCanvas = document.getElementById('universeCanvas'), uctx = uCanvas.getContext('2d');
+  let uTime = 0, uPaused = false, uHoverIdx = -1, uSelectedIdx = -1, uFilterCat = 'all', uZoom = 1, uPanX = 0, uPanY = 0, uTargetShiftX = 0, uShiftX = 0;
+  let uBgStars = [], uPulses = [], uCometBirth = null;
+  const CAT_STYLES = {
+    '偏好': { core: '#e8f7ff', mid: '#63beff', deep: '#1c4f9c', glow: '108, 200, 255', type: 'ice' },
+    '约定': { core: '#fff7e0', mid: '#f6bf6b', deep: '#8f4f1c', glow: '246, 196, 120', type: 'ringed' },
+    '事件': { core: '#f4ecff', mid: '#b794ff', deep: '#4c2c94', glow: '185, 156, 255', type: 'aurora' },
+    '习惯': { core: '#e6fff6', mid: '#66dfb6', deep: '#1b6d5c', glow: '109, 226, 184', type: 'jade' },
+    '限时': { core: '#fff0f7', mid: '#f490c2', deep: '#8c2d64', glow: '244, 150, 196', type: 'ephemeral' }
+  };
+  const NODES = [
+    { id: 0, title: '偏爱窗外流星与静谧夜空', cat: '偏好', temporal: '长期记忆 · 已确认', quote: '「你最喜欢的流星星空完完整整铺满了整个画面。」', weight: 96, orbit: 118, tilt: 0.56, rot: -0.14, speed: 0.19, phase: 0.35, size: 13, links: [3, 6] },
+    { id: 1, title: '周末一起整理歌剧曲谱与排练', cat: '约定', temporal: '已设提醒 · 本周六 15:00', quote: '「说好周末下午泡一壶伯爵茶，把曲谱按幕次归档好。」', weight: 94, orbit: 176, tilt: 0.54, rot: 0.12, speed: 0.14, phase: 2.15, size: 15, links: [2, 7] },
+    { id: 2, title: '傍晚在河岸边吹风喝热拿铁', cat: '事件', temporal: '珍藏瞬间 · 3 天前', quote: '「晚风吹过河面的时候，热拿铁还带着肉桂香。」', weight: 88, orbit: 226, tilt: 0.52, rot: -0.08, speed: 0.11, phase: 3.65, size: 13.5, links: [1, 8] },
+    { id: 3, title: '夜晚偏好低眩光透光薄雾界面', cat: '习惯', temporal: '长期偏好 · 高置信度', quote: '「浅色模式下也保留轻柔雾纱与星空。」', weight: 91, orbit: 146, tilt: 0.58, rot: 0.06, speed: 0.16, phase: 5.05, size: 12.5, links: [0, 4] },
+    { id: 4, title: '本周正集中打磨星栖 UI v2 视觉', cat: '限时', temporal: '限时状态 · 剩余 4 天', quote: '「把交互做得灵动柔和，守住全屏动态壁纸。」', weight: 95, orbit: 262, tilt: 0.50, rot: -0.10, speed: 0.095, phase: 5.75, size: 14, links: [0, 3] },
+    { id: 5, title: '更喜欢轻盈简短的问候开场', cat: '偏好', temporal: '长期记忆 · 已确认', quote: '「像朋友在桌角轻声打招呼就好。」', weight: 85, orbit: 202, tilt: 0.55, rot: 0.16, speed: 0.125, phase: 0.95, size: 11.5, links: [6] },
+    { id: 6, title: '习惯深夜听轻柔钢琴与壁炉声', cat: '习惯', temporal: '长期偏好 · 已确认', quote: '「写东西的时候有一点氛围白噪音会更专注。」', weight: 84, orbit: 288, tilt: 0.52, rot: 0.05, speed: 0.085, phase: 1.55, size: 12, links: [0, 5] },
+    { id: 7, title: '每次视觉大改都先做实拍验收', cat: '约定', temporal: '长期约定 · 置顶', quote: '「满意后再合入主版本。」', weight: 93, orbit: 244, tilt: 0.56, rot: -0.18, speed: 0.105, phase: 4.35, size: 14, links: [1, 4] },
+    { id: 8, title: '迎来芙宁娜、胡桃与神里绫华小人', cat: '事件', temporal: '里程碑 · 今天', quote: '「三套 72 帧透明小人正式入驻星栖桌角！」', weight: 96, orbit: 162, tilt: 0.53, rot: -0.05, speed: 0.15, phase: 2.85, size: 12.5, links: [2] }
+  ];
+  function resizeUniverseCanvas() {
+    const r = uCanvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    uCanvas.width = r.width * dpr; uCanvas.height = r.height * dpr; uctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    uBgStars = Array.from({ length: 190 }, () => ({ x: Math.random()*r.width, y: Math.random()*r.height, r: 0.45+Math.random()*1.45, depth: 0.3+Math.random()*0.7, phase: Math.random()*Math.PI*2, hue: Math.random()<0.25?'255,226,186':'202,224,255' }));
+  }
+  function getPlanetPos(n, cx, cy) {
+    const ang = n.phase + uTime * n.speed, lx = Math.cos(ang)*n.orbit*uZoom, ly = Math.sin(ang)*n.orbit*n.tilt*uZoom;
+    const cosR = Math.cos(n.rot), sinR = Math.sin(n.rot);
+    const depth = Math.sin(ang);
+    return { x: cx + lx*cosR - ly*sinR, y: cy + lx*sinR + ly*cosR, depth, scale: 0.84 + (depth+1)*0.15 };
+  }
+  function openUniverseDetail(idx) {
+    uSelectedIdx = idx; const n = NODES[idx], st = CAT_STYLES[n.cat];
+    document.getElementById('uDetailCat').innerHTML = `<span class="u-dot" style="background:${st.mid}"></span>${n.cat}`;
+    document.getElementById('uDetailTitle').textContent = n.title;
+    document.getElementById('uDetailTemporal').textContent = n.temporal;
+    document.getElementById('uDetailQuote').textContent = n.quote;
+    document.getElementById('uDetailWeight').textContent = n.weight + '%';
+    document.getElementById('uDetailBar').style.width = n.weight + '%';
+    document.getElementById('uDetailCard').classList.add('open');
+    uTargetShiftX = -115;
+  }
+  function closeUniverseDetail() { uSelectedIdx = -1; document.getElementById('uDetailCard').classList.remove('open'); uTargetShiftX = 0; }
+  document.getElementById('uDetailClose').addEventListener('click', closeUniverseDetail);
+  document.querySelectorAll('.u-filter-pill').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('.u-filter-pill').forEach(x => x.classList.remove('active')); b.classList.add('active'); uFilterCat = b.dataset.cat; }));
+  document.getElementById('uBirthBtn').addEventListener('click', () => {
+    const r = uCanvas.getBoundingClientRect(), cats = ['偏好','约定','事件','习惯','限时'];
+    uCometBirth = { sx: r.width*0.08, sy: r.height*0.14, t: 0, node: { id: NODES.length, title: `新诞生的星辰记忆 #${NODES.length+1}`, cat: cats[NODES.length%5], temporal: '刚刚点亮', quote: '「带着星尘尾迹汇入星轨的新记忆。」', weight: 98, orbit: 132+(NODES.length%5)*34, tilt: 0.54, rot: (Math.random()-0.5)*0.25, speed: 0.14, phase: Math.random()*6.28, size: 13.5, links: [0] } };
+  });
+  let uDrag = null;
+  uCanvas.addEventListener('pointerdown', (e) => { uDrag = { sx: e.clientX, sy: e.clientY, px: uPanX, py: uPanY, moved: false }; });
+  uCanvas.addEventListener('pointermove', (e) => {
+    const r = uCanvas.getBoundingClientRect();
+    if (uDrag) { const dx = e.clientX-uDrag.sx, dy = e.clientY-uDrag.sy; if (Math.hypot(dx,dy)>4) uDrag.moved=true; uPanX=Math.max(-180,Math.min(180,uDrag.px+dx)); uPanY=Math.max(-120,Math.min(120,uDrag.py+dy)); return; }
+    const mx = e.clientX-r.left, my = e.clientY-r.top, cx = r.width/2+uShiftX+uPanX, cy = r.height/2+16+uPanY;
+    uHoverIdx = -1;
+    NODES.forEach((n, idx) => { if (uFilterCat!=='all' && n.cat!==uFilterCat) return; const p = getPlanetPos(n, cx, cy); if (Math.hypot(mx-p.x, my-p.y) < n.size*p.scale+15) uHoverIdx = idx; });
+    uPaused = uHoverIdx !== -1;
+  });
+  uCanvas.addEventListener('pointerup', () => { if (uDrag && !uDrag.moved) { if (uHoverIdx!==-1) openUniverseDetail(uHoverIdx); else closeUniverseDetail(); } uDrag = null; });
+  uCanvas.addEventListener('wheel', (e) => { e.preventDefault(); uZoom = Math.max(0.72, Math.min(1.42, uZoom - e.deltaY*0.0008)); }, { passive: false });
+
+  function drawMainStar(cx, cy, t) {
+    const R = 40 * uZoom;
+    const corona = uctx.createRadialGradient(cx, cy, R*0.4, cx, cy, R*2.7);
+    corona.addColorStop(0, 'rgba(130,202,255,0.34)'); corona.addColorStop(0.5, 'rgba(118,160,255,0.12)'); corona.addColorStop(1, 'rgba(0,0,0,0)');
+    uctx.fillStyle = corona; uctx.beginPath(); uctx.arc(cx, cy, R*2.7, 0, Math.PI*2); uctx.fill();
+    uctx.save(); uctx.translate(cx, cy); uctx.rotate(-0.26); uctx.strokeStyle = 'rgba(210,234,255,0.44)'; uctx.lineWidth = 1.6;
+    uctx.beginPath(); uctx.ellipse(0, 0, R*1.56, R*0.46, 0, Math.PI, Math.PI*2); uctx.stroke(); uctx.restore();
+    uctx.save(); uctx.beginPath(); uctx.arc(cx, cy, R, 0, Math.PI*2); uctx.clip();
+    const bg = uctx.createRadialGradient(cx-R*0.36, cy-R*0.36, R*0.1, cx, cy, R*1.05);
+    bg.addColorStop(0, '#f5fbff'); bg.addColorStop(0.3, '#9cd4ff'); bg.addColorStop(0.65, '#4177d8'); bg.addColorStop(1, '#16295e');
+    uctx.fillStyle = bg; uctx.fillRect(cx-R, cy-R, R*2, R*2);
+    for (let i=-2; i<=2; i++) { uctx.strokeStyle = i%2===0?'rgba(230,246,255,0.16)':'rgba(182,164,255,0.14)'; uctx.lineWidth = R*0.18; uctx.beginPath(); uctx.ellipse(cx+Math.sin(t*0.7+i)*R*0.08, cy+i*R*0.28, R*1.1, R*0.26, -0.18, 0, Math.PI*2); uctx.stroke(); }
+    uctx.restore();
+    uctx.save(); uctx.translate(cx, cy); uctx.rotate(-0.26); uctx.strokeStyle = 'rgba(232,244,255,0.88)'; uctx.lineWidth = 2;
+    uctx.beginPath(); uctx.ellipse(0, 0, R*1.56, R*0.46, 0, 0, Math.PI); uctx.stroke(); uctx.restore();
+    uctx.fillStyle = 'rgba(234,244,255,0.8)'; uctx.font = '600 11.5px "Microsoft YaHei UI", sans-serif'; uctx.textAlign = 'center';
+    uctx.fillText(`${PARTNERS[activeIdx].name} · 主星`, cx, cy + R + 22);
+  }
+  function drawPlanet(n, pos, isH, isS, dim, t) {
+    const st = CAT_STYLES[n.cat], r = n.size*pos.scale*uZoom*(isH||isS?1.26:1);
+    uctx.save(); uctx.globalAlpha = dim ? 0.22 : (isH||isS ? 1 : Math.min(1, 0.72+(pos.depth+1)*0.14));
+    if (st.type === 'ringed') { uctx.save(); uctx.translate(pos.x, pos.y); uctx.rotate(-0.32); uctx.strokeStyle='rgba(255,224,166,0.52)'; uctx.lineWidth=2.5; uctx.beginPath(); uctx.ellipse(0,0,r*1.85,r*0.52,0,Math.PI,Math.PI*2); uctx.stroke(); uctx.restore(); }
+    uctx.save(); uctx.beginPath(); uctx.arc(pos.x, pos.y, r, 0, Math.PI*2); uctx.clip();
+    const pg = uctx.createRadialGradient(pos.x-r*0.35, pos.y-r*0.35, r*0.08, pos.x, pos.y, r*1.05);
+    pg.addColorStop(0, st.core); pg.addColorStop(0.45, st.mid); pg.addColorStop(1, st.deep);
+    uctx.fillStyle = pg; uctx.fillRect(pos.x-r, pos.y-r, r*2, r*2); uctx.restore();
+    if (st.type === 'ringed') { uctx.save(); uctx.translate(pos.x, pos.y); uctx.rotate(-0.32); uctx.strokeStyle='rgba(255,236,192,0.86)'; uctx.lineWidth=2.5; uctx.beginPath(); uctx.ellipse(0,0,r*1.85,r*0.52,0,0,Math.PI); uctx.stroke(); uctx.restore(); }
+    if (st.type === 'ice') { const ma = t*1.5+n.id; uctx.fillStyle='#e8f7ff'; uctx.beginPath(); uctx.arc(pos.x+Math.cos(ma)*r*1.65, pos.y+Math.sin(ma)*r*0.82, 2.2, 0, Math.PI*2); uctx.fill(); }
+    if (st.type === 'ephemeral') { uctx.save(); uctx.setLineDash([3,4]); uctx.strokeStyle='rgba(255,196,226,0.65)'; uctx.lineWidth=1.3; uctx.beginPath(); uctx.arc(pos.x, pos.y, r+6, 0, Math.PI*2); uctx.stroke(); uctx.restore(); }
+    if (isH||isS) { uctx.strokeStyle='rgba(234,246,255,0.84)'; uctx.lineWidth=1.2; uctx.beginPath(); uctx.arc(pos.x, pos.y, r+9, 0, Math.PI*2); uctx.stroke(); }
+    uctx.fillStyle = isH||isS ? '#fff' : 'rgba(226,238,255,0.84)'; uctx.font = '11px "Microsoft YaHei UI", sans-serif'; uctx.textAlign = 'center';
+    uctx.fillText(isH||isS ? n.title.slice(0,10)+'…' : n.cat, pos.x, pos.y + r + 16);
+    uctx.restore();
+  }
+  function drawUniverse(ts) {
+    if (universeOverlay.classList.contains('open')) {
+      const t = ts * 0.001; if (!uPaused) uTime += 0.0095; uShiftX += (uTargetShiftX - uShiftX) * 0.1;
+      const r = uCanvas.getBoundingClientRect(), cx = r.width/2+uShiftX+uPanX, cy = r.height/2+16+uPanY;
+      uctx.clearRect(0, 0, r.width, r.height);
+      for (const s of uBgStars) { uctx.fillStyle = `rgba(${s.hue},${(0.25+0.55*(0.5+0.5*Math.sin(t+s.phase))).toFixed(2)})`; uctx.beginPath(); uctx.arc(s.x, s.y, s.r, 0, Math.PI*2); uctx.fill(); }
+      const pos = NODES.map(n => getPlanetPos(n, cx, cy));
+      NODES.forEach((n, idx) => { uctx.save(); uctx.translate(cx, cy); uctx.rotate(n.rot); uctx.strokeStyle = 'rgba(176,212,255,0.11)'; uctx.lineWidth = 0.9; uctx.beginPath(); uctx.ellipse(0,0,n.orbit*uZoom,n.orbit*n.tilt*uZoom,0,0,Math.PI*2); uctx.stroke(); uctx.restore(); });
+      const queue = NODES.map((n, idx) => ({ kind:'p', n, idx, pos: pos[idx], depth: pos[idx].depth }));
+      queue.push({ kind:'m', depth: 0 }); queue.sort((a,b) => a.depth - b.depth);
+      for (const q of queue) { if (q.kind==='m') drawMainStar(cx, cy, t); else drawPlanet(q.n, q.pos, q.idx===uHoverIdx, q.idx===uSelectedIdx, uFilterCat!=='all'&&q.n.cat!==uFilterCat, t); }
+      if (uCometBirth) { uCometBirth.t += 0.04; const tg = getPlanetPos(uCometBirth.node, cx, cy); const k = Math.min(1, uCometBirth.t); const x = uCometBirth.sx+(tg.x-uCometBirth.sx)*k, y = uCometBirth.sy+(tg.y-uCometBirth.sy)*k; uctx.fillStyle='#fff'; uctx.beginPath(); uctx.arc(x, y, 4.5, 0, Math.PI*2); uctx.fill(); if (k>=1) { NODES.push(uCometBirth.node); openUniverseDetail(NODES.length-1); uCometBirth=null; } }
+    }
+    requestAnimationFrame(drawUniverse);
+  }
+  requestAnimationFrame(drawUniverse);
+
+  // Boot
+  buildWallpaperSelectors();
+  const params = new URLSearchParams(location.search);
+  const initPalette = params.get('palette');
+  if (initPalette && PALETTE_NAMES[initPalette]) {
+    document.querySelectorAll('.pearl').forEach(x => x.classList.toggle('active', x.dataset.p === initPalette));
+    document.querySelectorAll('.set-pal-card').forEach(x => x.classList.toggle('active', x.dataset.p === initPalette));
+  }
+  updateAll();
+  const bgKey = params.get('bg');
+  if (bgKey) {
+    const idx = WALLPAPERS.findIndex(w => w.id === bgKey);
+    if (idx !== -1) selectBackgroundByIdx(idx, true);
+  }
+  if (params.get('fx')) {
+    activeFx.clear();
+    params.get('fx').split(',').forEach(k => activeFx.add(k));
+    document.querySelectorAll('#fxChips .fx-chip').forEach(b => b.classList.toggle('on', activeFx.has(b.dataset.fx)));
+  }
+  if (params.get('studio') === '1') openStudio();
+  if (params.get('profile') === '1') openProfileModal();
+  if (params.get('perm') === '1') openPermModal();
+  if (params.get('settings') === '1') openSettings(params.get('pane') || 'pane-theme');
+  if (params.get('universe') === '1') { openUniverse(); setTimeout(() => openUniverseDetail(1), 220); }
+</script>
+</body>
+</html>

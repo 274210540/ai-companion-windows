@@ -62,6 +62,62 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
+  testWidgets(
+    'quoted context stays inert, regenerate retains original on failure',
+    (t) async {
+      t.view.physicalSize = const Size(920, 640);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      FlutterSecureStorage.setMockInitialValues({'fixture': 'test'});
+      final client = _Client();
+      final source = db.beginTurn(partner, session, '测试句子');
+      db.finish(partner, source, r'明天三点提醒我看 D:\重庆大学', 'complete');
+      db.option('enabled', 1);
+      db.option('remind', 1);
+      await t.pumpWidget(CompanionApp(store: db, client: client));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('开启隐私模式'));
+      await t.pumpAndSettle();
+      expect(find.text('测试句子'), findsNothing);
+      await t.tap(find.text('继续最近的会话'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('引用回复').last);
+      await t.pumpAndSettle();
+      expect(find.byTooltip('取消引用'), findsOneWidget);
+      await t.enterText(find.byType(TextField), '这句话什么意思');
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pump(const Duration(milliseconds: 80));
+      expect(client.sent.single, contains('提醒我'));
+      expect(db.rules, isEmpty);
+      Future<void> complete(String text) async {
+        client.streams.last.add(text);
+        unawaited(client.streams.last.close());
+        await t.pump(const Duration(milliseconds: 100));
+        await t.pumpAndSettle();
+      }
+
+      await complete('第一版');
+      await t.tap(find.text('重新生成'));
+      await t.pump(const Duration(milliseconds: 80));
+      expect(client.sent, hasLength(2));
+      client.streams.last.addError(const ChatProblem('network', '离线'));
+      await t.pump(const Duration(milliseconds: 100));
+      await t.pumpAndSettle();
+      expect(db.messages(partner, session).last['body'], '第一版');
+      await t.tap(find.text('重新生成'));
+      await t.pump(const Duration(milliseconds: 80));
+      await complete('第二版');
+      expect(db.messages(partner, session).last['body'], '第二版');
+      await t.tap(find.byTooltip('上一版'));
+      await t.pumpAndSettle();
+      expect(db.messages(partner, session), hasLength(4));
+      expect(db.messages(partner, session).last['body'], '第一版');
+      expect(db.rules, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test('legacy v4 plus v5 migration, backups and foreign keys', () {
     db.saveSharedMemory(null, '目标', '阅读', '每天读书');
     db.saveMemory(partner, null, '基本信息', '名字', 'A');

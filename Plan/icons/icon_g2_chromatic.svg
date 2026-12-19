@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Deep obsidian slate with subtle indigo atmosphere -->
+    <linearGradient id="g2-bg" x1="16%" y1="0%" x2="84%" y2="100%">
+      <stop offset="0%" stop-color="#19243B"/>
+      <stop offset="50%" stop-color="#0B1222"/>
+      <stop offset="100%" stop-color="#060912"/>
+    </linearGradient>
+    <radialGradient id="g2-topglow" cx="32%" cy="10%" r="65%">
+      <stop offset="0%" stop-color="#76B8FF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#76B8FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="g2-rim" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="28%" stop-color="#B8D8FF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <!-- Stepped celestial tonal palette: porcelain-white -> glacial blue -> twilight lavender-blue -->
+    <linearGradient id="g2-band0" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E4F0FF"/>
+    </linearGradient>
+    <linearGradient id="g2-band1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A8D8FF"/>
+      <stop offset="100%" stop-color="#75B5F5"/>
+    </linearGradient>
+    <linearGradient id="g2-band2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6B98E8"/>
+      <stop offset="100%" stop-color="#4A6EC2"/>
+    </linearGradient>
+    <linearGradient id="g2-band3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8A88D6"/>
+      <stop offset="100%" stop-color="#5356A8"/>
+    </linearGradient>
+    <linearGradient id="g2-dot" x1="18%" y1="12%" x2="84%" y2="88%">
+      <stop offset="0%" stop-color="#FFF6E5"/>
+      <stop offset="100%" stop-color="#F0BF82"/>
+    </linearGradient>
+    <clipPath id="g2-disc-clip">
+      <circle cx="118" cy="136" r="66"/>
+    </clipPath>
+    <clipPath id="g2-clip">
+      <rect x="4" y="4" width="248" height="248" rx="56" ry="56"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#g2-clip)">
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#g2-bg)"/>
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#g2-topglow)"/>
+
+    <!-- Stepped chromatic bands clipped to exact circle: modern editorial color hierarchy -->
+    <g clip-path="url(#g2-disc-clip)">
+      <g transform="translate(118 136) rotate(-38)">
+        <!-- Upper hemisphere (Porcelain Moon White) -->
+        <rect x="-84" y="-84" width="168" height="88" fill="url(#g2-band0)"/>
+        <!-- Band 1 (Glacial Sky Blue) -->
+        <rect x="-84" y="12" width="168" height="12" fill="url(#g2-band1)"/>
+        <!-- Band 2 (Deep Cobalt Blue) -->
+        <rect x="-84" y="34" width="168" height="12.5" fill="url(#g2-band2)"/>
+        <!-- Band 3 (Twilight Lavender Base) -->
+        <rect x="-84" y="57" width="168" height="20" fill="url(#g2-band3)"/>
+      </g>
+    </g>
+
+    <!-- Warm champagne companion satellite with clean 10px breathing clearance -->
+    <circle cx="185" cy="74" r="14.5" fill="url(#g2-dot)"/>
+  </g>
+
+  <rect x="4.75" y="4.75" width="246.5" height="246.5" rx="55.25" ry="55.25" fill="none" stroke="url(#g2-rim)" stroke-width="1.5"/>
+</svg>

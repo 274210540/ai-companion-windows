@@ -65,6 +65,7 @@ int? _number(String? text) {
 }
 
 Suggestion? reminderFrom(String text, DateTime now) {
+  text = text.replaceFirst('明午', '明天下午');
   if (text.length > 320 ||
       credentialText.hasMatch(text) ||
       RegExp(r'不要|别提醒|不用|取消|不必|假如|假设|如果|扮演|小说|例如|比如|[?？]|提醒我吗|能不能')
@@ -75,9 +76,16 @@ Suggestion? reminderFrom(String text, DateTime now) {
       text.contains('提醒我') ||
       RegExp(r'(?:点|上午|下午|早上|明天|后天|分钟后|小时后|[:：]\d{2}).{0,6}(?:叫我|喊我)')
           .hasMatch(text);
-  final follow = RegExp(
-    r'问问我|(?:明天|周.|星期.|后天|结束后).{0,15}问我|跟进|回访|检查进度|我打算|我的目标|我计划|我们约好|面试结束',
-  ).hasMatch(text);
+  final explicitFollow =
+      RegExp(
+        r'(?:到时候|届时|点|时|分钟后|小时后|[:：]\d{2}).{0,14}(?:再)?问问?我(?:吧|呀|一下|考得怎么样)?[。！! ]*$',
+      ).hasMatch(text) &&
+      !RegExp('不要|不想|别|没让|不必|不要记|例如|角色|能否|是否|不需要').hasMatch(text);
+  final follow =
+      explicitFollow ||
+      RegExp(
+        r'问问我|(?:明天|周.|星期.|后天|结束后).{0,15}问我|跟进|回访|检查进度|我打算|我的目标|我计划|我们约好|面试结束',
+      ).hasMatch(text);
   if (!direct && !follow) return null;
   DateTime? time;
   const numbers = r'[\d一二三四五六七八九十两零]+';
@@ -136,7 +144,7 @@ Suggestion? reminderFrom(String text, DateTime now) {
     body: suffix.isEmpty ? text : suffix,
     time: time,
     direct:
-        direct &&
+        (direct || explicitFollow) &&
         time != null &&
         !RegExp('每周|每天|每月|大概|左右|或是|或者|可能|也许|提前|不要记').hasMatch(text),
   );
@@ -176,8 +184,10 @@ extension Contacts on Store {
         : 'DELETE FROM contact_pauses WHERE partner_id=?',
     [id],
   );
-  List<Record> get rules => _db.select("""SELECT r.*,p.name FROM contact_rules r JOIN partners p ON r.partner_id=p.id
- WHERE r.state!='sent' ORDER BY r.state='pending' DESC,r.due,r.id""");
+  List<Record> get rules => _db.select(
+    """SELECT r.*,p.name FROM contact_rules r JOIN partners p ON r.partner_id=p.id
+ WHERE r.state NOT IN ('sent','skipped') ORDER BY r.state='pending' DESC,r.due,r.id""",
+  );
   List<Record> get inbox => _db.select(
     """SELECT i.*,m.session_id,m.body,s.partner_id,p.name FROM contact_inbox i JOIN messages m ON m.id=i.message_id
  JOIN sessions s ON s.id=m.session_id JOIN partners p ON p.id=s.partner_id ORDER BY delivered DESC,i.message_id DESC LIMIT 100""",
@@ -231,7 +241,7 @@ extension Contacts on Store {
     }
     final stamp = due.millisecondsSinceEpoch;
     final duplicate = _db.select(
-      """SELECT id FROM contact_rules WHERE partner_id=? AND kind=? AND body=? AND (due/60000)=(?/60000) AND state!='sent' AND id!=?""",
+      """SELECT id FROM contact_rules WHERE partner_id=? AND kind=? AND body=? AND (due/60000)=(?/60000) AND state NOT IN ('sent','skipped') AND id!=?""",
       [partner, kind, body.trim(), stamp, replace ?? -1],
     );
     if (duplicate.isNotEmpty) {
@@ -271,6 +281,7 @@ extension Contacts on Store {
     DateTime at,
   ) => _transaction(() {
     if (!_ownsSession(partner, session)) throw StateError('会话无效');
+    if (isRpSession(session)) throw StateError('剧本会话已隔离现实记忆与提醒。');
     final n = _db.select(
       'SELECT coalesce(max(turn_id),0)+1 n FROM messages WHERE session_id=?',
       [session],
@@ -280,6 +291,7 @@ extension Contacts on Store {
       [session, n, input, _now],
     );
     final user = _db.lastInsertRowId;
+    _attachQuote(session, user, null);
     final receipt = suggestContact(
       partner,
       (sessionId: session, userId: user, assistantId: 0),
@@ -304,19 +316,28 @@ extension Contacts on Store {
         ]).isNotEmpty) {
       return null;
     }
+    var subject = item.body;
+    if (item.kind == 'follow') {
+      final topic =
+          _topic(subject) ?? _previousTopic(turn.sessionId, turn.userId);
+      if (topic != null) {
+        if (_muted(partner, topic)) return null;
+        if (_topic(subject) == null) subject = '$topic · $subject';
+      }
+    }
     final due = item.time ?? DateTime(at.year, at.month, at.day + 1, 9);
     schedule(
       partner,
       turn.sessionId,
       item.kind,
-      item.body,
+      subject,
       due,
       source: turn.userId,
       pending: !item.direct,
       origin: item.direct ? '聊天中明确要求' : '对话建议',
     );
     return item.direct
-        ? '已设置提醒 · ${localLabel(due.millisecondsSinceEpoch)}'
+        ? '${item.kind == 'follow' ? '已约好后续关心' : '已设置提醒'} · ${localLabel(due.millisecondsSinceEpoch)}'
         : '时间或意图待确认，请在主动消息中核对。';
   }
 
@@ -327,6 +348,119 @@ extension Contacts on Store {
     return start < end
         ? minute >= start && minute < end
         : minute >= start || minute < end;
+  }
+
+  String? _topic(String text) {
+    if (RegExp('考试|高数|考完|考得|考的|没考好|考过|考研|期末考|考数学|考英语|出成绩').hasMatch(text)) {
+      return '考试';
+    }
+    return RegExp('面试|答辩|比赛|旅行|演出|游泳|健身|毕业|搬家|工作|作业|项目').firstMatch(text)?[0];
+  }
+
+  String? _previousTopic(int session, int user) {
+    final recent = _db.select(
+      """SELECT m.body FROM messages m WHERE m.session_id=? AND m.id<?
+    AND (m.role='user' OR m.turn_id<0) ORDER BY id DESC LIMIT 4""",
+      [session, user],
+    );
+    for (final row in recent) {
+      if (_topic(row['body'] as String) case final topic?) return topic;
+    }
+    return null;
+  }
+
+  bool _muted(int partner, String topic) => _db.select(
+    'SELECT 1 FROM contact_muted_topics WHERE partner_id=? AND topic=?',
+    [partner, topic],
+  ).isNotEmpty;
+  List<Record> get mutedTopics => _db.select(
+    'SELECT t.*,p.name FROM contact_muted_topics t JOIN partners p ON p.id=t.partner_id ORDER BY created DESC',
+  );
+  void unmuteTopic(int partner, String topic) => _db.execute(
+    'DELETE FROM contact_muted_topics WHERE partner_id=? AND topic=?',
+    [partner, topic],
+  );
+
+  bool _realUpdate(String text) =>
+      text.length <= 400 &&
+      !_imagined.hasMatch(text) &&
+      !RegExp('如果|比如|[?？]|还没|没考完|没结束|朋友|室友|同学|明天|后天|下周').hasMatch(text);
+
+  bool _ended(String text) =>
+      RegExp('考完了|没考好|考过了|结束了|通过了|没通过|答辩完了|面试完了|完成了|考得不错|考得很好|出成绩了')
+          .hasMatch(text);
+
+  bool _sameResult(String text, String body, bool ambiguous) {
+    final subject = RegExp('高数|数学|英语|物理|化学|语文|线代');
+    final a = subject.firstMatch(text)?[0], b = subject.firstMatch(body)?[0];
+    if (a == null && ambiguous) return false;
+    return a == null || b == null || a == b;
+  }
+
+  // Also cover plans created before this version started observing new turns.
+  bool _alreadyAnswered(Record rule) {
+    final body = rule['body'] as String;
+    final topic = _topic(body);
+    if (topic == null || rule['period'] != 0) return false;
+    final session = rule['session_id'];
+    final replies = _db.select(
+      """SELECT body FROM messages WHERE session_id=? AND role='user'
+      AND created>=? AND id>coalesce(?,0) AND length(body)<=400""",
+      [session, rule['created'], rule['source']],
+    );
+    if (replies.isEmpty) return false;
+    final ambiguous = _db
+        .select(
+          "SELECT body FROM contact_rules WHERE session_id=? AND kind='follow' AND state='on' AND id!=?",
+          [session, rule['id']],
+        )
+        .any((r) => _topic(r['body'] as String) == topic);
+    return replies.any((r) {
+      final text = r['body'] as String;
+      return _realUpdate(text) &&
+          _ended(text) &&
+          _topic(text) == topic &&
+          _sameResult(text, body, ambiguous);
+    });
+  }
+
+  void _observeFollow(int partner, int session, String text, int user) {
+    if (!_realUpdate(text)) return;
+    final mute = RegExp('以后.{0,4}别问|不用再关心|不要再问|以后不要提|别再问').hasMatch(text);
+    final stop = RegExp('今天不想聊|先别问|不想说了').hasMatch(text);
+    final ended = _ended(text);
+    if (!mute && !stop && !ended) return;
+    final rows = _db.select(
+      """SELECT id,body FROM contact_rules WHERE partner_id=? AND session_id=? AND kind='follow' AND state IN ('on','pending','paused') ORDER BY id DESC""",
+      [partner, session],
+    );
+    final topic =
+        _topic(text) ?? (mute || stop ? _previousTopic(session, user) : null);
+    if (topic == null && (!(mute || stop) || rows.isEmpty)) return;
+    final key = topic ?? rows.first['body'] as String;
+    if (mute) {
+      _db.execute('INSERT OR IGNORE INTO contact_muted_topics VALUES(?,?,?)', [
+        partner,
+        key,
+        _now,
+      ]);
+    }
+    for (final row in rows) {
+      final body = row['body'] as String;
+      if ((_topic(body) ?? body) != key) continue;
+      if (!mute &&
+          ended &&
+          !_sameResult(
+            text,
+            body,
+            rows.where((r) => _topic(r['body'] as String) == key).length > 1,
+          )) {
+        continue;
+      }
+      _db.execute("UPDATE contact_rules SET state='skipped' WHERE id=?", [
+        row['id'],
+      ]);
+    }
   }
 
   Record? dueContact(DateTime at) {
@@ -359,6 +493,20 @@ extension Contacts on Store {
     for (final row in rows) {
       final kind = row['kind'];
       if (cfg[kind] != 1) continue;
+      if (kind == 'follow') {
+        final body = row['body'] as String;
+        final late =
+            now - (row['due'] as int) >
+            const Duration(hours: 12).inMilliseconds;
+        if (_muted(row['partner_id'] as int, _topic(body) ?? body) ||
+            late ||
+            _alreadyAnswered(row)) {
+          _db.execute("UPDATE contact_rules SET state='skipped' WHERE id=?", [
+            row['id'],
+          ]);
+          continue;
+        }
+      }
       if (kind != 'remind') {
         if (limited) continue;
         final last = _db.select(
@@ -377,26 +525,31 @@ extension Contacts on Store {
     return null;
   }
 
+  // A rule can be edited in place while credentials or wording are pending.
+  Record? pendingContact(Record expected, DateTime at) {
+    final r = dueContact(at);
+    return r != null &&
+            const [
+              'id',
+              'kind',
+              'due',
+              'body',
+              'model_id',
+              'partner_id',
+              'session_id',
+              'period',
+            ].every((k) => r[k] == expected[k])
+        ? r
+        : null;
+  }
+
   Record? deliver(
     Record expected,
     DateTime at,
     String text,
   ) => _transaction(() {
-    final r = dueContact(at);
-    if (r == null ||
-        [
-          'id',
-          'kind',
-          'due',
-          'body',
-          'model_id',
-          'partner_id',
-          'session_id',
-          'period',
-        ].any((k) => r[k] != expected[k]) ||
-        text.trim().isEmpty) {
-      return null;
-    }
+    final r = pendingContact(expected, at);
+    if (r == null || text.trim().isEmpty) return null;
     final now = at.millisecondsSinceEpoch;
     // Negative turn identifiers keep initiated messages separate from user/assistant pairs.
     _db.execute(

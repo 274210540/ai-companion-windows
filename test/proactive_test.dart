@@ -232,7 +232,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('系统设置'));
       await t.pumpAndSettle();
-      await t.tap(find.text('主动消息'));
+      await t.tap(find.text('主动消息与更新'));
       await t.pumpAndSettle();
       await t.tap(find.text('允许主动消息'));
       await t.pumpAndSettle();
@@ -266,7 +266,7 @@ void main() {
       expect(db.inbox.single['body'], contains('去看星星'));
       await t.tap(find.text('系统设置'));
       await t.pumpAndSettle();
-      await t.tap(find.text('主动消息'));
+      await t.tap(find.text('主动消息与更新'));
       await t.pumpAndSettle();
       await t.tap(find.textContaining('收件箱 ·'));
       await t.pumpAndSettle();

@@ -22,12 +22,21 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  bool headless = false;
+  for (const auto& arg : command_line_arguments) {
+    if (arg == "--web-engine") {
+      headless = true;
+      break;
+    }
+  }
+
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
+  window.SetHeadless(headless);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1200, 760);
-  if (!window.Create(L"AI \u4F34\u4FA3", origin, size)) {
+  Win32Window::Size size(headless ? 120 : 1200, headless ? 80 : 760);
+  if (!window.Create(L"\u661F\u6F9C \u00B7 Astralis", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

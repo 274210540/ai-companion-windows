@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:companion/chat.dart';
 import 'package:companion/main.dart';
+import 'package:companion/profiles.dart';
+import 'package:companion/profile_host.dart';
+import 'package:companion/data_root.dart';
 import 'package:companion/memory_graph.dart';
 import 'package:companion/store.dart';
 import 'package:companion/theme.dart' show companionTheme;
@@ -10,6 +14,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'directory_fixture.dart';
 
 class _CatalogFixture extends OpenAiCatalog {
   int calls = 0;
@@ -61,6 +67,8 @@ class _LocalChat extends OpenAiClient {
     required List<PromptMessage> messages,
     void Function()? onAccepted,
     NativeToolRequest? task,
+    Map<String, Object?>? extraParams,
+    bool preserveStatePatch = false,
   }) {
     recorded = task;
     onAccepted?.call();
@@ -111,7 +119,7 @@ void main() {
   testWidgets(
     'Enter reads a typed directory without picking a tool and can end access',
     (tester) async {
-      final folder = Directory('build').absolute.createTempSync('smart-ui-');
+      final folder = memoryTestDirectory('smart-ui-');
       final root = Directory('${folder.path}\\重庆大学')..createSync();
       File('${root.path}\\课程.pdf').writeAsStringSync('synthetic');
       Directory('${root.path}\\线性代数').createSync();
@@ -452,6 +460,280 @@ void main() {
     expect(store.messages(viewer, session), hasLength(2));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('top fade preserves message actions and resize in long chats', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('companion-fade-');
+    final store = Store.open(folder);
+    addTearDown(() {
+      store.close();
+      folder.deleteSync(recursive: true);
+    });
+    tester.view.physicalSize = const Size(920, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final partner = store.savePartner(null, {
+      'name': '阿沐',
+      'description': '自然。',
+    });
+    final provider = store.saveProvider(
+      name: '测试',
+      kind: '自定义',
+      base: 'https://example.test/v1',
+      reference: 'fade',
+      enabled: true,
+      models: [CatalogModel('mock', enabled: true, window: 8192)],
+    );
+    final model = store.catalog(provider).single['id'] as int;
+    store.assignModel(partner, model);
+    final session = store.newSession(partner);
+    final turn = store.beginTurn(partner, session, '想去海边');
+    final answer = List.filled(30, '沿着海岸散步。').join('\n');
+    store.finish(partner, turn, answer, 'complete', ordinaryModel: model);
+    FlutterSecureStorage.setMockInitialValues({'fade': 'fixture'});
+    final client = _ControlledChat();
+    await tester.pumpWidget(CompanionApp(store: store, client: client));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('阿沐'));
+    await tester.pumpAndSettle();
+    final list = find.byWidgetPredicate(
+      (w) => w is ListView && w.controller != null,
+    );
+    final controller = tester.widget<ListView>(list).controller!;
+    final quote = find.byTooltip('引用回复').last;
+    controller.jumpTo(
+      controller.offset +
+          tester.getCenter(quote).dy -
+          tester.getTopLeft(list).dy -
+          23,
+    );
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(quote));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getCenter(quote).dy - tester.getTopLeft(list).dy,
+      closeTo(23, 1),
+    );
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.tap(find.byTooltip('复制消息').last);
+    await tester.pumpAndSettle();
+    expect(copied, answer);
+    await tester.tap(quote);
+    await tester.pumpAndSettle();
+    expect(store.draftQuote(session)?['excerpt'], answer);
+    await tester.tap(find.byTooltip('取消引用'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多操作').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重新生成').last);
+    await tester.pumpAndSettle();
+    expect(client.requests, hasLength(1));
+    client.replies.single.add('散步回来啦。');
+    unawaited(client.replies.single.close());
+    await tester.pumpAndSettle();
+    for (final size in [const Size(1280, 800), const Size(920, 640)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(controller.positions, hasLength(1));
+      expect(find.text('散步回来啦。'), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'edit and delete from chat preserve original until successful completion',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('edit-chat-');
+      final store = Store.open(folder);
+      addTearDown(() {
+        store.close();
+        folder.deleteSync(recursive: true);
+      });
+      tester.view.physicalSize = const Size(920, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final id = store.savePartner(null, {'name': '星遥', 'description': '朋友'});
+      final provider = store.saveProvider(
+        name: '模拟',
+        kind: '自定义',
+        base: 'https://example.test/v1',
+        reference: 'fixture',
+        enabled: true,
+        models: [CatalogModel('mock', enabled: true, window: 8192)],
+      );
+      final model = store.catalog(provider).single['id'] as int;
+      store.assignModel(id, model);
+      FlutterSecureStorage.setMockInitialValues({'fixture': 'test'});
+      final session = store.newSession(id);
+      final t = store.beginTurn(id, session, '周五打球');
+      store.finish(id, t, '旧回答', 'complete', ordinaryModel: model);
+      final client = _ControlledChat();
+      await tester.pumpWidget(CompanionApp(store: store, client: client));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('星遥'));
+      await tester.enterText(find.byType(TextField), '草稿');
+      Future<void> edit() async {
+        await tap(find.byTooltip('更多操作').first);
+        await tap(find.text('编辑消息'));
+        final editor = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(editor, '周六打球');
+        await tester.pumpAndSettle();
+        await tap(find.text('确认并重新生成'));
+      }
+
+      await edit();
+      expect(client.requests.single.last['content'], contains('周六打球'));
+      client.replies.single.addError(const ChatProblem('network', '网络异常'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(SelectableText, '周五打球'), findsOneWidget);
+      expect(find.text('旧回答'), findsOneWidget);
+      await edit();
+      client.replies.last.add('还没写完');
+      await tester.pump();
+      await tap(find.text('取消'));
+      expect(store.userText(id, session, t.userId), '周五打球');
+      expect(find.text('旧回答'), findsOneWidget);
+      await edit();
+      client.replies.last.add('新回答');
+      await tester.pump();
+      expect(store.userText(id, session, t.userId), '周五打球');
+      unawaited(client.replies.last.close());
+      await tester.pumpAndSettle();
+      expect(find.text('新回答'), findsOneWidget);
+      expect(find.text('已编辑'), findsOneWidget);
+      expect(find.text('草稿'), findsOneWidget);
+      await tap(find.byTooltip('更多操作').first);
+      await tap(find.text('删除消息'));
+      await tap(find.text('确认删除'));
+      expect(find.text('周六打球'), findsNothing);
+      expect(find.text('新回答'), findsOneWidget);
+      expect(find.text('重新生成'), findsNothing);
+      expect(store.history(id, session, 1000), isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('save an older partner reply as a confirmed private memory', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('save-reply-');
+    final db = Store.open(folder);
+    addTearDown(() {
+      db.close();
+      folder.deleteSync(recursive: true);
+    });
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final a = db.savePartner(null, {'name': '星遥', 'description': '朋友'});
+    final s = db.newSession(a);
+    final t = db.beginTurn(a, s, '今天去哪');
+    db.finish(a, t, '我们去江边看晚霞吧。', 'complete');
+    db.finish(a, db.beginTurn(a, s, '然后呢'), '沿河散步。', 'complete');
+    await tester.pumpWidget(CompanionApp(store: db));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('星遥'));
+    await tap(find.byTooltip('更多操作').at(1));
+    await tap(find.text('保存为记忆'));
+    expect(db.memories(a).single['body'], '我们去江边看晚霞吧。');
+    await tap(find.text('确认并保存'));
+    expect(db.memories(a, confirmed: true).single['source_id'], t.assistantId);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+    'switch during streaming drops late output and restores only the owner draft',
+    (tester) async {
+      final folder = Directory.systemTemp.createTempSync('account-epoch-');
+      final manager = ProfileManager(DataRoot(folder));
+      await manager.initialize();
+      addTearDown(() {
+        manager.dispose();
+        folder.deleteSync(recursive: true);
+      });
+      tester.view.physicalSize = const Size(920, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final first = manager.activeProfile(),
+          second = await manager.createProfile(displayName: '另一个');
+      final db = manager.store!;
+      final id = db.savePartner(null, {'name': '星遥', 'description': '朋友'});
+      final provider = db.saveProvider(
+        name: '模拟',
+        kind: '自定义',
+        base: 'https://example.test/v1',
+        reference: 'fixture',
+        enabled: true,
+        models: [CatalogModel('mock', enabled: true, window: 8192)],
+      );
+      db.assignModel(id, db.catalog(provider).single['id'] as int);
+      FlutterSecureStorage.setMockInitialValues({
+        db.dataRoot.secretKey('fixture'): 'test',
+      });
+      final client = _ControlledChat();
+      await tester.pumpWidget(
+        ProfileHost(
+          manager: manager,
+          builder: (store) => CompanionApp(store: store, client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('星遥'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '在吗');
+      await tester.tap(find.text('发送'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '只属于甲');
+      await tester.pump();
+      expect(client.requests, hasLength(1));
+      Future<void> switchTo(String id) async {
+        final switching = manager.switchProfile(id);
+        await tester.pumpAndSettle();
+        await switching;
+        await tester.pumpAndSettle();
+      }
+
+      await switchTo(second.id);
+      expect(client.cancellations, 1);
+      client.replies.single.add('延迟结果');
+      unawaited(client.replies.single.close());
+      await tester.pumpAndSettle();
+      expect(find.text('只属于甲'), findsNothing);
+      expect(manager.store!.partners(), isEmpty);
+      await switchTo(first.id);
+      expect(manager.store!.draft(1), '只属于甲');
+      expect(manager.store!.messages(id, 1).last['state'], 'interrupted');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('narrow drawer and live replies preserve the reading position', (
     tester,

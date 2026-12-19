@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'silky_chibi.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -51,11 +52,13 @@ class FormDialog extends StatelessWidget {
     required this.body,
     required this.actions,
     this.titleIcon,
+    this.eyebrow,
     this.width = 560,
     this.locked = false,
     this.scrollBody = true,
   });
   final String title;
+  final String? eyebrow;
   final IconData? titleIcon;
   final Widget body;
   final List<Widget> actions;
@@ -65,90 +68,164 @@ class FormDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pal = CompanionPalette.of(context);
     final compact = !scrollBody && MediaQuery.sizeOf(context).height < 700;
-    return PopScope(
-      canPop: !locked,
-      child: Dialog(
-        insetPadding: EdgeInsets.all(compact ? 14 : 24),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: width),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                decoration: const BoxDecoration(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-                  gradient: LinearGradient(
-                    colors: [Color(0x1c689fff), Color(0x03041733)],
-                  ),
-                ),
-                padding: EdgeInsets.fromLTRB(
-                  24,
-                  compact ? 9 : 17,
-                  12,
-                  compact ? 7 : 12,
-                ),
-                child: Row(
-                  children: [
-                    if (titleIcon != null) ...[
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: glassCard(color: glassSelected, radius: 10),
-                        child: Icon(titleIcon, color: accent, size: 18),
-                      ),
-                      const SizedBox(width: 11),
-                    ],
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w600,
-                          color: ink,
-                        ),
-                      ),
+    final still =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.sizeOf(context).width < 720;
+    final card = Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: EdgeInsets.all(compact ? 14 : 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: width),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: pal.hairlineStrong),
+            boxShadow: pal.isDark
+                ? [
+                    const BoxShadow(
+                      color: Color(0x8A010512),
+                      blurRadius: 42,
+                      spreadRadius: 2,
+                      offset: Offset(0, 16),
                     ),
-                    IconButton(
-                      tooltip: '关闭',
-                      onPressed: locked ? null : () => Navigator.pop(context),
-                      icon: const Icon(LucideIcons.x),
+                    BoxShadow(
+                      color: pal.accentBright.withValues(alpha: 0.14),
+                      blurRadius: 28,
+                      offset: const Offset(0, -2),
+                    ),
+                  ]
+                : [
+                    BoxShadow(
+                      color: pal.shadowColor.withValues(alpha: 0.14),
+                      blurRadius: 44,
+                      spreadRadius: 1,
+                      offset: const Offset(0, 18),
+                    ),
+                    BoxShadow(
+                      color: pal.shadowColor.withValues(alpha: 0.05),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
                     ),
                   ],
-                ),
-              ),
-              const Divider(height: 1),
-              Flexible(
-                child: scrollBody
-                    ? SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: body,
-                      )
-                    : Padding(
-                        padding: EdgeInsets.all(compact ? 16 : 24),
-                        child: body,
+          ),
+          child: Material(
+            color: pal.modalSurface,
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.circular(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: pal.isDark
+                          ? [
+                              pal.accent.withValues(alpha: 0.12),
+                              Colors.transparent,
+                            ]
+                          : [
+                              pal.ambientOrbA.withValues(alpha: 0.28),
+                              pal.modalSurface,
+                            ],
+                    ),
+                  ),
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    compact ? 12 : 20,
+                    14,
+                    compact ? 10 : 14,
+                  ),
+                  child: Row(
+                    children: [
+                      if (titleIcon != null) ...[
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: glassCard(
+                            color: pal.selectedFill,
+                            radius: 12,
+                            edge: pal.hairline,
+                          ),
+                          child: Icon(titleIcon, color: pal.accent, size: 18),
+                        ),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (eyebrow != null) ...[
+                              editorialEyebrow(eyebrow!, color: pal.accent),
+                              const SizedBox(height: 3),
+                            ],
+                            Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                                color: pal.ink,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-              ),
-              const Divider(height: 1),
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: compact ? 9 : 13,
+                      IconButton(
+                        tooltip: '关闭',
+                        onPressed: locked ? null : () => Navigator.pop(context),
+                        icon: const Icon(LucideIcons.x),
+                      ),
+                    ],
+                  ),
                 ),
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  spacing: 8,
-                  overflowSpacing: 8,
-                  children: actions,
+                Divider(height: 1, color: pal.hairline),
+                Flexible(
+                  child: scrollBody
+                      ? SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: body,
+                        )
+                      : Padding(
+                          padding: EdgeInsets.all(compact ? 16 : 24),
+                          child: body,
+                        ),
                 ),
-              ),
-            ],
+                Divider(height: 1, color: pal.hairline),
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: compact ? 10 : 14,
+                  ),
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    spacing: 8,
+                    overflowSpacing: 8,
+                    children: actions,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+    return PopScope(
+      canPop: !locked,
+      child: still
+          ? card
+          : BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 11, sigmaY: 11),
+              child: card,
+            ),
     );
   }
 }
@@ -160,6 +237,7 @@ class PartnerAvatar extends StatelessWidget {
     this.bytes,
     this.size = 42,
     this.showRing = true,
+    this.stageGlow = false,
     super.key,
   });
   final Store store;
@@ -167,20 +245,25 @@ class PartnerAvatar extends StatelessWidget {
   final Uint8List? bytes;
   final double size;
   final bool showRing;
+  final bool stageGlow;
   @override
   Widget build(BuildContext context) {
     final path = partner?['avatar'] as String?;
     final name = partner?['name'] as String?;
     final fallback = name == null || name.isEmpty
-        ? Icon(LucideIcons.userRound, color: accent, size: size * .5)
+        ? Icon(LucideIcons.userRound, color: accent, size: size * .46)
         : Text(
             name.characters.first,
             style: TextStyle(
-              color: ink,
-              fontWeight: FontWeight.w700,
-              fontSize: size * .38,
+              color: const Color(0xF0F5FAFF),
+              fontWeight: FontWeight.w500,
+              fontSize: size * .36,
+              shadows: const [Shadow(color: Color(0x55040A18), blurRadius: 6)],
             ),
           );
+    final defaultArt = (bytes == null && path == null && name != null)
+        ? defaultFanartAvatarAsset(name)
+        : null;
     final image = bytes != null
         ? Image.memory(
             bytes!,
@@ -190,61 +273,102 @@ class PartnerAvatar extends StatelessWidget {
             cacheWidth: (size * 2).ceil(),
             errorBuilder: (_, _, _) => Center(child: fallback),
           )
-        : path == null
-        ? fallback
-        : Image.file(
+        : path != null
+        ? Image.file(
             store.avatarFile(path),
             width: size,
             height: size,
             fit: BoxFit.cover,
             cacheWidth: (size * 2).ceil(),
             errorBuilder: (_, _, _) => Center(child: fallback),
-          );
+          )
+        : defaultArt != null
+        ? Image.asset(
+            defaultArt,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            alignment: const Alignment(0, -0.25),
+            cacheWidth: (size * 2).ceil(),
+            errorBuilder: (_, _, _) => Center(child: fallback),
+          )
+        : fallback;
     if (!showRing) {
       return SizedBox.square(dimension: size, child: Center(child: image));
     }
     final colors = const [
-      [Color(0xff566f9e), Color(0xff2e3c62)],
-      [Color(0xff776ba6), Color(0xff43375f)],
-      [Color(0xff488889), Color(0xff214659)],
-      [Color(0xffad7569), Color(0xff583d56)],
-      [Color(0xff536bac), Color(0xff3d427e)],
+      [Color(0xFF476396), Color(0xFF1F2D4E)],
+      [Color(0xFF685B9C), Color(0xFF2D254B)],
+      [Color(0xFF3A7A86), Color(0xFF173647)],
+      [Color(0xFF945F64), Color(0xFF3F2840)],
+      [Color(0xFF4B64A6), Color(0xFF262D5E)],
     ][(partner?['id'] as int? ?? 0) % 5];
     final corners = BorderRadius.circular(size / 2);
-    return DecoratedBox(
+    final ring = DecoratedBox(
       decoration: BoxDecoration(
-        gradient: moonRing,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0x66E6F4FF), Color(0x288CD8FF), Color(0x16FFFFFF)],
+        ),
         borderRadius: corners,
         boxShadow: [
           BoxShadow(
-            color: accent.withValues(alpha: .13),
-            blurRadius: size * .20,
+            color: accent.withValues(alpha: stageGlow ? .30 : .10),
+            blurRadius: stageGlow ? size * .42 : size * .22,
           ),
+          if (stageGlow)
+            BoxShadow(
+              color: lavender.withValues(alpha: .16),
+              blurRadius: size * .65,
+              offset: Offset(0, size * .08),
+            ),
         ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(1.2),
-        child: Container(
-          decoration: BoxDecoration(color: canvas, borderRadius: corners),
-          padding: const EdgeInsets.all(1.6),
-          child: ClipRRect(
-            borderRadius: corners,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: colors,
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+        padding: const EdgeInsets.all(1.1),
+        child: ClipRRect(
+          borderRadius: corners,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: colors,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              child: SizedBox.square(
-                dimension: size - 5.6,
-                child: Center(child: image),
-              ),
+            ),
+            child: SizedBox.square(
+              dimension: size - 2.2,
+              child: Center(child: image),
             ),
           ),
         ),
       ),
+    );
+    if (!stageGlow) return ring;
+    return Stack(
+      alignment: Alignment.center,
+      clipBehavior: Clip.none,
+      children: [
+        IgnorePointer(
+          child: Container(
+            width: size * 1.65,
+            height: size * 1.65,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: [
+                  accent.withValues(alpha: .20),
+                  lavender.withValues(alpha: .07),
+                  Colors.transparent,
+                ],
+                stops: const [0, .52, 1],
+              ),
+            ),
+          ),
+        ),
+        ring,
+      ],
     );
   }
 }

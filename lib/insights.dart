@@ -215,6 +215,39 @@ Iterable<({String raw, String evidence})> _clauses(String input) sync* {
   }
 }
 
+// Time limits describe a temporary constraint, never a new long-term dislike.
+final _fleetingMood = RegExp(
+  r'^(?!.*(?:一直|长期|经常|每天|总是|记住)).{0,55}(?:紧张|有点累|很累|焦虑|有点慌|心情不好|很难过)',
+);
+const _reviewReason = '和已确认的记忆有出入，请核对';
+final _temporary = RegExp(
+  r'^(?:我)?(?:最近|这段时间|这几天|这两周|本月底前|下周前|这?[一二两三四五六七八九十0-9]+\s*(?:天|周|个?月)(?:内)?).{0,32}(?:先不|暂时不|不能打|不打|不喝|不吃|戒咖啡|脚伤|不约球)',
+);
+int? _expiry(String body, DateTime at) {
+  if (body.contains('本月底前')) {
+    return DateTime(at.year, at.month + 1).millisecondsSinceEpoch;
+  }
+  if (body.contains('下周前')) {
+    return DateTime(
+      at.year,
+      at.month,
+      at.day + 8 - at.weekday,
+    ).millisecondsSinceEpoch;
+  }
+  final m = RegExp(r'(?:^我?这?|[，, ]这?)([一二两三四五六七八九十0-9]+)\s*(天|周|个?月)(?:内)?')
+      .firstMatch(body);
+  if (m == null) return null;
+  final n = _number(m[1]);
+  if (n == null || n <= 0 || n > 365) return null;
+  if (m[2]!.endsWith('月')) {
+    final lastDay = DateTime(at.year, at.month + n + 1, 0).day;
+    return at
+        .copyWith(month: at.month + n, day: min(at.day, lastDay))
+        .millisecondsSinceEpoch;
+  }
+  return at.add(Duration(days: m[2] == '周' ? n * 7 : n)).millisecondsSinceEpoch;
+}
+
 typedef Insight = ({
   String evidence,
   String body,
@@ -254,13 +287,48 @@ List<Insight> extractInsights(
         .replaceFirst(_remember, '')
         .replaceFirst(RegExp(r'[。！!；;]$'), '')
         .trim();
-    if (sentence.length < 2 || sentence.length > 1200) continue;
+    if (sentence.length < 2 ||
+        sentence.length > 1200 ||
+        (!explicit && _fleetingMood.hasMatch(sentence))) {
+      continue;
+    }
     final fact = suggestMemory(explicit ? sentence : raw);
     final question = RegExp(r'[?？]|吗$').hasMatch(raw);
     final callback =
         question && sentence.contains('第一次') && context.contains('第一次');
     if (question && !callback && !explicit ||
         _uncertainClaim.hasMatch(sentence)) {
+      continue;
+    }
+    if (!fiction &&
+        !question &&
+        !_unsure.hasMatch(sentence) &&
+        _temporary.hasMatch(sentence) &&
+        !RegExp('室友|同学|同事|家人|爸|妈|弟|妹|哥|姐').hasMatch(sentence)) {
+      final priorBall = history.reversed
+          .where(
+            (h) =>
+                h.contains('羽毛球') && !_imagined.hasMatch(h) && allowAnalysis(h),
+          )
+          .firstOrNull;
+      final hint =
+          RegExp('羽毛球|篮球|网球|乒乓球|足球|咖啡|跑步|游泳').firstMatch(sentence)?[0] ??
+          (priorBall != null && RegExp('不打|不约球|脚伤').hasMatch(sentence)
+              ? '羽毛球'
+              : '');
+      result.add((
+        evidence: evidence,
+        body: sentence,
+        type: '基本信息',
+        label: '',
+        kind: '限时状态',
+        day: null,
+        domain: hint.isEmpty ? '个人' : hint,
+        importance: 90,
+        confidence: 95,
+        reason: '用户明确表达的近期限制',
+        save: allowAnalysis(sentence),
+      ));
       continue;
     }
     final schedule = RegExp(
@@ -522,6 +590,7 @@ extension SmartMemory on Store {
 
   void learn(int partner, Turn turn, {List<dynamic> suggestions = const []}) =>
       _transaction(() {
+        if (isRpSession(turn.sessionId)) return;
         final src = _db
             .select(
               '''SELECT u.body,u.created FROM messages u JOIN sessions s ON s.id=u.session_id
@@ -549,6 +618,9 @@ extension SmartMemory on Store {
     String? activeDirectory,
     List<String> entries = const [],
   }) => _transaction(() {
+    if (isRpSession(session)) {
+      throw StateError('剧本会话已隔离现实记忆与提醒。');
+    }
     final content = memoryInstruction(input);
     if (content == null) throw ArgumentError('请明确要保存的内容');
     final turn = _beginTurn(partner, session, input, queuedId, stage: false);
@@ -632,6 +704,7 @@ extension SmartMemory on Store {
             partner,
             source,
             facts.take(left).toList(),
+            operation: turn.userId,
             receipt: receipt,
           );
         }
@@ -702,9 +775,24 @@ extension SmartMemory on Store {
     int partner,
     int source,
     List<Insight> facts, {
+    int? operation,
     _Receipt? receipt,
   }) {
     if (facts.isEmpty) return;
+    final at = DateTime.fromMillisecondsSinceEpoch(
+      _db.select('SELECT created FROM messages WHERE id=?', [
+            source,
+          ]).single['created']
+          as int,
+    );
+    final op = operation ?? source;
+    void record(int id, Insight fact, bool inserted) {
+      _db.execute(
+        "INSERT OR IGNORE INTO memory_writes(operation,memory_id,action,evidence) VALUES(?,?,?,?)",
+        [op, id, inserted ? 'inserted' : 'updated', fact.evidence],
+      );
+    }
+
     final existing = List<Record>.of(
       availableMemories(
         partner,
@@ -715,6 +803,8 @@ extension SmartMemory on Store {
       final duplicate = existing
           .where(
             (r) =>
+                r['managed_source'] == null &&
+                (r['kind'] == '限时状态') == (f.kind == '限时状态') &&
                 _normal(r['body'] as String) == _normal(f.body) &&
                 (f.day == null ||
                     r['event_day'] == null ||
@@ -722,6 +812,15 @@ extension SmartMemory on Store {
           )
           .firstOrNull;
       if (duplicate?['state'] == 'confirmed') {
+        final id = duplicate!['id'] as int;
+        _db.execute('UPDATE memories SET updated=? WHERE id=?', [_now, id]);
+        if (f.kind == '限时状态' && operation == null) {
+          _db.execute(
+            'UPDATE memory_events SET valid_until=? WHERE memory_id=?',
+            [_expiry(f.body, at), id],
+          );
+        }
+        record(id, f, false);
         receipt?.known.add(f.body);
         continue;
       }
@@ -732,24 +831,46 @@ extension SmartMemory on Store {
         receipt?.pending.add(f.body);
         continue;
       }
-      final conflict = existing.any(
-        (r) =>
-            r['id'] != duplicate?['id'] &&
-            r['state'] == 'confirmed' &&
-            (f.label.isNotEmpty && r['label'] == f.label ||
-                f.type == '喜好／雷点' &&
-                    _oppositePreference(f.body, r['body'] as String)),
-      );
-      final related = existing
+      final similar = f.type == '喜好／雷点'
+          ? existing.where((r) {
+              if (r['state'] != 'confirmed' ||
+                  r['type'] != f.type ||
+                  r['managed_source'] != null) {
+                return false;
+              }
+              String subject(String s) =>
+                  _normal(s).split(RegExp('喜欢|讨厌|爱喝|爱吃')).last;
+              final a = subject(f.body), b = subject(r['body'] as String);
+              return (a.length >= 3 && b.contains(a)) ||
+                  (b.length >= 3 && a.contains(b)) ||
+                  a.length >= 4 &&
+                      b.length >= 4 &&
+                      a.substring(a.length - 4) == b.substring(b.length - 4);
+            }).firstOrNull
+          : null;
+      final exactConflict = existing
           .where(
             (r) =>
+                r['id'] != duplicate?['id'] &&
                 r['state'] == 'confirmed' &&
                 (f.label.isNotEmpty && r['label'] == f.label ||
-                    RegExp(r'[\u4e00-\u9fff]{2,6}')
-                        .allMatches(f.body)
-                        .any((m) => (r['body'] as String).contains(m[0]!))),
+                    f.type == '喜好／雷点' &&
+                        _oppositePreference(f.body, r['body'] as String)),
           )
           .firstOrNull;
+      final conflict = similar != null || exactConflict != null;
+      final related =
+          exactConflict ??
+          similar ??
+          existing
+              .where(
+                (r) =>
+                    r['state'] == 'confirmed' &&
+                    RegExp(r'[\u4e00-\u9fff]{2,6}')
+                        .allMatches(f.body)
+                        .any((m) => (r['body'] as String).contains(m[0]!)),
+              )
+              .firstOrNull;
       final auto = f.save && !conflict;
       if (auto) {
         receipt?.saved.add(f.body);
@@ -784,7 +905,7 @@ extension SmartMemory on Store {
           saved,
           source,
           f.kind,
-          conflict ? '和已确认的记忆有出入，请核对' : f.reason,
+          conflict ? _reviewReason : f.reason,
           f.day,
           f.confidence,
           f.importance,
@@ -793,9 +914,21 @@ extension SmartMemory on Store {
           f.domain,
         ],
       );
+      if (f.kind == '限时状态') {
+        _db.execute(
+          "UPDATE memory_events SET temporal='temporary',valid_until=? WHERE memory_id=?",
+          [_expiry(f.body, at), saved],
+        );
+      }
+      final staged =
+          duplicate?['source_id'] == source &&
+          duplicate?['reason'] == '来自聊天，等待确认';
+      if (auto) record(saved, f, id == null || staged);
       if (id == null) {
         existing.add({
           'id': saved,
+          'type': f.type,
+          'kind': f.kind,
           'label': f.label,
           'body': f.body,
           'state': auto ? 'confirmed' : 'pending',

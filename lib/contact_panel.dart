@@ -50,12 +50,7 @@ class _ContactPanelState extends State<ContactPanel> {
       setState(() => feedback = '创建伙伴后即可设置提醒。');
       return;
     }
-    if (await showDialog<bool>(
-              context: context,
-              builder: (_) => _RuleEditor(db, row),
-            ) ==
-            true &&
-        mounted) {
+    if (await editContactRule(context, db, row) == true && mounted) {
       tab = 0;
       feedback = '已保存。到期时将检查总开关、类别、暂停状态和免打扰。';
       changed();
@@ -113,7 +108,7 @@ class _ContactPanelState extends State<ContactPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.fromLTRB(17, 10, 17, 14),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(panelRadius),
             border: Border.all(color: hairlineStrong),
@@ -129,6 +124,16 @@ class _ContactPanelState extends State<ContactPanel> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              editorialEyebrow(
+                cfg['enabled'] != 1
+                    ? '主动陪伴 · 已关闭'
+                    : pause
+                    ? '主动陪伴 · 已暂停'
+                    : '主动陪伴 · 运行中',
+                color: cfg['enabled'] == 1 && !pause ? accent : muted,
+                dot: true,
+              ),
+              const SizedBox(height: 4),
               toggle(
                 'enabled',
                 '允许主动消息',
@@ -199,6 +204,39 @@ class _ContactPanelState extends State<ContactPanel> {
             child: Text(feedback!, style: caption),
           ),
         if (tab == 0) ...[
+          if (db.mutedTopics.isNotEmpty)
+            box([
+              editorialEyebrow('已静音话题', color: muted, dot: true),
+              const SizedBox(height: 8),
+              for (final mute in db.mutedTopics)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.bellOff, size: 15, color: muted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${mute["name"]} · 不再追问${mute["topic"]}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: bodyText.copyWith(fontSize: 13.5),
+                        ),
+                      ),
+                      TextButton(
+                        style: microPillStyle(),
+                        onPressed: () => setState(
+                          () => db.unmuteTopic(
+                            mute['partner_id'] as int,
+                            mute['topic'] as String,
+                          ),
+                        ),
+                        child: const Text('取消静音'),
+                      ),
+                    ],
+                  ),
+                ),
+            ]),
           if (rules.isEmpty)
             box([
               const Text('下一次见面，由你来定', style: bodyText),
@@ -324,20 +362,6 @@ class _ContactPanelState extends State<ContactPanel> {
             ]),
         ] else ...[
           box([
-            const Text('主动联系类型', style: TextStyle(color: accent)),
-            for (final k in contactLabels.keys)
-              toggle(k, contactLabels[k]!, switch (k) {
-                'follow' => '从约定和目标中生成建议，确认后才发送。',
-                'task' => '文件或 Git 任务完成、失败时告知结果。',
-                _ => null,
-              }),
-            toggle(
-              'compose',
-              '使用伙伴模型润色',
-              '问候、回顾和后续关心到期时，会额外发送伙伴人设和约定主题给当前模型，可能产生费用。失败时使用本地文案。',
-            ),
-          ]),
-          box([
             toggle('quiet', '免打扰', '免打扰期间不推送。结束后补发到期提醒。起止相同表示全天。'),
             Wrap(
               spacing: 12,
@@ -351,63 +375,107 @@ class _ContactPanelState extends State<ContactPanel> {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
-            const Text(
-              '非紧急消息限频 · 连续两次未读后，间隔至少 48 小时。明确提醒不占用关心额度。',
-              style: caption,
-            ),
-            for (final k in ['limit', 'gap'])
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      k == 'limit' ? '每日上限  ${cfg[k]} 条' : '最小间隔  ${cfg[k]} 小时',
+          ]),
+          GlassAccordion(
+            index: '01',
+            icon: LucideIcons.sparkles,
+            title: '主动联系类型与润色',
+            subtitle: '按类别开关提醒、关心与模型润色',
+            children: [
+              for (final k in contactLabels.keys)
+                toggle(k, contactLabels[k]!, switch (k) {
+                  'follow' => '从约定和目标中生成建议，确认后才发送。',
+                  'task' => '文件或 Git 任务完成、失败时告知结果。',
+                  _ => null,
+                }),
+              toggle(
+                'compose',
+                '使用伙伴模型润色',
+                '问候、回顾和后续关心到期时，会额外发送伙伴人设和约定主题给当前模型，可能产生费用。失败时使用本地文案。',
+              ),
+            ],
+          ),
+          GlassAccordion(
+            index: '02',
+            icon: LucideIcons.gauge,
+            title: '限频细则',
+            subtitle: '每日上限 ${cfg["limit"]} 条 · 最小间隔 ${cfg["gap"]} 小时',
+            children: [
+              const Text(
+                '非紧急消息限频 · 连续两次未读后，间隔至少 48 小时。明确提醒不占用关心额度。',
+                style: caption,
+              ),
+              const SizedBox(height: 6),
+              for (final k in ['limit', 'gap'])
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        k == 'limit'
+                            ? '每日上限  ${cfg[k]} 条'
+                            : '最小间隔  ${cfg[k]} 小时',
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: '减少',
-                    onPressed: cfg[k]! > (k == 'limit' ? 1 : 0)
-                        ? () => set(k, cfg[k]! - 1)
-                        : null,
-                    icon: const Icon(LucideIcons.minus),
-                  ),
-                  IconButton(
-                    tooltip: '增加',
-                    onPressed: cfg[k]! < (k == 'limit' ? 10 : 24)
-                        ? () => set(k, cfg[k]! + 1)
-                        : null,
-                    icon: const Icon(LucideIcons.plus),
-                  ),
-                ],
+                    IconButton(
+                      tooltip: '减少',
+                      onPressed: cfg[k]! > (k == 'limit' ? 1 : 0)
+                          ? () => set(k, cfg[k]! - 1)
+                          : null,
+                      icon: const Icon(LucideIcons.minus),
+                    ),
+                    IconButton(
+                      tooltip: '增加',
+                      onPressed: cfg[k]! < (k == 'limit' ? 10 : 24)
+                          ? () => set(k, cfg[k]! + 1)
+                          : null,
+                      icon: const Icon(LucideIcons.plus),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          GlassAccordion(
+            index: '03',
+            icon: LucideIcons.bellRing,
+            title: '通知与托盘',
+            subtitle:
+                '${cfg["notify"] == 1 ? "通知已开启" : "通知已关闭"} · ${cfg["tray"] == 1 ? "托盘驻留已开启" : "关闭即退出"}',
+            children: [
+              toggle('notify', 'Windows 通知', '正在与该伙伴聊天时不弹窗。系统通知设置也会影响显示。'),
+              toggle('preview', '在通知中显示正文', '默认隐藏正文。'),
+              toggle(
+                'tray',
+                '关闭窗口后继续运行',
+                '关闭窗口后保留托盘图标，继续调度。右键托盘可暂停或完全退出。退出后停止调度。',
               ),
-          ]),
-          box([
-            toggle('notify', 'Windows 通知', '正在与该伙伴聊天时不弹窗。系统通知设置也会影响显示。'),
-            toggle('preview', '在通知中显示正文', '默认隐藏正文。'),
-            toggle(
-              'tray',
-              '关闭窗口后继续运行',
-              '关闭窗口后保留托盘图标，继续调度。右键托盘可暂停或完全退出。退出后停止调度。',
-            ),
-          ]),
-          box([
-            const Text('允许主动联系的伙伴', style: TextStyle(color: accent)),
-            for (final partner in db.partners())
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(partner['name'] as String),
-                value: !db.silenced(partner['id'] as int),
-                onChanged: (v) {
-                  db.silence(partner['id'] as int, !v);
-                  changed();
-                },
-              ),
-          ]),
+            ],
+          ),
+          GlassAccordion(
+            index: '04',
+            icon: LucideIcons.users,
+            title: '允许主动联系的伙伴',
+            subtitle: '按伙伴单独暂停或恢复主动消息',
+            children: [
+              for (final partner in db.partners())
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(partner['name'] as String),
+                  value: !db.silenced(partner['id'] as int),
+                  onChanged: (v) {
+                    db.silence(partner['id'] as int, !v);
+                    changed();
+                  },
+                ),
+            ],
+          ),
         ],
       ],
     );
   }
 }
+
+Future<bool?> editContactRule(BuildContext context, Store db, Record? row) =>
+    showDialog<bool>(context: context, builder: (_) => _RuleEditor(db, row));
 
 class _RuleEditor extends StatefulWidget {
   const _RuleEditor(this.db, this.row);

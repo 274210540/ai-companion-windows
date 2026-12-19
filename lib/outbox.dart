@@ -54,6 +54,14 @@ extension Outbox on Store {
       SELECT ?,coalesce(MAX(position),0)+1,?,? FROM outbox WHERE session_id=?''',
       [session, text.trim(), owner['model_id'], session],
     );
+    final id = _db.lastInsertRowId;
+    if (draftQuote(session) case final q?) {
+      _db.execute(
+        'UPDATE outbox SET quote_message_id=?,quote_excerpt=? WHERE id=?',
+        [q['id'], q['excerpt'], id],
+      );
+      quote(session, null);
+    }
     saveDraft(session, '');
   });
   void resume(int session, int modelId) => _transaction(() {
@@ -101,7 +109,7 @@ extension Outbox on Store {
       ]);
     }
   });
-  void _dequeue(int session, int id, String text) {
+  Record _dequeue(int session, int id, String text) {
     final head = waiting(session).firstOrNull;
     if (paused(session) ||
         head == null ||
@@ -117,5 +125,6 @@ extension Outbox on Store {
       session,
       id,
     ]);
+    return head;
   }
 }

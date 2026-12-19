@@ -1,0 +1,826 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:companion/backup_archive.dart';
+import 'package:companion/chat.dart';
+import 'package:companion/data_root.dart';
+import 'package:companion/legacy_importer.dart';
+import 'package:companion/profiles.dart';
+import 'package:companion/store.dart';
+import 'package:companion/theme_palette.dart';
+import 'package:companion/updater.dart';
+import 'package:companion/web_bridge.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test(
+    'AstralisWebBridge serves auth-gated state, CRUD, and UI prefs',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('astralis_bridge_test_');
+      final store = Store.open(dir);
+      final theme = ThemeController(storageDirectory: dir);
+      const token = 'test-secret-token-123456';
+      final bridge = AstralisWebBridge(
+        store: store,
+        themeController: theme,
+        token: token,
+      );
+      final port = await bridge.start(port: 0);
+      final http = HttpClient();
+      addTearDown(() async {
+        http.close(force: true);
+        await bridge.close();
+        theme.dispose();
+        store.close();
+        dir.deleteSync(recursive: true);
+      });
+
+      Future<({int status, Map<String, dynamic> body})> req(
+        String method,
+        String path, {
+        String? auth = token,
+        Map<String, dynamic>? json,
+      }) async {
+        final request = await http.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        if (auth != null) request.headers.set('X-Astralis-Token', auth);
+        if (json != null) {
+          request.headers.contentType = ContentType.json;
+          request.write(jsonEncode(json));
+        }
+        final response = await request.close();
+        final text = await utf8.decoder.bind(response).join();
+        return (
+          status: response.statusCode,
+          body: jsonDecode(text) as Map<String, dynamic>,
+        );
+      }
+
+      // Health is open
+      final health = await req('GET', '/api/health', auth: null);
+      expect(health.status, 200);
+      expect(health.body['ok'], isTrue);
+
+      // State rejects missing/wrong token
+      expect((await req('GET', '/api/state', auth: null)).status, 401);
+      expect((await req('GET', '/api/state', auth: 'wrong')).status, 401);
+
+      // Create partner + session
+      final created = await req(
+        'POST',
+        '/api/partners',
+        json: {'name': '芙宁娜', 'description': '枫丹舞台伙伴'},
+      );
+      expect(created.status, 200);
+      final pid = created.body['id'] as int;
+      final sid = created.body['sessionId'] as int;
+
+      // Fetch messages
+      final msgs = await req('GET', '/api/sessions/$pid/$sid/messages');
+      expect(msgs.status, 200);
+      expect(msgs.body['messages'], isA<List>());
+
+      // Add & delete memory
+      final mem = await req(
+        'POST',
+        '/api/memories',
+        json: {
+          'partnerId': pid,
+          'type': '喜好／雷点',
+          'label': '茶饮',
+          'body': '喜欢红茶与马卡龙',
+        },
+      );
+      expect(mem.status, 200);
+      final mid = mem.body['id'] as int;
+
+      final state = await req('GET', '/api/state');
+      expect(state.status, 200);
+      final partners = state.body['partners'] as List;
+      expect(partners.single['name'], '芙宁娜');
+      expect((partners.single['memories'] as List).length, 1);
+
+      // Update permissions
+      final perm = await req(
+        'PUT',
+        '/api/permissions/$pid',
+        json: {'mode': 'ask'},
+      );
+      expect(perm.status, 200);
+
+      // Update UI prefs
+      final ui = await req(
+        'PUT',
+        '/api/ui-prefs',
+        json: {
+          'palette': 'daylightBloom',
+          'wallpaperId': 'elaina',
+          'wallpaperFit': 'cover',
+          'wallpaperMotion': 'parallax',
+          'veilStrength': 0.14,
+          'enabledFx': ['sakura', 'sparkles'],
+          'showDeskPet': true,
+        },
+      );
+      expect(ui.status, 200);
+      expect(theme.wallpaperId, 'elaina');
+      expect(theme.enabledFx, contains('sakura'));
+
+      final turn = store.beginTurn(pid, sid, '这是提问');
+      store.finish(pid, turn, '这是角色回复', 'complete');
+      final fromMessage = {
+        'partnerId': pid,
+        'sessionId': sid,
+        'messageId': turn.assistantId,
+        'body': '不可代替真实回复',
+      };
+      for (var i = 0; i < 2; i++) {
+        final saved = await req(
+          'POST',
+          '/api/memories/from-message',
+          json: fromMessage,
+        );
+        expect(saved.status, 200);
+      }
+      expect(
+        store
+            .memories(pid, confirmed: true)
+            .where((m) => m['source_id'] == turn.assistantId)
+            .single['body'],
+        '这是角色回复',
+      );
+
+      // RP endpoints enforce Base64-only upload, allowTools == false, and stage state
+      final rpCardPath = '${dir.path}${Platform.pathSeparator}card.json';
+      final cardJson = jsonEncode({
+        'spec': 'chara_card_v2',
+        'data': {'name': '测试剧本角色', 'first_mes': '开幕台词'},
+      });
+      File(rpCardPath).writeAsStringSync(cardJson);
+      final rejectedPath = await req(
+        'POST',
+        '/api/rp/import',
+        json: {'filePath': rpCardPath},
+      );
+      expect(rejectedPath.status, 400);
+      final imported = await req(
+        'POST',
+        '/api/rp/import',
+        json: {
+          'fileName': 'card.json',
+          'dataBase64': base64Encode(utf8.encode(cardJson)),
+        },
+      );
+      expect(imported.status, 200);
+      final charId = (imported.body['asset'] as Map)['id'] as int;
+      final rpList = await req('GET', '/api/rp/assets?kind=character');
+      expect((rpList.body['assets'] as List).length, 1);
+      final started = await req(
+        'POST',
+        '/api/rp/sessions',
+        json: {'characterId': charId, 'partnerId': pid},
+      );
+      expect(started.status, 200);
+      final rpSid = started.body['sessionId'] as int;
+      final stage = await req('GET', '/api/rp/stage/$rpSid');
+      expect(stage.status, 200);
+      expect((stage.body['binding'] as Map)['allowTools'], isFalse);
+      // Saving reality memory from an RP message is hard-blocked (403)
+      final rpMsgs = store.messages(pid, rpSid);
+      expect(
+        (await req(
+          'POST',
+          '/api/memories/from-message',
+          json: {
+            'partnerId': pid,
+            'sessionId': rpSid,
+            'messageId': rpMsgs.first['id'],
+          },
+        )).status,
+        403,
+      );
+
+      // Cleanup memory & partner
+      expect((await req('DELETE', '/api/memories/$pid/$mid')).status, 200);
+      expect((await req('DELETE', '/api/partners/$pid')).status, 200);
+    },
+  );
+
+  test(
+    'AstralisWebBridge serves full M2 accounts/backup, M3 workshop/stage, and M4 updater APIs',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('astralis_parity_test_');
+      FlutterSecureStorage.setMockInitialValues({});
+      final accounts = ProfileManager(DataRoot(dir));
+      await accounts.initialize();
+      final theme = ThemeController(storageDirectory: accounts.store?.directory);
+      final legacy = LegacyImporter(accounts);
+      final backups = BackupArchive(accounts);
+      final updater = LocalUpdateService(
+        store: accounts.store,
+        dataRoot: accounts.store?.dataRoot,
+      );
+      const token = 'parity-secret-token-654321';
+      final bridge = AstralisWebBridge(
+        accounts: accounts,
+        legacyImporter: legacy,
+        backupArchive: backups,
+        updateService: updater,
+        themeController: theme,
+        token: token,
+      );
+      final port = await bridge.start(port: 0);
+      final http = HttpClient();
+      addTearDown(() async {
+        http.close(force: true);
+        await bridge.close();
+        theme.dispose();
+        accounts.dispose();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      Future<({int status, Map<String, dynamic> body})> req(
+        String method,
+        String path, {
+        Map<String, dynamic>? json,
+      }) async {
+        final request = await http.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        request.headers.set('X-Astralis-Token', token);
+        if (json != null) {
+          request.headers.contentType = ContentType.json;
+          request.write(jsonEncode(json));
+        }
+        final response = await request.close();
+        final text = await utf8.decoder.bind(response).join();
+        return (
+          status: response.statusCode,
+          body: jsonDecode(text) as Map<String, dynamic>,
+        );
+      }
+
+      // M2: Accounts create, rename, PIN lock/unlock (423 guard)
+      final acct0 = await req('GET', '/api/accounts');
+      expect(acct0.status, 200);
+      expect(acct0.body['locked'], isFalse);
+
+      final createdAcct = await req(
+        'POST',
+        '/api/accounts',
+        json: {'displayName': '副账户', 'pin': '2468'},
+      );
+      expect(createdAcct.status, 200);
+      final secondId = (createdAcct.body['profile'] as Map)['id'] as String;
+
+      final renamed = await req(
+        'POST',
+        '/api/accounts/rename',
+        json: {'profileId': secondId, 'displayName': '备用账户'},
+      );
+      expect(renamed.status, 200);
+
+      // Switch to PIN-protected account, lock -> /api/state returns 423, unlock with PIN
+      expect(
+        (await req(
+          'POST',
+          '/api/accounts/switch',
+          json: {'profileId': secondId, 'pin': '2468'},
+        )).status,
+        200,
+      );
+      expect((await req('POST', '/api/accounts/lock')).status, 200);
+      expect((await req('GET', '/api/state')).status, 423);
+
+      // Unlock via switch with PIN
+      final unlocked = await req(
+        'POST',
+        '/api/accounts/switch',
+        json: {'profileId': secondId, 'pin': '2468'},
+      );
+      expect(unlocked.status, 200);
+      expect((await req('GET', '/api/state')).status, 200);
+
+      // M3: Base64 card upload import + worldbook/preset/persona + 409 delete guard
+      final cardJson = jsonEncode({
+        'spec': 'chara_card_v2',
+        'data': {'name': '工坊女主', 'first_mes': '开幕啦'},
+      });
+      final impRes = await req(
+        'POST',
+        '/api/rp/import',
+        json: {
+          'fileName': 'heroine.json',
+          'dataBase64': base64Encode(utf8.encode(cardJson)),
+        },
+      );
+      expect(impRes.status, 200);
+      final charId = (impRes.body['asset'] as Map)['id'] as int;
+
+      expect(
+        (await req(
+          'POST',
+          '/api/rp/worldbooks',
+          json: {'name': '测试世界书', 'entries': []},
+        )).status,
+        200,
+      );
+      expect(
+        (await req('POST', '/api/rp/presets', json: {'name': '默认预设'})).status,
+        200,
+      );
+      expect(
+        (await req(
+          'POST',
+          '/api/rp/personas',
+          json: {'name': '旅人', 'description': '安静观察者'},
+        )).status,
+        200,
+      );
+
+      final rpSess = await req(
+        'POST',
+        '/api/rp/sessions',
+        json: {'characterId': charId},
+      );
+      expect(rpSess.status, 200);
+      final rpSid = rpSess.body['sessionId'] as int;
+
+      // Switch binding to followGlobal -> DELETE must return 409 Conflict
+      expect(
+        (await req(
+          'PUT',
+          '/api/rp/stage/$rpSid/binding',
+          json: {'pinMode': 'followGlobal', 'allowSharedMemory': true},
+        )).status,
+        200,
+      );
+      expect(
+        (await req('DELETE', '/api/rp/assets/character/$charId')).status,
+        409,
+      );
+
+      // Checkpoint + branch + revert to pinned + delete allowed
+      expect(
+        (await req(
+          'POST',
+          '/api/rp/stage/$rpSid/checkpoint',
+          json: {'label': '第一章'},
+        )).status,
+        200,
+      );
+      final br = await req(
+        'POST',
+        '/api/rp/stage/$rpSid/branch',
+        json: {'forkTurnId': 1, 'title': '支线A'},
+      );
+      expect(br.status, 200);
+      final brSid = br.body['branchSessionId'] as int;
+      expect(
+        (await req(
+          'PUT',
+          '/api/rp/stage/$rpSid/binding',
+          json: {'pinMode': 'pinned'},
+        )).status,
+        200,
+      );
+      expect(
+        (await req(
+          'PUT',
+          '/api/rp/stage/$brSid/binding',
+          json: {'pinMode': 'pinned'},
+        )).status,
+        200,
+      );
+      expect(
+        (await req('DELETE', '/api/rp/assets/character/$charId')).status,
+        200,
+      );
+
+      // M2 Backup export + grant enforcement + Dry Run preview cancel + import
+      final exp = await req(
+        'POST',
+        '/api/backup/export',
+        json: {'includeSecrets': false},
+      );
+      expect(exp.status, 200);
+      final badDl = await HttpClient()
+          .getUrl(
+            Uri.parse(
+              'http://127.0.0.1:${bridge.port}/api/backup/download/${exp.body['fileName']}?token=$token&grant=wrong',
+            ),
+          )
+          .then((r) => r.close());
+      expect(badDl.statusCode, 403);
+      await badDl.drain<void>();
+      final okDl = await HttpClient()
+          .getUrl(Uri.parse(exp.body['downloadUrl'] as String))
+          .then((r) => r.close());
+      expect(okDl.statusCode, 200);
+      await okDl.drain<void>();
+
+      final zipBytes = File(exp.body['path'] as String).readAsBytesSync();
+      // Canceling a preview cleans it up and prevents subsequent import
+      final pvCancel = await req(
+        'POST',
+        '/api/backup/preview',
+        json: {
+          'fileName': exp.body['fileName'],
+          'dataBase64': base64Encode(zipBytes),
+        },
+      );
+      expect(pvCancel.status, 200);
+      expect(
+        (await req(
+          'DELETE',
+          '/api/backup/preview/${pvCancel.body['previewId']}',
+        )).status,
+        200,
+      );
+      expect(
+        (await req(
+          'POST',
+          '/api/backup/import',
+          json: {
+            'previewId': pvCancel.body['previewId'],
+            'targetDisplayName': '已取消预览',
+          },
+        )).status,
+        400,
+      );
+
+      final pv = await req(
+        'POST',
+        '/api/backup/preview',
+        json: {
+          'fileName': exp.body['fileName'],
+          'dataBase64': base64Encode(zipBytes),
+        },
+      );
+      expect(pv.status, 200);
+      final impBak = await req(
+        'POST',
+        '/api/backup/import',
+        json: {
+          'previewId': pv.body['previewId'],
+          'targetDisplayName': '备份导入号',
+        },
+      );
+      expect(impBak.status, 200);
+
+      // M4 Updater endpoints (unconfigured manifest returns idle with notice)
+      final upd = await req('GET', '/api/updater/status');
+      expect(upd.status, 200);
+      final ch = await req(
+        'PUT',
+        '/api/updater/channel',
+        json: {'channel': 'beta'},
+      );
+      expect(ch.status, 200);
+      expect(ch.body['channel'], 'beta');
+      final chk = await req('POST', '/api/updater/check');
+      expect(chk.status, 200);
+      expect(chk.body['phase'], 'idle');
+      expect(chk.body['errorMessage'], contains('尚未配置签名更新源'));
+    },
+  );
+
+  test(
+    'Red #1/#2: wrong PIN switch preserves active stream; real switch cancels old DB; DELETE provider binds original store',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final dir = Directory.systemTemp.createTempSync('astralis_red12_');
+      final root = DataRoot(dir);
+      final mgr = ProfileManager(root);
+      await mgr.initialize();
+      final p1 = await mgr.createProfile(displayName: '账户A', pin: '1234');
+      final p2 = await mgr.createProfile(displayName: '账户B', pin: '5678');
+      await mgr.switchProfile(p1.id, pin: '1234');
+
+      final streamStarted = Completer<void>();
+      final fakeClient = _ControllableChatClient(onListen: () {
+        if (!streamStarted.isCompleted) streamStarted.complete();
+      });
+      final theme = ThemeController(storageDirectory: mgr.store!.directory);
+      const token = 'red12-token-1234567890';
+      final bridge = AstralisWebBridge(
+        accounts: mgr,
+        themeController: theme,
+        token: token,
+        client: fakeClient,
+      );
+      final port = await bridge.start(port: 0);
+      final http = HttpClient();
+      addTearDown(() async {
+        fakeClient.finish();
+        http.close(force: true);
+        await bridge.close();
+        theme.dispose();
+        mgr.dispose();
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      Future<({int status, Map<String, dynamic> body})> req(
+        String method,
+        String path, {
+        Map<String, dynamic>? json,
+      }) async {
+        final r = await http.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        r.headers.set('X-Astralis-Token', token);
+        if (json != null) {
+          r.headers.contentType = ContentType.json;
+          r.write(jsonEncode(json));
+        }
+        final res = await r.close();
+        final txt = await utf8.decoder.bind(res).join();
+        return (
+          status: res.statusCode,
+          body: jsonDecode(txt) as Map<String, dynamic>,
+        );
+      }
+
+      // Seed provider + partner in account A
+      final provA = await req(
+        'POST',
+        '/api/providers',
+        json: {
+          'name': 'ProvA',
+          'base': 'http://127.0.0.1:9999/v1',
+          'apiKey': 'sk-test-a',
+          'models': ['m1'],
+        },
+      );
+      expect(provA.status, 200);
+      final provAId = provA.body['id'] as int;
+      final stateA = provA.body['state'] as Map<String, dynamic>;
+      final modelAId = ((stateA['models'] as List).first as Map)['id'] as int;
+
+      final partA = await req(
+        'POST',
+        '/api/partners',
+        json: {'name': '伙伴A', 'description': '测试', 'modelId': modelAId},
+      );
+      final pidA = partA.body['id'] as int;
+      final sidA = partA.body['sessionId'] as int;
+
+      // Start SSE stream on account A
+      final sseReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      sseReq.headers.set('X-Astralis-Token', token);
+      sseReq.headers.contentType = ContentType.json;
+      sseReq.write(
+        jsonEncode({'partnerId': pidA, 'sessionId': sidA, 'input': '你好'}),
+      );
+      final sseRes = await sseReq.close();
+      expect(sseRes.statusCode, 200);
+      final sseBuffer = StringBuffer();
+      final sseDone = utf8.decoder.bind(sseRes).forEach(sseBuffer.write);
+      await streamStarted.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => fail('streamStarted timed out'),
+      );
+      fakeClient.emit('正在思考…');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      // Attempt switch with WRONG PIN -> must fail and NOT kill/stall account A stream
+      final badSw = await req(
+        'POST',
+        '/api/accounts/switch',
+        json: {'profileId': p2.id, 'pin': '0000'},
+      );
+      expect(badSw.status, isNot(200));
+      fakeClient.emit('完成啦！');
+      fakeClient.finish();
+      await sseDone.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => fail('sseDone timed out'),
+      );
+      final msgsAfterWrongPin = mgr.store!.messages(pidA, sidA, limit: 10);
+      final aiAfterWrongPin =
+          msgsAfterWrongPin.lastWhere((m) => m['role'] == 'assistant');
+      expect(aiAfterWrongPin['state'], 'complete');
+      expect(aiAfterWrongPin['body'], contains('完成啦'));
+
+      // Now delete provider A and verify switch to account B preserves provider B
+      await mgr.switchProfile(p2.id, pin: '5678');
+      final provB = await req(
+        'POST',
+        '/api/providers',
+        json: {
+          'name': 'ProvB',
+          'base': 'http://127.0.0.1:9998/v1',
+          'apiKey': 'sk-test-b',
+          'models': ['m2'],
+        },
+      );
+      expect(provB.status, 200);
+      final provBId = provB.body['id'] as int;
+      expect(provBId, provAId); // Same numeric ID in separate profile DBs
+
+      await mgr.switchProfile(p1.id, pin: '1234');
+      final delA = await req('DELETE', '/api/providers/$provAId');
+      expect(delA.status, 200);
+      expect(mgr.store!.providers(), isEmpty);
+
+      await mgr.switchProfile(p2.id, pin: '5678');
+      expect(mgr.store!.providers().length, 1);
+      expect(mgr.store!.providers().single['name'], 'ProvB');
+
+      // Verify valid switch cancels an active stream on the detaching store
+      final stream2 = Completer<void>();
+      fakeClient.reset(onListen: () {
+        if (!stream2.isCompleted) stream2.complete();
+      });
+      final modelBId =
+          (((await req('GET', '/api/state')).body['models'] as List).first
+              as Map)['id'] as int;
+      final partB = await req(
+        'POST',
+        '/api/partners',
+        json: {'name': '伙伴B', 'description': '测试', 'modelId': modelBId},
+      );
+      final pidB = partB.body['id'] as int;
+      final sidB = partB.body['sessionId'] as int;
+      final sseReq2 = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      sseReq2.headers.set('X-Astralis-Token', token);
+      sseReq2.headers.contentType = ContentType.json;
+      sseReq2.write(
+        jsonEncode({'partnerId': pidB, 'sessionId': sidB, 'input': '开始'}),
+      );
+      final sseRes2 = await sseReq2.close();
+      final sse2Done = sseRes2.drain<void>();
+      await stream2.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => fail('stream2 timed out'),
+      );
+      final okSw = await req(
+        'POST',
+        '/api/accounts/switch',
+        json: {'profileId': p1.id, 'pin': '1234'},
+      );
+      expect(okSw.status, 200);
+      await sse2Done.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => fail('sse2Done timed out'),
+      );
+      await mgr.switchProfile(p2.id, pin: '5678');
+      final msgsB = mgr.store!.messages(pidB, sidB, limit: 10);
+      expect(msgsB.lastWhere((m) => m['role'] == 'assistant')['state'], 'cancelled');
+    },
+  );
+
+  test(
+    'Red #3: OpenAiClient preserves chunk-split <state_patch> for RP engine while hiding it from SSE UI',
+    () async {
+      final sseServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      sseServer.listen((req) async {
+        await req.drain<void>();
+        req.response.bufferOutput = false;
+        req.response.headers.set('Content-Type', 'text/event-stream; charset=utf-8');
+        final chunks = [
+          '她轻声笑了。<sta',
+          'te_patch>[{"key":"affection","op":"inc","value":5}]</state_patch>',
+        ];
+        for (final c in chunks) {
+          req.response.write(
+            'data: ${jsonEncode({'choices': [{'delta': {'content': c}}]})}\n\n',
+          );
+          await req.response.flush();
+        }
+        req.response.write('data: [DONE]\n\n');
+        await req.response.close();
+      });
+
+      final dir = Directory.systemTemp.createTempSync('astralis_red3_');
+      final store = Store.open(dir);
+      final theme = ThemeController(storageDirectory: dir);
+      const token = 'red3-token-1234567890';
+      final bridge = AstralisWebBridge(
+        store: store,
+        themeController: theme,
+        token: token,
+        client: const OpenAiClient(allowLoopback: true),
+      );
+      final port = await bridge.start(port: 0);
+      final http = HttpClient();
+      addTearDown(() async {
+        http.close(force: true);
+        await sseServer.close(force: true);
+        await bridge.close();
+        theme.dispose();
+        store.close();
+        dir.deleteSync(recursive: true);
+      });
+
+      final prov = store.saveProvider(
+        name: 'Loopback',
+        kind: 'openai_compatible',
+        base: 'http://127.0.0.1:${sseServer.port}/v1',
+        reference: 'ref_loop',
+        enabled: true,
+        models: [
+          CatalogModel(
+            'rp-model',
+            name: 'rp-model',
+            enabled: true,
+            source: 'manual',
+            fetchedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ],
+        checkedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      final modelId = store.catalog(prov).first['id'] as int;
+      final partnerId = store.savePartner(null, {'name': '测试角色', 'description': 'x'});
+      store.assignModel(partnerId, modelId);
+      final impReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/rp/import'),
+      );
+      impReq.headers.set('X-Astralis-Token', token);
+      impReq.headers.contentType = ContentType.json;
+      impReq.write(
+        jsonEncode({
+          'fileName': 'furina.json',
+          'dataBase64': base64Encode(
+            utf8.encode(
+              jsonEncode({
+                'spec': 'chara_card_v2',
+                'spec_version': '2.0',
+                'data': {'name': '芙宁娜', 'description': '舞台角色'},
+              }),
+            ),
+          ),
+        }),
+      );
+      final impRes = await impReq.close();
+      final impBody =
+          jsonDecode(await utf8.decoder.bind(impRes).join())
+              as Map<String, dynamic>;
+      expect(impRes.statusCode, 200);
+      final charId = (impBody['asset'] as Map)['id'] as int;
+      final rpSid = store.startRpSession(characterId: charId, partnerId: partnerId);
+      expect(store.rpVarState(rpSid)['affection'], 50);
+
+      final sseReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      sseReq.headers.set('X-Astralis-Token', token);
+      sseReq.headers.contentType = ContentType.json;
+      sseReq.write(
+        jsonEncode({'partnerId': partnerId, 'sessionId': rpSid, 'input': '早上好'}),
+      );
+      final sseRes = await sseReq.close();
+      final sseText = await utf8.decoder.bind(sseRes).join();
+      expect(sseRes.statusCode, 200);
+      expect(sseText, contains('她轻声笑了。'));
+      expect(sseText.toLowerCase(), isNot(contains('state_patch')));
+      expect(store.rpVarState(rpSid)['affection'], 55);
+    },
+  );
+}
+
+class _ControllableChatClient implements ChatClient {
+  _ControllableChatClient({this.onListen});
+  void Function()? onListen;
+  StreamController<String>? _ctrl;
+
+  void reset({void Function()? onListen}) {
+    this.onListen = onListen;
+    _ctrl = null;
+  }
+
+  void emit(String text) {
+    final c = _ctrl;
+    if (c != null && !c.isClosed) c.add(text);
+  }
+
+  void finish() {
+    final c = _ctrl;
+    if (c != null && !c.isClosed) c.close();
+  }
+
+  @override
+  Stream<String> stream({
+    required String base,
+    required String model,
+    required String secret,
+    required List<PromptMessage> messages,
+    void Function()? onAccepted,
+  }) {
+    final c = StreamController<String>(onListen: () => onListen?.call());
+    _ctrl = c;
+    return c.stream;
+  }
+}

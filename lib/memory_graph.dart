@@ -493,6 +493,8 @@ class MemoryGraph extends StatefulWidget {
     this.onResetSelection,
     this.immersive = false,
     this.onToggleView,
+    this.newlyAddedIds = const {},
+    this.autoFocusSelection = false,
   });
 
   final String partnerName;
@@ -504,17 +506,30 @@ class MemoryGraph extends StatefulWidget {
   final VoidCallback? onResetSelection;
   final bool immersive;
   final VoidCallback? onToggleView;
+  final Set<int> newlyAddedIds;
+  final bool autoFocusSelection;
 
   @override
   State<MemoryGraph> createState() => _MemoryGraphState();
 }
 
 class _MemoryGraphState extends State<MemoryGraph>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final _transition = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
+    duration: const Duration(milliseconds: 320),
   )..addListener(_animate);
+  late final _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  )..addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => _activePulseIds = const {});
+      }
+    });
+  Set<int> _activePulseIds = const {};
+  final Set<int> _pulsedOnce = {};
+  bool _pulseChecked = false;
   late _Scene _scene;
   _View _view = _home;
   _View _from = _home;
@@ -532,11 +547,29 @@ class _MemoryGraphState extends State<MemoryGraph>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final clock = SkyMotion.clockOf(context);
-    if (clock == _clock) return;
-    _clock?.removeListener(_advance);
-    _clock = clock;
-    _lastTick = clock?.value ?? 0;
-    clock?.addListener(_advance);
+    if (clock != _clock) {
+      _clock?.removeListener(_advance);
+      _clock = clock;
+      _lastTick = clock?.value ?? 0;
+      clock?.addListener(_advance);
+    }
+    if (!_pulseChecked) {
+      _pulseChecked = true;
+      _triggerNewPulse();
+    }
+  }
+
+  void _triggerNewPulse() {
+    final fresh = widget.newlyAddedIds.difference(_pulsedOnce);
+    if (fresh.isEmpty) return;
+    _pulsedOnce.addAll(fresh);
+    _activePulseIds = fresh;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+      _pulse.value = 0.45;
+    } else {
+      _pulse.forward(from: 0);
+    }
   }
 
   void _advance() {
@@ -608,6 +641,22 @@ class _MemoryGraphState extends State<MemoryGraph>
       _view = _home;
       _expanded = null;
     }
+    if (!setEquals(widget.newlyAddedIds, oldWidget.newlyAddedIds)) {
+      _triggerNewPulse();
+    }
+    if (widget.autoFocusSelection &&
+        widget.selectedId != oldWidget.selectedId &&
+        widget.selectedId != null) {
+      final targetId = widget.selectedId!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.selectedId != targetId) return;
+        final node = _scene.byId[targetId];
+        final size = _visibleFrame?.size;
+        if (node != null && size != null && !size.isEmpty) {
+          _focus(node, size);
+        }
+      });
+    }
   }
 
   void _loadScene() {
@@ -642,6 +691,7 @@ class _MemoryGraphState extends State<MemoryGraph>
     if (_batch != null) {
       SchedulerBinding.instance.cancelFrameCallbackWithId(_batch!);
     }
+    _pulse.dispose();
     _transition.dispose();
     super.dispose();
   }
@@ -839,7 +889,15 @@ class _MemoryGraphState extends State<MemoryGraph>
                             _identity(frame),
                             RepaintBoundary(
                               child: CustomPaint(
-                                painter: _Planets(frame, _surface),
+                                painter: _Planets(
+                                  frame,
+                                  _surface,
+                                  pulseIds: _activePulseIds,
+                                  pulse: _activePulseIds.isEmpty
+                                      ? null
+                                      : _pulse,
+                                  reducedMotion: still,
+                                ),
                               ),
                             ),
                             for (final MapEntry(key: index, value: box)
@@ -1149,6 +1207,33 @@ class _OrbitPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final mistRadius = math.max(size.width, size.height) * .46;
+    if (mistRadius > 20) {
+      final primaryRect = Rect.fromCircle(
+        center: frame.origin + Offset(-mistRadius * .16, -mistRadius * .08),
+        radius: mistRadius,
+      );
+      canvas.drawOval(
+        primaryRect,
+        Paint()
+          ..shader = const RadialGradient(
+            colors: [Color(0x182B7CE8), Color(0x09164182), Color(0x00081428)],
+            stops: [0, .54, 1],
+          ).createShader(primaryRect),
+      );
+      final secondaryRect = Rect.fromCircle(
+        center: frame.origin + Offset(mistRadius * .22, mistRadius * .14),
+        radius: mistRadius * .78,
+      );
+      canvas.drawOval(
+        secondaryRect,
+        Paint()
+          ..shader = const RadialGradient(
+            colors: [Color(0x13C8C2FF), Color(0x074A3F94), Color(0x00081428)],
+            stops: [0, .52, 1],
+          ).createShader(secondaryRect),
+      );
+    }
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
@@ -1512,15 +1597,55 @@ class _GraphPainter extends CustomPainter {
 }
 
 class _Planets extends CustomPainter {
-  const _Planets(this.frame, this.surface);
+  const _Planets(
+    this.frame,
+    this.surface, {
+    this.pulseIds = const {},
+    this.pulse,
+    this.reducedMotion = false,
+  }) : super(repaint: pulse);
   final _Frame frame;
   final ui.FragmentShader? surface;
+  final Set<int> pulseIds;
+  final Animation<double>? pulse;
+  final bool reducedMotion;
   @override
   bool shouldRepaint(_Planets old) =>
-      old.frame != frame || old.surface != surface;
+      old.frame != frame ||
+      old.surface != surface ||
+      !setEquals(old.pulseIds, pulseIds) ||
+      old.pulse != pulse ||
+      old.reducedMotion != reducedMotion;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final mistRadius = math.max(size.width, size.height) * .46;
+    if (mistRadius > 20) {
+      final primaryRect = Rect.fromCircle(
+        center: frame.origin + Offset(-mistRadius * .16, -mistRadius * .08),
+        radius: mistRadius,
+      );
+      canvas.drawOval(
+        primaryRect,
+        Paint()
+          ..shader = const RadialGradient(
+            colors: [Color(0x182B7CE8), Color(0x09164182), Color(0x00081428)],
+            stops: [0, .54, 1],
+          ).createShader(primaryRect),
+      );
+      final secondaryRect = Rect.fromCircle(
+        center: frame.origin + Offset(mistRadius * .22, mistRadius * .14),
+        radius: mistRadius * .78,
+      );
+      canvas.drawOval(
+        secondaryRect,
+        Paint()
+          ..shader = const RadialGradient(
+            colors: [Color(0x13C8C2FF), Color(0x074A3F94), Color(0x00081428)],
+            stops: [0, .52, 1],
+          ).createShader(secondaryRect),
+      );
+    }
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
@@ -1536,7 +1661,8 @@ class _Planets extends CustomPainter {
     final hovered = node.id == frame.hovered;
     final neighbor = frame.neighbors.containsKey(node.id);
     final color = node.orbit.color;
-    final opacity = (.88 + depth / 1000).clamp(.62, 1.0);
+    final depthAtten = depth < 0 ? (.88 + depth / 920).clamp(.56, .88) : (.88 + depth / 1100).clamp(.88, 1.0);
+    final opacity = depthAtten;
     final emphasized =
         selected || hovered || neighbor || frame.highlightMatches;
     canvas.save();
@@ -1688,6 +1814,32 @@ class _Planets extends CustomPainter {
           ..color = color.withValues(alpha: .7)
           ..strokeWidth = .9,
       );
+    }
+    if (pulseIds.contains(node.id)) {
+      final t = reducedMotion ? .38 : (pulse?.value ?? 0.0);
+      if (t > 0 && t < 1) {
+        final eased = Curves.easeOutCubic.transform(t);
+        final fade = reducedMotion ? .55 : (1 - t);
+        final ripple = radius * (1.18 + 1.55 * eased);
+        canvas.drawCircle(
+          center,
+          ripple,
+          stroke
+            ..color = Color.lerp(color, app.ink, .35)!.withValues(
+              alpha: (.82 * fade).clamp(0.0, 1.0),
+            )
+            ..strokeWidth = reducedMotion ? 1.5 : (2.2 * (1 - .55 * eased)),
+        );
+        canvas.drawCircle(
+          center,
+          radius + 3.5,
+          stroke
+            ..color = app.warmGold.withValues(
+              alpha: (.52 * fade).clamp(0.0, 1.0),
+            )
+            ..strokeWidth = 1.0,
+        );
+      }
     }
   }
 }

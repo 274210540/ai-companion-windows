@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Ultra-clean dark slate lacquer -->
+    <linearGradient id="g3-bg" x1="16%" y1="0%" x2="84%" y2="100%">
+      <stop offset="0%" stop-color="#19243B"/>
+      <stop offset="50%" stop-color="#0B1221"/>
+      <stop offset="100%" stop-color="#060912"/>
+    </linearGradient>
+    <radialGradient id="g3-topglow" cx="35%" cy="10%" r="68%">
+      <stop offset="0%" stop-color="#7CB9FF" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#7CB9FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="g3-rim" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="28%" stop-color="#B8D8FF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="g3-band0" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0EEFF"/>
+    </linearGradient>
+    <linearGradient id="g3-band1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A6D7FF"/>
+      <stop offset="100%" stop-color="#6FAEF0"/>
+    </linearGradient>
+    <linearGradient id="g3-band2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6B94E6"/>
+      <stop offset="100%" stop-color="#4868BD"/>
+    </linearGradient>
+    <linearGradient id="g3-orbit" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8CC8FF" stop-opacity="0.08"/>
+      <stop offset="58%" stop-color="#B4DAFF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FFE5BF" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="g3-dot" x1="18%" y1="12%" x2="84%" y2="88%">
+      <stop offset="0%" stop-color="#FFF6E5"/>
+      <stop offset="100%" stop-color="#F0BE82"/>
+    </linearGradient>
+    <clipPath id="g3-disc-clip">
+      <circle cx="118" cy="136" r="62"/>
+    </clipPath>
+    <clipPath id="g3-clip">
+      <rect x="4" y="4" width="248" height="248" rx="56" ry="56"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#g3-clip)">
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#g3-bg)"/>
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#g3-topglow)"/>
+
+    <!-- Whisper-thin architectural orbit arc uniting planet & satellite -->
+    <circle cx="118" cy="136" r="89" fill="none" stroke="#8EC4FF" stroke-opacity="0.09" stroke-width="1.5"/>
+    <path d="M 102 48.5 A 89 89 0 0 1 205 154" fill="none" stroke="url(#g3-orbit)" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Main sliced celestial monolith (bold 2-cut / 3-piece clean geometry for max 16px clarity) -->
+    <g clip-path="url(#g3-disc-clip)">
+      <g transform="translate(118 136) rotate(-38)">
+        <rect x="-80" y="-80" width="160" height="86" fill="url(#g3-band0)"/>
+        <rect x="-80" y="15" width="160" height="14" fill="url(#g3-band1)"/>
+        <rect x="-80" y="39" width="160" height="34" fill="url(#g3-band2)"/>
+      </g>
+    </g>
+
+    <!-- Warm champagne companion satellite riding right on the hairline orbit -->
+    <circle cx="183" cy="75" r="14.5" fill="url(#g3-dot)"/>
+  </g>
+
+  <rect x="4.75" y="4.75" width="246.5" height="246.5" rx="55.25" ry="55.25" fill="none" stroke="url(#g3-rim)" stroke-width="1.5"/>
+</svg>

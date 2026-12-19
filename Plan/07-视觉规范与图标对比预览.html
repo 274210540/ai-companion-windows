@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>AI 伴侣 · v0.8.7 视觉升级与旗舰应用图标评测室</title>
+<style>
+  :root {
+    --bg: #040914;
+    --bg-2: #081224;
+    --surface: rgba(10, 22, 44, .74);
+    --surface-hi: rgba(14, 30, 58, .86);
+    --border: rgba(210, 234, 255, .13);
+    --border-hi: rgba(140, 216, 255, .36);
+    --ink: #f3f8ff;
+    --muted: #99b1cf;
+    --subtle: #667e9e;
+    --accent: #8cd8ff;
+    --accent-deep: #2b7ce8;
+    --gold: #ffd39c;
+    --lavender: #c8c2ff;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 680px at 14% -8%, rgba(43, 124, 232, .22), transparent 62%),
+      radial-gradient(960px 620px at 88% 4%, rgba(200, 194, 255, .13), transparent 58%),
+      radial-gradient(900px 560px at 50% 108%, rgba(140, 216, 255, .10), transparent 64%),
+      var(--bg);
+    color: var(--ink);
+    font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 48px 28px 92px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 9px;
+    font-size: 12px; letter-spacing: .08em; color: var(--accent);
+    text-transform: uppercase; font-weight: 600;
+  }
+  .eyebrow::before {
+    content: ""; width: 16px; height: 1.5px; border-radius: 2px;
+    background: linear-gradient(90deg, var(--accent), transparent);
+  }
+  header.hero {
+    display: grid; grid-template-columns: 1.3fr .9fr; gap: 28px;
+    align-items: end; margin-bottom: 44px;
+    padding-bottom: 32px; border-bottom: 1px solid var(--border);
+  }
+  h1 {
+    margin: 12px 0 14px; font-size: 36px; font-weight: 650;
+    letter-spacing: .01em; line-height: 1.24;
+    background: linear-gradient(180deg, #ffffff 10%, #cbe6ff 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .lead { margin: 0; color: var(--muted); font-size: 15px; max-width: 660px; }
+  .hero-meta {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; padding: 18px 20px; backdrop-filter: blur(18px);
+    box-shadow: 0 24px 60px rgba(1, 6, 18, .45);
+  }
+  .meta-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 7px 0; border-bottom: 1px solid rgba(210, 234, 255, .07);
+    font-size: 13px;
+  }
+  .meta-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .meta-k { color: var(--subtle); }
+  .meta-v { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    background: rgba(140, 216, 255, .13); color: var(--accent);
+    border: 1px solid rgba(140, 216, 255, .28);
+  }
+  .pill.gold {
+    background: rgba(255, 211, 156, .13); color: var(--gold);
+    border-color: rgba(255, 211, 156, .34);
+  }
+  .pill.lav {
+    background: rgba(200, 194, 255, .13); color: var(--lavender);
+    border-color: rgba(200, 194, 255, .32);
+  }
+  .section-head {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    gap: 16px; margin: 42px 0 20px;
+  }
+  .section-head h2 { margin: 8px 0 0; font-size: 23px; font-weight: 620; }
+  .section-note { color: var(--subtle); font-size: 13px; margin: 0; }
+
+  /* Flagship 3-column icon cards */
+  .icon-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px;
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 22px; padding: 22px; backdrop-filter: blur(18px);
+    box-shadow: 0 20px 52px rgba(2, 7, 20, .42);
+    transition: transform .22s cubic-bezier(.22,1,.36,1), border-color .22s ease, background .22s ease;
+    display: flex; flex-direction: column;
+  }
+  .card:hover {
+    transform: translateY(-3px);
+    border-color: var(--border-hi);
+    background: var(--surface-hi);
+  }
+  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .card-idx { font-size: 12px; color: var(--subtle); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .card h3 { margin: 10px 0 4px; font-size: 19px; font-weight: 650; }
+  .card .sub { margin: 0 0 18px; color: var(--muted); font-size: 13px; min-height: 42px; }
+
+  .stage {
+    position: relative; height: 186px; border-radius: 16px;
+    display: flex; align-items: center; justify-content: center;
+    background:
+      radial-gradient(circle at 50% 42%, rgba(140, 216, 255, .18), transparent 64%),
+      linear-gradient(180deg, rgba(6, 15, 31, .92), rgba(4, 10, 22, .96));
+    border: 1px solid rgba(210, 234, 255, .09);
+    cursor: pointer; overflow: hidden; margin-bottom: 16px;
+  }
+  .stage.light {
+    background:
+      radial-gradient(circle at 50% 42%, rgba(140, 216, 255, .24), transparent 62%),
+      linear-gradient(180deg, #f3f6fb, #e5ecf6);
+    border-color: rgba(18, 35, 64, .09);
+  }
+  .stage img.hero-icon {
+    width: 128px; height: 128px;
+    filter: drop-shadow(0 16px 28px rgba(1, 6, 18, .55));
+    transition: transform .25s cubic-bezier(.22,1,.36,1);
+  }
+  .stage:hover img.hero-icon { transform: scale(1.05); }
+  .stage-hint {
+    position: absolute; bottom: 9px; right: 11px;
+    font-size: 11px; color: var(--subtle);
+    background: rgba(4, 11, 24, .62); padding: 2px 8px; border-radius: 999px;
+    border: 1px solid rgba(210, 234, 255, .10);
+  }
+  .stage.light .stage-hint {
+    background: rgba(255, 255, 255, .78); color: #4a5d79; border-color: rgba(15, 35, 68, .10);
+  }
+
+  .strip-label {
+    font-size: 11.5px; color: var(--subtle); margin: 6px 0 6px;
+    display: flex; justify-content: space-between;
+  }
+  .size-strip {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 6px;
+    padding: 11px 12px; border-radius: 13px; margin-bottom: 8px;
+  }
+  .size-strip.dark {
+    background: #101724; border: 1px solid rgba(255, 255, 255, .08);
+  }
+  .size-strip.light {
+    background: #eef2f8; border: 1px solid rgba(15, 30, 58, .09);
+  }
+  .sz-btn {
+    background: transparent; border: none; padding: 3px 4px; border-radius: 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    cursor: pointer; color: inherit;
+    transition: background .16s ease, transform .16s ease;
+  }
+  .sz-btn:hover { background: rgba(140, 216, 255, .14); transform: translateY(-1px); }
+  .size-strip.light .sz-btn:hover { background: rgba(43, 124, 232, .12); }
+  .sz-btn span {
+    font-size: 10px; font-variant-numeric: tabular-nums;
+    color: var(--subtle);
+  }
+  .size-strip.light .sz-btn span { color: #566882; }
+  .traits {
+    margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid rgba(210, 234, 255, .08);
+    list-style: none; font-size: 12.5px; color: var(--muted);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .traits li::before { content: "✦ "; color: var(--accent); font-size: 10px; }
+
+  /* Windows 11 simulated taskbar + tray bar */
+  .win-sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .win-sim {
+    border-radius: 18px; overflow: hidden; border: 1px solid var(--border);
+    box-shadow: 0 20px 50px rgba(1, 6, 18, .4);
+  }
+  .win-desktop {
+    padding: 22px 22px 26px; display: flex; gap: 26px; align-items: center;
+  }
+  .win-sim.dark .win-desktop {
+    background: radial-gradient(circle at 22% 18%, #16305e, #060d1c 74%);
+  }
+  .win-sim.light .win-desktop {
+    background: linear-gradient(135deg, #dce9f9, #f3f7fc 55%, #e4edf8);
+    color: #162235;
+  }
+  .desktop-tile {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    width: 74px; text-align: center; cursor: pointer;
+  }
+  .desktop-tile img {
+    width: 48px; height: 48px;
+    filter: drop-shadow(0 6px 12px rgba(0, 0, 0, .35));
+    transition: transform .18s ease;
+  }
+  .desktop-tile:hover img { transform: scale(1.08); }
+  .desktop-tile span { font-size: 11.5px; }
+  .win-taskbar {
+    height: 46px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .win-sim.dark .win-taskbar {
+    background: rgba(18, 22, 31, .92); border-top: 1px solid rgba(255, 255, 255, .08);
+  }
+  .win-sim.light .win-taskbar {
+    background: rgba(243, 246, 251, .94); border-top: 1px solid rgba(15, 30, 58, .08); color: #2a3950;
+  }
+  .tb-center { display: flex; align-items: center; gap: 10px; }
+  .tb-slot {
+    width: 38px; height: 36px; border-radius: 7px;
+    display: flex; align-items: center; justify-content: center;
+    position: relative; cursor: pointer;
+  }
+  .tb-slot.active::after {
+    content: ""; position: absolute; bottom: 2px; width: 14px; height: 3px;
+    border-radius: 2px; background: var(--accent);
+  }
+  .win-sim.dark .tb-slot.active { background: rgba(255, 255, 255, .08); }
+  .win-sim.light .tb-slot.active { background: rgba(15, 30, 58, .08); }
+  .tb-slot img { width: 24px; height: 24px; }
+  .tb-tray { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--muted); }
+  .win-sim.light .tb-tray { color: #475a75; }
+  .tb-tray img { width: 16px; height: 16px; cursor: pointer; }
+
+  /* Phase 2 UI upgrade matrix */
+  .pillar-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .pillar {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; padding: 18px 20px;
+  }
+  .pillar-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .pillar-num {
+    font-size: 11.5px; font-weight: 700; color: var(--accent);
+    background: rgba(140, 216, 255, .11); border: 1px solid rgba(140, 216, 255, .24);
+    border-radius: 8px; padding: 2px 7px; font-variant-numeric: tabular-nums;
+  }
+  .pillar h4 { margin: 0; font-size: 15.5px; }
+  .pillar p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+
+  /* 256px 1:1 Inspection Modal */
+  .modal-mask {
+    position: fixed; inset: 0; z-index: 99;
+    background: rgba(3, 8, 18, .66); backdrop-filter: blur(14px);
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal-mask.open { display: flex; }
+  .modal-box {
+    width: min(740px, 100%); background: rgba(8, 19, 38, .94);
+    border: 1px solid var(--border-hi); border-radius: 22px; padding: 24px 26px;
+    box-shadow: 0 32px 84px rgba(0, 0, 0, .65);
+  }
+  .modal-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+  .modal-top h3 { margin: 4px 0 0; font-size: 20px; }
+  .close-btn {
+    background: rgba(255, 255, 255, .07); color: var(--ink);
+    border: 1px solid var(--border); border-radius: 10px;
+    width: 34px; height: 34px; cursor: pointer; font-size: 17px;
+  }
+  .close-btn:hover { background: rgba(140, 216, 255, .18); }
+  .modal-panels { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .m-tile {
+    border-radius: 18px; padding: 28px; display: flex; flex-direction: column;
+    align-items: center; gap: 12px;
+  }
+  .m-tile.dark { background: #070e1d; border: 1px solid var(--border); }
+  .m-tile.light { background: #edf2f8; border: 1px solid rgba(15, 30, 58, .12); color: #24344d; }
+  .m-tile img { width: 256px; height: 256px; }
+  .m-tile span { font-size: 12px; color: var(--muted); }
+  .m-tile.light span { color: #506480; }
+
+  .foot-note {
+    margin-top: 34px; padding: 16px 20px; border-radius: 16px;
+    background: rgba(140, 216, 255, .06); border: 1px solid rgba(140, 216, 255, .18);
+    font-size: 12.5px; color: var(--muted);
+  }
+  @media (max-width: 980px) {
+    header.hero, .icon-grid, .win-sim-grid, .pillar-grid, .modal-panels { grid-template-columns: 1fr; }
+    .m-tile img { width: 200px; height: 200px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <div class="eyebrow">AI 伴侣 · Option G Precision Studio · Final Polish</div>
+      <h1>方案 G「星轨切面」精修三选（G1 / G2 / G3）</h1>
+      <p class="lead">
+        围绕你选定的「星轨切面」方向进行像素级精修：拉开主星与暖香槟伴星的 10px 黄金呼吸间距、消除右下细碎边缘、重构 38° 瑞士渐进切缝节奏，提供「纯银极简 / 星穹四色切面 / 微轨伴星环」三版直视对比。
+      </p>
+    </div>
+    <div class="hero-meta">
+      <div class="meta-row"><span class="meta-k">视觉基线</span><span class="meta-v">Starlight Frosted Glass v0.8.7</span></div>
+      <div class="meta-row"><span class="meta-k">图标打包入口</span><span class="meta-v">IDI_APP_ICON · app_icon.ico</span></div>
+      <div class="meta-row"><span class="meta-k">当前状态</span><span class="pill gold">待用户拍板定版 · 暂未替换 .ico</span></div>
+      <div class="meta-row"><span class="meta-k">网页模拟 vs 真机实测</span><span class="meta-v">本页为透明 PNG 网页模拟</span></div>
+    </div>
+  </header>
+
+  <div class="section-head">
+    <div>
+      <div class="eyebrow">01 · Option G Refined Variants</div>
+      <h2>方案 G 精修三版对比（点击任一尺寸看 256×256 1:1 原图）</h2>
+    </div>
+    <p class="section-note">全部采用纯数学矢量直出，零 AI 柔光污染；定版后即可生成多分辨率透明 .ico</p>
+  </div>
+
+  <section class="icon-grid">
+    <!-- Option G1 -->
+    <article class="card">
+      <div class="card-top">
+        <span class="card-idx">OPTION G1</span>
+        <span class="pill">纯粹极简 · Linear / Braun 气场</span>
+      </div>
+      <h3>经典纯银版 · Balanced</h3>
+      <p class="sub">最忠实于原版 G 的纯银冰白单色系，优化主星与暖金伴星 10px 呼吸间距与 38° 瑞士递进切缝，极致耐看。</p>
+      <div class="stage" onclick="openModal('G1')">
+        <img class="hero-icon" src="icons/icon_g1_balanced_256.png" alt="方案 G1 经典纯银版 256px 半尺寸预览" />
+        <span class="stage-hint">128px 预览 · 点击看 256px 1:1</span>
+      </div>
+      <div class="strip-label"><span>深色任务栏 / 托盘四档实寸</span><span>16 · 24 · 32 · 48 px</span></div>
+      <div class="size-strip dark" data-opt="G1"></div>
+      <div class="strip-label"><span>浅色任务栏 / 桌面四档实寸</span><span>16 · 24 · 32 · 48 px</span></div>
+      <div class="size-strip light" data-opt="G1"></div>
+      <ul class="traits">
+        <li>高冷克制的单色体系，极接近 Apple / Linear 原生标审美</li>
+        <li>10px 伴星间距解决小尺寸粘连问题，16px 依然分明</li>
+        <li>零多余装饰，十年后看依然经典不过时</li>
+      </ul>
+    </article>
+
+    <!-- Option G2 -->
+    <article class="card">
+      <div class="card-top">
+        <span class="card-idx">OPTION G2</span>
+        <span class="pill gold">强烈推荐 · 呼应全站星光色阶</span>
+      </div>
+      <h3>星穹阶色版 · Chromatic Cut</h3>
+      <p class="sub">将软件五大主题色（瓷白 → 冰蓝 → 钴蓝 → 暮紫 + 暖香槟伴星）精准编码进瑞士切面色带，高级且极具品牌辨识度。</p>
+      <div class="stage" onclick="openModal('G2')">
+        <img class="hero-icon" src="icons/icon_g2_chromatic_256.png" alt="方案 G2 星穹阶色版 256px 半尺寸预览" />
+        <span class="stage-hint">128px 预览 · 点击看 256px 1:1</span>
+      </div>
+      <div class="strip-label"><span>深色任务栏 / 托盘四档实寸</span><span>16 · 24 · 32 · 48 px</span></div>
+      <div class="size-strip dark" data-opt="G2"></div>
+      <div class="strip-label"><span>浅色任务栏 / 桌面四档实寸</span><span>16 · 24 · 32 · 48 px</span></div>
+      <div class="size-strip light" data-opt="G2"></div>
+      <ul class="traits">
+        <li>三道斜切自然呈现「月白→星蓝→暮紫」星海层次</li>
+        <li>与软件主界面及记忆宇宙的配色 DNA 100% 同频</li>
+        <li>既有瑞士极简骨相，又比纯黑白多一分浪漫与温度</li>
+      </ul>
+    </article>
+
+    <!-- Option G3 -->
+    <article class="card">
+      <div class="card-top">
+        <span class="card-idx">OPTION G3</span>
+        <span class="pill lav">强烈推荐 · 微轨星环最稳 16px</span>
+      </div>
+      <h3>微轨伴星版 · Orbital Track</h3>
+      <p class="sub">精炼为两道干脆切缝（小尺寸最清晰），外圈加入极细发丝轨道优雅穿过暖香槟伴星，一眼读懂「伴侣环绕陪伴」。</p>
+      <div class="stage" onclick="openModal('G3')">
+        <img class="hero-icon" src="icons/icon_g3_track_256.png" alt="方案 G3 微轨伴星版 256px 半尺寸预览" />
+        <span class="stage-hint">128px 预览 · 点击看 256px 1:1</span>
+      </div>
+      <div class="strip-label"><span>深色任务栏 / 托盘四档实寸</span><span>16 · 24 · 32 · 48 px</span></div>
+      <div class="size-strip dark" data-opt="G3"></div>
+      <div class="strip-label"><span>浅色任务栏 / 桌面四档实寸</span><span>16 · 24 · 32 · 48 px</span></div>
+      <div class="size-strip light" data-opt="G3"></div>
+      <ul class="traits">
+        <li>发丝轨道把主星与伴星统一成完整星系，构图凝聚力最强</li>
+        <li>三段更厚实的几何色块在 16px/24px 任务栏最不易发虚</li>
+        <li>完美融合 Linear 工业感与「记忆宇宙」星轨意象</li>
+      </ul>
+    </article>
+  </section>
+
+  <div class="section-head">
+    <div>
+      <div class="eyebrow">02 · Windows 11 Desktop &amp; Taskbar Simulation</div>
+      <h2>深色 / 浅色 Windows 11 桌面、任务栏（24px）与系统托盘（16px）模拟</h2>
+    </div>
+    <p class="section-note">点击桌面图标或任务栏图标同样可打开 256×256 1:1 实寸对比弹窗</p>
+  </div>
+
+  <section class="win-sim-grid">
+    <div class="win-sim dark">
+      <div class="win-desktop">
+        <div class="desktop-tile" onclick="openModal('G1')">
+          <img src="icons/icon_g1_balanced_256.png" alt="G1" /><span>G1 · 纯银版</span>
+        </div>
+        <div class="desktop-tile" onclick="openModal('G2')">
+          <img src="icons/icon_g2_chromatic_256.png" alt="G2" /><span>G2 · 阶色版</span>
+        </div>
+        <div class="desktop-tile" onclick="openModal('G3')">
+          <img src="icons/icon_g3_track_256.png" alt="G3" /><span>G3 · 微轨版</span>
+        </div>
+      </div>
+      <div class="win-taskbar">
+        <span style="font-size:11px;color:var(--subtle)">Windows 11 Dark</span>
+        <div class="tb-center">
+          <div class="tb-slot" title="方案 G1 · 24px 任务栏" onclick="openModal('G1')"><img src="icons/icon_g1_balanced_256.png" alt="G1 24px" /></div>
+          <div class="tb-slot active" title="方案 G2 · 24px 任务栏" onclick="openModal('G2')"><img src="icons/icon_g2_chromatic_256.png" alt="G2 24px" /></div>
+          <div class="tb-slot" title="方案 G3 · 24px 任务栏" onclick="openModal('G3')"><img src="icons/icon_g3_track_256.png" alt="G3 24px" /></div>
+        </div>
+        <div class="tb-tray">
+          <img src="icons/icon_g1_balanced_256.png" title="G1 16px 托盘" onclick="openModal('G1')" alt="G1 16px" />
+          <img src="icons/icon_g2_chromatic_256.png" title="G2 16px 托盘" onclick="openModal('G2')" alt="G2 16px" />
+          <img src="icons/icon_g3_track_256.png" title="G3 16px 托盘" onclick="openModal('G3')" alt="G3 16px" />
+          <span>21:16</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="win-sim light">
+      <div class="win-desktop">
+        <div class="desktop-tile" onclick="openModal('G1')">
+          <img src="icons/icon_g1_balanced_256.png" alt="G1" /><span>G1 · 纯银版</span>
+        </div>
+        <div class="desktop-tile" onclick="openModal('G2')">
+          <img src="icons/icon_g2_chromatic_256.png" alt="G2" /><span>G2 · 阶色版</span>
+        </div>
+        <div class="desktop-tile" onclick="openModal('G3')">
+          <img src="icons/icon_g3_track_256.png" alt="G3" /><span>G3 · 微轨版</span>
+        </div>
+      </div>
+      <div class="win-taskbar">
+        <span style="font-size:11px;color:#5a6e8a">Windows 11 Light</span>
+        <div class="tb-center">
+          <div class="tb-slot" title="方案 G1 · 24px 任务栏" onclick="openModal('G1')"><img src="icons/icon_g1_balanced_256.png" alt="G1 24px" /></div>
+          <div class="tb-slot" title="方案 G2 · 24px 任务栏" onclick="openModal('G2')"><img src="icons/icon_g2_chromatic_256.png" alt="G2 24px" /></div>
+          <div class="tb-slot active" title="方案 G3 · 24px 任务栏" onclick="openModal('G3')"><img src="icons/icon_g3_track_256.png" alt="G3 24px" /></div>
+        </div>
+        <div class="tb-tray">
+          <img src="icons/icon_g1_balanced_256.png" title="G1 16px 托盘" onclick="openModal('G1')" alt="G1 16px" />
+          <img src="icons/icon_g2_chromatic_256.png" title="G2 16px 托盘" onclick="openModal('G2')" alt="G2 16px" />
+          <img src="icons/icon_g3_track_256.png" title="G3 16px 托盘" onclick="openModal('G3')" alt="G3 16px" />
+          <span>21:16</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="section-head">
+    <div>
+      <div class="eyebrow">03 · v0.8.7 Phase 2 UI Craft Summary</div>
+      <h2>已落地的「丝滑灵动 · 成熟克制」全界面升级要点</h2>
+    </div>
+  </div>
+
+  <section class="pillar-grid">
+    <div class="pillar">
+      <div class="pillar-head"><span class="pillar-num">01</span><h4>全站丝滑微动效 × 高斯模糊景深弹窗</h4></div>
+      <p>统一 <code>motionCurve (easeOutCubic)</code>、主视图切换 <code>AnimatedSwitcher</code>、侧栏平滑折叠、呼吸光点（复用 <code>SkyMotion</code> 时钟零额外开销）以及 <code>FormDialog</code> 全屏高斯模糊景深与漫反射阴影，严格兼容系统减弱动态效果。</p>
+    </div>
+    <div class="pillar">
+      <div class="pillar-head"><span class="pillar-num">02</span><h4>首页星光陪伴舞台 × 隐私遮罩 × 三步编号引导</h4></div>
+      <p>新增 5 档本地时段杂志眉标问候、带径向舞台柔光的伙伴头像与实时状态胶囊、半透明近况卡片、一键隐私遮罩（同步隐藏首页/侧栏/会话标题/通知正文）及 <code>01–03</code> 玻璃引导条与第 3 步权限确认卡。</p>
+    </div>
+    <div class="pillar">
+      <div class="pillar-head"><span class="pillar-num">03</span><h4>聊天长文可读性 × 零挤动悬浮胶囊 × 本轮记忆核对</h4></div>
+      <p>伙伴气泡升级 <code>0xC608172E</code> 提亮对比、行高 <code>1.62</code> 与舒适段距；输入框内嵌紧凑引用条、气泡内 2px 竖线引用块与点击跳转高亮、零抖动 <code>28×28</code> 悬浮胶囊与右键菜单、等宽数字 <code>&lt; 1 / 2 &gt;</code> 版本微胶囊与本轮记忆模糊景深核对弹窗。</p>
+    </div>
+    <div class="pillar">
+      <div class="pillar-head"><span class="pillar-num">04</span><h4>记忆宇宙景深脉冲 × 系统设置序号手风琴</h4></div>
+      <p>记忆宇宙新增双层星云薄雾、后半球景深柔化、<code>320ms</code> 对齐图面中心平滑聚焦与 <code>newlyAddedIds</code> 单次同步微光扩散脉冲；系统设置引入 <code>01–04</code> 编号导航、顶部状态摘要卡与丝滑 <code>GlassAccordion</code> 折叠降噪。</p>
+    </div>
+  </section>
+
+  <div class="foot-note">
+    <strong>实测边界说明：</strong> 本页为浏览器内基于 256×256 纯数学矢量直出 PNG 的高保真视觉模拟预览。待用户最终拍板（G1 / G2 / G3）后，将生成包含 16 / 24 / 32 / 48 / 256 px 独立图层与完整透明通道的 <code>windows/runner/resources/app_icon.ico</code>，并在正式构建后的 Windows 桌面、任务栏与系统托盘做真机核验。
+  </div>
+</div>
+
+<div class="modal-mask" id="modal" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box" role="dialog" aria-modal="true">
+    <div class="modal-top">
+      <div>
+        <div class="eyebrow" id="m-eyebrow">256 × 256 1:1 实寸检视</div>
+        <h3 id="m-title">图标预览</h3>
+      </div>
+      <button class="close-btn" aria-label="关闭" onclick="closeModal()">×</button>
+    </div>
+    <div class="modal-panels">
+      <div class="m-tile dark">
+        <img id="m-img-dark" src="" alt="深色底 256px" />
+        <span>深色背景 · 256 × 256 px (1:1)</span>
+      </div>
+      <div class="m-tile light">
+        <img id="m-img-light" src="" alt="浅色底 256px" />
+        <span>浅色背景 · 256 × 256 px (1:1)</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ICONS = {
+  G1: { name: '方案 G1 · 经典纯银版 (Balanced)', src: 'icons/icon_g1_balanced_256.png' },
+  G2: { name: '方案 G2 · 星穹阶色版 (Chromatic Cut)', src: 'icons/icon_g2_chromatic_256.png' },
+  G3: { name: '方案 G3 · 微轨伴星版 (Orbital Track)', src: 'icons/icon_g3_track_256.png' },
+};
+const SIZES = [16, 24, 32, 48];
+document.querySelectorAll('.size-strip').forEach(strip => {
+  const opt = strip.dataset.opt;
+  const info = ICONS[opt];
+  SIZES.forEach(sz => {
+    const btn = document.createElement('button');
+    btn.className = 'sz-btn';
+    btn.type = 'button';
+    btn.title = `${info.name} · ${sz}px 实寸（点击看 256px 1:1）`;
+    btn.onclick = () => openModal(opt);
+    btn.innerHTML = `<img src="${info.src}" width="${sz}" height="${sz}" alt="${opt} ${sz}px" style="width:${sz}px;height:${sz}px;display:block" /><span>${sz}px</span>`;
+    strip.appendChild(btn);
+  });
+});
+function openModal(opt) {
+  const info = ICONS[opt];
+  document.getElementById('m-title').textContent = info.name;
+  document.getElementById('m-img-dark').src = info.src;
+  document.getElementById('m-img-light').src = info.src;
+  document.getElementById('modal').classList.add('open');
+}
+function closeModal() {
+  document.getElementById('modal').classList.remove('open');
+}
+window.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+</script>
+</body>
+</html>

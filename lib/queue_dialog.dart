@@ -176,8 +176,16 @@ class _QueueDialogState extends State<QueueDialog> {
                         ),
                       ],
                     ),
-                  ] else
+                  ] else ...[
+                    if (row['quote_excerpt'] case final String quote)
+                      Text(
+                        '引用 · $quote',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: caption,
+                      ),
                     SelectableText(row['body'] as String, style: bodyText),
+                  ],
                 ],
               ),
             ),

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bloom_motion.dart';
 import 'theme.dart';
 import 'store.dart';
 
@@ -27,10 +28,18 @@ class Composer extends StatelessWidget {
     required this.device,
     this.activeFolder,
     required this.forgetFolder,
+    this.quote,
+    this.partnerName,
+    this.onTapQuote,
+    this.onClearQuote,
   });
   final ValueChanged<Capability> device;
   final String? activeFolder;
   final VoidCallback forgetFolder;
+  final Record? quote;
+  final String? partnerName;
+  final VoidCallback? onTapQuote;
+  final VoidCallback? onClearQuote;
   final TextEditingController input;
   final FocusNode focus;
   final VoidCallback send, enqueue, openQueue, cancel, addFiles, tools, local;
@@ -71,41 +80,144 @@ class Composer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (_, constraints) {
+    builder: (context, constraints) {
+      final pal = CompanionPalette.of(context);
       final compact = constraints.maxWidth < 590;
       return Padding(
         padding: EdgeInsets.fromLTRB(
           compact ? 10 : 20,
-          6,
+          4,
           compact ? 10 : 20,
           14,
         ),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: chatWidth),
+            constraints: const BoxConstraints(maxWidth: 720),
             child: ListenableBuilder(
               listenable: focus,
               builder: (context, child) => GlassSurface(
-                radius: 20,
-                blur: 22,
-                color: glassComposer,
+                radius: 28,
+                blur: 26,
+                color: pal.composerGlass,
                 focus: focus.hasFocus,
-                edge: hairlineStrong,
+                edge: pal.hairlineStrong,
+                shadows: pal.islandShadows,
                 child: child!,
               ),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(13, 9, 12, 10),
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    AnimatedSize(
+                      duration: motionDuration(
+                        context,
+                        const Duration(milliseconds: 180),
+                      ),
+                      curve: motionCurve,
+                      alignment: Alignment.topCenter,
+                      child: quote == null
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: onTapQuote,
+                                  child: Container(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 36,
+                                    ),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      10,
+                                      5,
+                                      4,
+                                      5,
+                                    ),
+                                    decoration: glassCard(
+                                      color: pal.hoverFill,
+                                      radius: 10,
+                                      edge: pal.hairline,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 2.5,
+                                          height: 20,
+                                          decoration: BoxDecoration(
+                                            color: pal.accent,
+                                            borderRadius: BorderRadius.circular(
+                                              2,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 9),
+                                        Expanded(
+                                          child: Text.rich(
+                                            TextSpan(
+                                              children: [
+                                                TextSpan(
+                                                  text:
+                                                      '${quote!["role"] == "user" ? "你" : (partnerName ?? "伙伴")} · ',
+                                                  style: TextStyle(
+                                                    color: pal.accent,
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                TextSpan(
+                                                  text:
+                                                      (quote!['excerpt']
+                                                              as String)
+                                                          .replaceAll(
+                                                            RegExp(r'\s+'),
+                                                            ' ',
+                                                          ),
+                                                  style: TextStyle(
+                                                    color: pal.muted,
+                                                    fontSize: 12.5,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        SizedBox.square(
+                                          dimension: 24,
+                                          child: IconButton(
+                                            tooltip: '取消引用',
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 24,
+                                              minHeight: 24,
+                                            ),
+                                            onPressed: onClearQuote,
+                                            icon: Icon(
+                                              LucideIcons.x,
+                                              size: 14,
+                                              color: pal.muted,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
                     if (activeFolder != null)
                       Row(
                         children: [
-                          const Icon(
+                          Icon(
                             LucideIcons.folderOpen,
                             size: 15,
-                            color: accent,
+                            color: pal.accent,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -113,7 +225,7 @@ class Composer extends StatelessWidget {
                               message: activeFolder!,
                               child: Text(
                                 '本会话 · $activeFolder',
-                                style: caption,
+                                style: captionStyle(context),
                                 overflow: TextOverflow.ellipsis,
                                 maxLines: 1,
                               ),
@@ -124,10 +236,10 @@ class Composer extends StatelessWidget {
                             onPressed: online || preparing
                                 ? null
                                 : forgetFolder,
-                            icon: const Icon(
+                            icon: Icon(
                               LucideIcons.x,
                               size: 15,
-                              color: muted,
+                              color: pal.muted,
                             ),
                             visualDensity: VisualDensity.compact,
                           ),
@@ -138,7 +250,7 @@ class Composer extends StatelessWidget {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            const Text('仅本地预览  ', style: caption),
+                            Text('仅本地预览  ', style: captionStyle(context)),
                             for (final f in files)
                               Padding(
                                 padding: const EdgeInsets.only(right: 6),
@@ -154,69 +266,29 @@ class Composer extends StatelessWidget {
                           ],
                         ),
                       ),
-                    Focus(
-                      onKeyEvent: _key,
-                      child: TextField(
-                        controller: input,
-                        focusNode: focus,
-                        minLines: 1,
-                        maxLines: MediaQuery.sizeOf(context).height < 620
-                            ? 3
-                            : 6,
-                        style: bodyText,
-                        onChanged: changed,
-                        keyboardType: TextInputType.multiline,
-                        decoration: InputDecoration(
-                          hintText: online
-                              ? '继续写点什么，Ctrl + Enter 排队…'
-                              : '输入消息…',
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 10,
-                          ),
-                          isDense: true,
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        IconButton(
-                          tooltip: '添加附件预览（仅文件名）',
-                          onPressed: addFiles,
-                          icon: const Icon(
-                            LucideIcons.paperclip,
-                            size: 18,
-                            color: muted,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: '按住说话 · 本地转文字',
-                          onPressed: () => device(Capability.mic),
-                          icon: const Icon(
-                            LucideIcons.mic,
-                            size: 18,
-                            color: muted,
-                          ),
-                        ),
-                        Container(
-                          height: 16,
-                          width: 1,
-                          color: hairlineStrong,
-                          margin: const EdgeInsets.symmetric(horizontal: 4),
-                        ),
                         PopupMenuButton<String>(
                           tooltip: '工具与输入',
-                          icon: const Icon(
-                            LucideIcons.slidersHorizontal,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 180),
+                          icon: Icon(
+                            LucideIcons.plus,
                             size: 18,
-                            color: muted,
+                            color: pal.muted,
+                          ),
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(32),
+                            padding: EdgeInsets.zero,
+                            backgroundColor: pal.hoverFill,
+                            shape: const CircleBorder(),
                           ),
                           itemBuilder: (_) => const [
+                            PopupMenuItem(
+                              value: 'files',
+                              child: Text('添加附件预览（仅文件名）'),
+                            ),
                             PopupMenuItem(
                               value: 'local',
                               child: Text('读取文件或查看 Git'),
@@ -248,7 +320,9 @@ class Composer extends StatelessWidget {
                             ),
                           ],
                           onSelected: (action) {
-                            if ([
+                            if (action == 'files') {
+                              addFiles();
+                            } else if ([
                               'commands',
                               'screen',
                               'desktop',
@@ -267,7 +341,7 @@ class Composer extends StatelessWidget {
                                 builder: (ctx) => AlertDialog(
                                   title: const Text('输入与附件'),
                                   content: const Text(
-                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n拖入或选择附件只会预览文件名。直接输入「看看桌面上有什么」、文件路径或命令需求即可。用右侧滑杆也能手动选工具。只读结果可能发送给当前模型，运行 PowerShell 前会先显示命令。',
+                                    'Enter 发送，Shift + Enter 换行，Ctrl + Enter 排队。支持 Markdown 标题、粗体、斜体与代码。\n\n拖入或选择附件只会预览文件名。直接输入「看看桌面上有什么」、文件路径或命令需求即可。用左侧 + 菜单也能手动选工具。只读结果可能发送给当前模型，运行 PowerShell 前会先显示命令。',
                                   ),
                                   actions: [
                                     TextButton(
@@ -280,58 +354,132 @@ class Composer extends StatelessWidget {
                             }
                           },
                         ),
-                        if (pending > 0)
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                style: microPillStyle(
-                                  color: paused ? warmGold : accent,
+                        IconButton(
+                          tooltip: '添加附件预览（仅文件名）',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(32),
+                            padding: EdgeInsets.zero,
+                          ),
+                          onPressed: addFiles,
+                          icon: Icon(
+                            LucideIcons.paperclip,
+                            size: 16,
+                            color: pal.muted,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '按住说话 · 本地转文字',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(32),
+                            padding: EdgeInsets.zero,
+                          ),
+                          onPressed: () => device(Capability.mic),
+                          icon: Icon(
+                            LucideIcons.mic,
+                            size: 16,
+                            color: pal.muted,
+                          ),
+                        ),
+                        Expanded(
+                          child: Focus(
+                            onKeyEvent: _key,
+                            child: TextField(
+                              controller: input,
+                              focusNode: focus,
+                              minLines: 1,
+                              maxLines: MediaQuery.sizeOf(context).height < 620
+                                  ? 3
+                                  : 5,
+                              style: bodyStyle(context).copyWith(fontSize: 14.5),
+                              onChanged: changed,
+                              keyboardType: TextInputType.multiline,
+                              decoration: InputDecoration(
+                                hintText: online
+                                    ? '继续写点什么，Ctrl + Enter 排队…'
+                                    : (partnerName != null
+                                          ? '和$partnerName聊聊此刻的想法…'
+                                          : '输入消息…'),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
                                 ),
-                                onPressed: openQueue,
-                                icon: Icon(
-                                  paused
-                                      ? LucideIcons.pause
-                                      : LucideIcons.listOrdered,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  '${paused ? "已暂停" : "队列"} $pending',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                                isDense: true,
+                                filled: false,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
                               ),
                             ),
-                          )
-                        else
-                          IconButton(
-                            onPressed: enqueue,
-                            tooltip: '加入队列 · Ctrl + Enter',
-                            icon: const Icon(
-                              LucideIcons.listOrdered,
-                              size: 18,
-                              color: muted,
+                          ),
+                        ),
+                        if (pending > 0) ...[
+                          TextButton.icon(
+                            style: microPillStyle(
+                              color: paused ? warmGold : accent,
+                            ),
+                            onPressed: openQueue,
+                            icon: Icon(
+                              paused
+                                  ? LucideIcons.pause
+                                  : LucideIcons.listOrdered,
+                              size: 14,
+                            ),
+                            label: Text(
+                              '${paused ? "已暂停" : "队列"} $pending',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                        if (pending == 0) const Spacer(),
-                        if (!compact && pending == 0)
-                          const Padding(
-                            padding: EdgeInsets.only(right: 14),
-                            child: Text('Shift + Enter 换行', style: caption),
+                          const SizedBox(width: 6),
+                        ] else if (!compact) ...[
+                          IconButton(
+                            tooltip: '加入队列 · Ctrl + Enter',
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size.square(32),
+                              padding: EdgeInsets.zero,
+                            ),
+                            onPressed: enqueue,
+                            icon: Icon(
+                              LucideIcons.listOrdered,
+                              size: 16,
+                              color: pal.muted,
+                            ),
                           ),
+                          const SizedBox(width: 4),
+                        ],
                         if (online)
                           OutlinedButton.icon(
-                            style: dangerStyle,
+                            style: dangerStyle.copyWith(
+                              minimumSize: const WidgetStatePropertyAll(
+                                Size(0, 36),
+                              ),
+                              padding: const WidgetStatePropertyAll(
+                                EdgeInsets.symmetric(horizontal: 12),
+                              ),
+                            ),
                             onPressed: cancel,
-                            icon: const Icon(LucideIcons.square, size: 15),
+                            icon: const Icon(LucideIcons.square, size: 14),
                             label: const Text('取消'),
                           )
                         else
-                          FilledButton.icon(
-                            style: primaryPill,
-                            onPressed: preparing ? null : send,
-                            icon: const Icon(LucideIcons.arrowUp, size: 17),
-                            label: Text(preparing ? '准备中' : '发送'),
+                          BloomTapScale(
+                            borderRadius: 99,
+                            hoverScale: 1.03,
+                            pressScale: 0.96,
+                            spotlight: false,
+                            child: FilledButton.icon(
+                              style: primaryPill.copyWith(
+                                minimumSize: const WidgetStatePropertyAll(
+                                  Size(0, 36),
+                                ),
+                                padding: const WidgetStatePropertyAll(
+                                  EdgeInsets.symmetric(horizontal: 14),
+                                ),
+                              ),
+                              onPressed: preparing ? null : send,
+                              icon: const Icon(LucideIcons.arrowUp, size: 16),
+                              label: Text(preparing ? '准备中' : '发送'),
+                            ),
                           ),
                       ],
                     ),
@@ -346,26 +494,160 @@ class Composer extends StatelessWidget {
   );
 }
 
-// Render a small, offline Markdown subset. Never resolve external URLs or images.
-Widget messageContent(String text) {
+@visibleForTesting
+class MessageTextSegment {
+  const MessageTextSegment({
+    required this.renderedStart,
+    required this.renderedEnd,
+    required this.sourceStart,
+    required this.sourceEnd,
+    required this.outerStart,
+    required this.outerEnd,
+    this.symmetricInline = false,
+  });
+
+  final int renderedStart;
+  final int renderedEnd;
+  final int sourceStart;
+  final int sourceEnd;
+  final int outerStart;
+  final int outerEnd;
+  final bool symmetricInline;
+}
+
+@visibleForTesting
+class ParsedMessageContent {
+  const ParsedMessageContent({
+    required this.renderedText,
+    required this.spans,
+    required this.segments,
+  });
+
+  final String renderedText;
+  final List<TextSpan> spans;
+  final List<MessageTextSegment> segments;
+}
+
+@visibleForTesting
+ParsedMessageContent parseMessageContent(
+  String text, {
+  CompanionPalette palette = CompanionPalette.starlight,
+  bool roleplayItalic = true,
+  double fontScale = 1,
+  Color? textColor,
+}) {
   final syntax = RegExp(
-    r'```[^\n]*\n([\s\S]*?)```|^#{1,4} (.+)$|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*',
+    r'```[^\n]*\n([\s\S]*?)```|^#{1,4} (.+)$|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*|(\n\n+)|(（[^（）\n]{2,120}）)',
     multiLine: true,
   );
   final spans = <TextSpan>[];
+  final segments = <MessageTextSegment>[];
+  final rendered = StringBuffer();
+  var renderedOffset = 0;
   var start = 0;
+
+  void addSegment({
+    required String piece,
+    required int sourceStart,
+    required int sourceEnd,
+    required int outerStart,
+    required int outerEnd,
+    TextStyle? style,
+    bool symmetricInline = false,
+  }) {
+    if (style?.fontSize case final size?) {
+      style = style!.copyWith(fontSize: size * fontScale);
+    }
+    spans.add(TextSpan(text: piece, style: style));
+    if (piece.isEmpty) return;
+    final nextOffset = renderedOffset + piece.length;
+    segments.add(
+      MessageTextSegment(
+        renderedStart: renderedOffset,
+        renderedEnd: nextOffset,
+        sourceStart: sourceStart,
+        sourceEnd: sourceEnd,
+        outerStart: outerStart,
+        outerEnd: outerEnd,
+        symmetricInline: symmetricInline,
+      ),
+    );
+    rendered.write(piece);
+    renderedOffset = nextOffset;
+  }
+
   for (final m in syntax.allMatches(text)) {
     if (m.start > start) {
-      spans.add(TextSpan(text: text.substring(start, m.start)));
+      addSegment(
+        piece: text.substring(start, m.start),
+        sourceStart: start,
+        sourceEnd: m.start,
+        outerStart: start,
+        outerEnd: m.start,
+      );
     }
-    spans.add(
-      TextSpan(
-        text: m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5],
+    if (m[6] != null) {
+      addSegment(
+        piece: m[6]!,
+        sourceStart: m.start,
+        sourceEnd: m.end,
+        outerStart: m.start,
+        outerEnd: m.end,
+        style: const TextStyle(fontSize: 9, height: 1.25),
+      );
+    } else if (m[7] != null) {
+      addSegment(
+        piece: m[7]!,
+        sourceStart: m.start,
+        sourceEnd: m.end,
+        outerStart: m.start,
+        outerEnd: m.end,
+        style: !roleplayItalic
+            ? null
+            : TextStyle(
+                color: textColor != null
+                    ? textColor.withValues(alpha: 0.84)
+                    : palette.roleplayCue,
+                fontStyle: FontStyle.italic,
+                fontSize: 14.3,
+              ),
+      );
+    } else {
+      final full = m[0]!;
+      final piece = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!;
+      late final int sourceStart;
+      late final int sourceEnd;
+      var symmetricInline = false;
+      if (m[1] != null) {
+        final nl = full.indexOf('\n');
+        sourceStart = m.start + nl + 1;
+        sourceEnd = sourceStart + piece.length;
+      } else if (m[2] != null) {
+        sourceStart = m.end - piece.length;
+        sourceEnd = m.end;
+      } else if (m[3] != null) {
+        sourceStart = m.start + 2;
+        sourceEnd = m.end - 2;
+        symmetricInline = true;
+      } else {
+        sourceStart = m.start + 1;
+        sourceEnd = m.end - 1;
+        symmetricInline = true;
+      }
+      addSegment(
+        piece: piece,
+        sourceStart: sourceStart,
+        sourceEnd: sourceEnd,
+        outerStart: m.start,
+        outerEnd: m.end,
+        symmetricInline: symmetricInline,
         style: m[1] != null || m[4] != null
-            ? const TextStyle(
+            ? TextStyle(
                 fontFamily: 'Consolas',
-                color: accent,
-                backgroundColor: Color(0xa6040d1e),
+                color: textColor ?? palette.accent,
+                backgroundColor: textColor != null
+                    ? const Color(0x28000000)
+                    : palette.codeBg,
               )
             : m[5] != null
             ? const TextStyle(fontStyle: FontStyle.italic)
@@ -373,11 +655,164 @@ Widget messageContent(String text) {
                 fontWeight: FontWeight.bold,
                 fontSize: m[2] != null ? 18 : null,
               ),
-      ),
-    );
+      );
+    }
     start = m.end;
   }
-  if (spans.isEmpty) return SelectableText(text, style: bodyText);
-  spans.add(TextSpan(text: text.substring(start)));
-  return SelectableText.rich(TextSpan(style: bodyText, children: spans));
+
+  if (spans.isEmpty) {
+    if (text.isNotEmpty) {
+      segments.add(
+        MessageTextSegment(
+          renderedStart: 0,
+          renderedEnd: text.length,
+          sourceStart: 0,
+          sourceEnd: text.length,
+          outerStart: 0,
+          outerEnd: text.length,
+        ),
+      );
+    }
+    return ParsedMessageContent(
+      renderedText: text,
+      spans: const [],
+      segments: segments,
+    );
+  }
+
+  if (start < text.length) {
+    addSegment(
+      piece: text.substring(start),
+      sourceStart: start,
+      sourceEnd: text.length,
+      outerStart: start,
+      outerEnd: text.length,
+    );
+  }
+
+  return ParsedMessageContent(
+    renderedText: rendered.toString(),
+    spans: spans,
+    segments: segments,
+  );
 }
+
+/// Maps a rendered [TextSelection] back to the exact raw substring in [rawText].
+/// Returns `null` when no valid non-empty selection can be mapped—callers MUST
+/// never silently substitute the entire message under a "quote selection" label.
+@visibleForTesting
+String? resolveSelectedQuoteSource(
+  String rawText,
+  ParsedMessageContent parsed,
+  TextSelection selection, {
+  String? renderedText,
+}) {
+  if (!selection.isValid || selection.isCollapsed) return null;
+  if (renderedText != null && renderedText != parsed.renderedText) return null;
+  final start = selection.start;
+  final end = selection.end;
+  if (start < 0 || end > parsed.renderedText.length || start >= end) {
+    return null;
+  }
+  if (parsed.segments.isEmpty) return null;
+
+  int? startIndex;
+  int? endIndex;
+  for (var i = 0; i < parsed.segments.length; i++) {
+    final seg = parsed.segments[i];
+    if (startIndex == null &&
+        seg.renderedStart <= start &&
+        start < seg.renderedEnd) {
+      startIndex = i;
+    }
+    if (seg.renderedStart < end && end <= seg.renderedEnd) {
+      endIndex = i;
+    }
+  }
+  if (startIndex == null || endIndex == null || startIndex > endIndex) {
+    return null;
+  }
+
+  final startSeg = parsed.segments[startIndex];
+  final endSeg = parsed.segments[endIndex];
+  final crossing = startIndex != endIndex;
+
+  final rawStart =
+      crossing && startSeg.symmetricInline && start == startSeg.renderedStart
+      ? startSeg.outerStart
+      : startSeg.sourceStart + (start - startSeg.renderedStart);
+  final rawEnd = crossing && endSeg.symmetricInline && end == endSeg.renderedEnd
+      ? endSeg.outerEnd
+      : endSeg.sourceStart + (end - endSeg.renderedStart);
+
+  if (rawStart < 0 || rawEnd > rawText.length || rawStart >= rawEnd) {
+    return null;
+  }
+  final excerpt = rawText.substring(rawStart, rawEnd);
+  if (excerpt.trim().isEmpty || !rawText.contains(excerpt)) return null;
+  return excerpt;
+}
+
+// Render a small, offline Markdown subset. Never resolve external URLs or images.
+Widget messageContent(
+  String text, {
+  ValueChanged<String>? onQuote,
+  bool roleplayItalic = true,
+  double fontScale = 1,
+  Color? textColor,
+}) => Builder(
+  builder: (context) {
+    final pal = CompanionPalette.of(context);
+    final parsed = parseMessageContent(
+      text,
+      palette: pal,
+      textColor: textColor,
+      fontScale: fontScale,
+      roleplayItalic: roleplayItalic,
+    );
+    final baseStyle = bodyStyle(
+      context,
+      color: textColor ?? pal.ink,
+    ).apply(fontSizeFactor: fontScale);
+
+    Widget menu(BuildContext context, EditableTextState state) {
+      final value = state.textEditingValue;
+      final selectedQuote = resolveSelectedQuoteSource(
+        text,
+        parsed,
+        value.selection,
+        renderedText: value.text,
+      );
+      return AdaptiveTextSelectionToolbar.buttonItems(
+        anchors: state.contextMenuAnchors,
+        buttonItems: [
+          if (onQuote != null && selectedQuote != null)
+            ContextMenuButtonItem(
+              label: '引用选中内容',
+              onPressed: () {
+                state.hideToolbar();
+                onQuote(selectedQuote);
+              },
+            ),
+          if (onQuote != null && selectedQuote == null)
+            ContextMenuButtonItem(
+              label: '引用整条消息',
+              onPressed: () {
+                state.hideToolbar();
+                onQuote(text);
+              },
+            ),
+          ...state.contextMenuButtonItems,
+        ],
+      );
+    }
+
+    if (parsed.spans.isEmpty) {
+      return SelectableText(text, style: baseStyle, contextMenuBuilder: menu);
+    }
+    return SelectableText.rich(
+      TextSpan(style: baseStyle, children: parsed.spans),
+      contextMenuBuilder: menu,
+    );
+  },
+);

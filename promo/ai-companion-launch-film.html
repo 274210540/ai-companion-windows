@@ -1,0 +1,2108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI 伴侣 · 长夜有星，久伴如初 — 官方发布宣传片</title>
+<style>
+  :root {
+    --canvas: #040B18;
+    --obsidian: #03060D;
+    --ink: #F3F8FF;
+    --muted: #9EB4D1;
+    --subtle: #6F86A6;
+    --accent: #8CD8FF;
+    --accent-deep: #2B7CE8;
+    --accent-bright: #4AB8F5;
+    --warm-gold: #FFD39C;
+    --lavender: #C8C2FF;
+    --hairline: rgba(224, 240, 255, 0.13);
+    --hairline-strong: rgba(200, 230, 255, 0.24);
+    --expo: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #020409;
+    color: var(--ink);
+    font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  /* 16:9 Cinema Stage centered in viewport */
+  .cinema-shell {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #010308;
+  }
+
+  .stage {
+    position: relative;
+    width: min(100vw, calc(100vh * 16 / 9));
+    height: min(100vh, calc(100vw * 9 / 16));
+    background: var(--obsidian);
+    overflow: hidden;
+    box-shadow: 0 30px 120px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(200, 230, 255, 0.08);
+  }
+
+  .stage.fullscreen-fill {
+    width: 100vw;
+    height: 100vh;
+    box-shadow: none;
+  }
+
+  /* Subtle film grain + letterbox vignette */
+  .vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 40;
+    background:
+      radial-gradient(ellipse at center, transparent 58%, rgba(2, 5, 14, 0.62) 100%),
+      linear-gradient(to bottom, rgba(2, 5, 14, 0.35), transparent 14%, transparent 86%, rgba(2, 5, 14, 0.45));
+  }
+
+  /* Sky & Universe Live Canvases */
+  #skyCanvas, #universeCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #skyCanvas { z-index: 1; opacity: 0; transition: opacity 2.2s var(--expo); }
+  #universeCanvas { z-index: 6; opacity: 0; pointer-events: none; transition: opacity 1.5s var(--expo); }
+
+  /* Scene layers */
+  .scene {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 1.1s var(--expo), transform 1.4s var(--expo);
+  }
+  .scene.active { opacity: 1; }
+
+  /* Typography helpers (Claude Code Editorial Style) */
+  .kicker {
+    font-family: "Consolas", "JetBrains Mono", ui-monospace, monospace;
+    font-size: clamp(10px, 0.85vw, 13px);
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 18px;
+  }
+
+  .mask-line {
+    overflow: hidden;
+    display: block;
+    line-height: 1.32;
+  }
+
+  .mask-inner {
+    display: inline-block;
+    transform: translateY(115%);
+    opacity: 0;
+    transition: transform 1.25s var(--expo), opacity 1.0s var(--expo);
+  }
+
+  .reveal .mask-inner {
+    transform: translateY(0%);
+    opacity: 1;
+  }
+
+  .hero-title {
+    font-size: clamp(28px, 3.6vw, 58px);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-align: center;
+    color: var(--ink);
+    text-shadow: 0 8px 36px rgba(3, 10, 26, 0.85), 0 0 42px rgba(140, 216, 255, 0.16);
+  }
+
+  .sub-copy {
+    margin-top: 18px;
+    font-size: clamp(13px, 1.15vw, 18px);
+    font-weight: 400;
+    letter-spacing: 0.14em;
+    color: rgba(214, 232, 252, 0.78);
+    text-align: center;
+  }
+
+  /* ==================== ACT I: THE FRICTION ==================== */
+  #scene-1 {
+    background: radial-gradient(circle at 50% 45%, #09101D 0%, #03060D 70%);
+  }
+
+  .ghost-logs {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    font-family: "Consolas", ui-monospace, monospace;
+    font-size: clamp(11px, 0.95vw, 14px);
+    color: rgba(158, 180, 209, 0.22);
+    transition: opacity 1.1s var(--expo);
+  }
+
+  .ghost-log {
+    position: absolute;
+    white-space: nowrap;
+    letter-spacing: 0.08em;
+    animation: logFlicker 3.6s ease-in-out infinite;
+  }
+
+  .ghost-log.warn { color: rgba(255, 141, 161, 0.28); }
+
+  @keyframes logFlicker {
+    0%, 100% { opacity: 0.12; transform: translateY(0); }
+    45% { opacity: 0.45; transform: translateY(-2px); }
+    50% { opacity: 0.16; }
+    65% { opacity: 0.38; }
+  }
+
+  .terminal-cursor {
+    display: inline-block;
+    width: 9px;
+    height: 1.1em;
+    background: var(--muted);
+    vertical-align: -2px;
+    margin-left: 6px;
+    animation: blink 0.9s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ==================== ACT II: THE ARRIVAL ==================== */
+  .brand-emblem {
+    width: clamp(68px, 6.2vw, 96px);
+    height: clamp(68px, 6.2vw, 96px);
+    margin-bottom: 24px;
+    filter: drop-shadow(0 0 28px rgba(74, 184, 245, 0.45));
+    transform: scale(0.84);
+    opacity: 0;
+    transition: transform 1.6s var(--expo), opacity 1.4s var(--expo);
+  }
+  .reveal .brand-emblem {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  /* ==================== ACT III: DESKTOP GLASS UI ==================== */
+  #scene-3 {
+    padding: 4% 5%;
+    justify-content: flex-start;
+  }
+
+  .editorial-top {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 1.6%;
+    opacity: 0;
+    transform: translateY(-10px);
+    transition: opacity 1.1s var(--expo), transform 1.1s var(--expo);
+  }
+  .reveal .editorial-top { opacity: 1; transform: translateY(0); }
+
+  .editorial-top .left-tag {
+    font-family: "Consolas", monospace;
+    font-size: clamp(10px, 0.8vw, 12px);
+    letter-spacing: 0.24em;
+    color: var(--accent);
+  }
+  .editorial-top .right-line {
+    font-size: clamp(14px, 1.3vw, 20px);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+  }
+
+  .desktop-window {
+    width: 88%;
+    height: 82%;
+    border-radius: 18px;
+    overflow: hidden;
+    display: flex;
+    position: relative;
+    background: rgba(6, 16, 33, 0.56);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(206, 234, 255, 0.22);
+    box-shadow:
+      0 34px 90px rgba(1, 6, 18, 0.78),
+      0 0 0 1px rgba(140, 216, 255, 0.08) inset,
+      0 1px 0 rgba(255, 255, 255, 0.16) inset;
+    transform: translateY(34px) scale(0.965);
+    opacity: 0;
+    transition: transform 1.5s var(--expo), opacity 1.2s var(--expo);
+  }
+  .reveal .desktop-window {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+
+  /* Sidebar */
+  .ui-sidebar {
+    width: 24%;
+    background: rgba(7, 18, 36, 0.72);
+    border-right: 1px solid var(--hairline);
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .ui-brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px 6px;
+  }
+
+  .ui-brand-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 600;
+    font-size: clamp(13px, 1.1vw, 16px);
+    letter-spacing: 0.06em;
+  }
+
+  .ui-icon-chip {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: rgba(124, 203, 255, 0.16);
+    border: 1px solid rgba(140, 216, 255, 0.28);
+    display: grid;
+    place-items: center;
+    color: var(--accent);
+    font-size: 13px;
+  }
+
+  .ui-seg-track {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(5, 16, 32, 0.72);
+    border: 1px solid var(--hairline);
+    font-size: clamp(10px, 0.8vw, 12px);
+  }
+
+  .ui-seg-item {
+    text-align: center;
+    padding: 5px 0;
+    border-radius: 7px;
+    color: var(--muted);
+  }
+  .ui-seg-item.on {
+    background: rgba(116, 196, 255, 0.22);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px rgba(156, 224, 255, 0.34) inset;
+  }
+
+  .ui-partner-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 11px;
+    font-size: clamp(11px, 0.88vw, 13px);
+  }
+  .ui-partner-item.active {
+    background: rgba(124, 203, 255, 0.16);
+  }
+  .ui-partner-item.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 18px;
+    border-radius: 3px;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent-bright);
+  }
+
+  .avatar-ring {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    padding: 1.5px;
+    background: linear-gradient(135deg, #FFF6E6, #9CE0FF, #3A5C94);
+    flex-shrink: 0;
+  }
+  .avatar-core {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, #528FC2, #3F397C 60%, #101F42);
+    display: grid;
+    place-items: center;
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--ink);
+    border: 1.5px solid #040B18;
+  }
+
+  .ui-meta { font-size: clamp(9.5px, 0.72vw, 11px); color: var(--muted); margin-top: 2px; }
+
+  /* Main Chat Area */
+  .ui-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    background: linear-gradient(180deg, rgba(6, 17, 36, 0.35), rgba(4, 11, 24, 0.62));
+  }
+
+  .ui-header {
+    height: 58px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(7, 19, 38, 0.62);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .ui-header-left { display: flex; align-items: center; gap: 11px; }
+  .ui-model-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 2px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: rgba(184, 222, 255, 0.09);
+    border: 1px solid var(--hairline);
+    font-size: clamp(9.5px, 0.72vw, 11px);
+    color: var(--muted);
+  }
+
+  .ui-header-actions { display: flex; align-items: center; gap: 8px; }
+
+  .glass-pill-btn {
+    padding: 6px 13px;
+    border-radius: 99px;
+    background: rgba(184, 222, 255, 0.11);
+    border: 1px solid rgba(204, 232, 255, 0.22);
+    color: var(--ink);
+    font-size: clamp(10.5px, 0.8vw, 12px);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.45s var(--expo);
+  }
+  .glass-pill-btn.highlight-click {
+    background: rgba(140, 216, 255, 0.28);
+    border-color: rgba(156, 224, 255, 0.65);
+    box-shadow: 0 0 22px rgba(74, 184, 245, 0.42);
+    transform: scale(1.04);
+  }
+
+  .warm-micro-pill {
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: rgba(255, 211, 156, 0.12);
+    border: 1px solid rgba(255, 211, 156, 0.26);
+    color: var(--warm-gold);
+    font-size: clamp(9.5px, 0.75vw, 11px);
+  }
+
+  .ui-messages {
+    flex: 1;
+    padding: 20px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: hidden;
+  }
+
+  .msg-row {
+    display: flex;
+    gap: 10px;
+    max-width: 82%;
+    opacity: 0;
+    transform: translateY(14px);
+    transition: opacity 0.8s var(--expo), transform 0.8s var(--expo);
+  }
+  .msg-row.show { opacity: 1; transform: translateY(0); }
+  .msg-row.user { align-self: flex-end; flex-direction: row-reverse; }
+
+  .bubble {
+    padding: 11px 15px;
+    font-size: clamp(11.5px, 0.94vw, 14px);
+    line-height: 1.62;
+    color: var(--ink);
+  }
+  .bubble.user {
+    background: linear-gradient(135deg, rgba(27, 77, 140, 0.88), rgba(41, 66, 133, 0.88));
+    border: 1px solid rgba(154, 217, 255, 0.26);
+    border-radius: 16px 5px 16px 16px;
+    box-shadow: 0 6px 20px rgba(2, 8, 22, 0.35);
+  }
+  .bubble.partner {
+    background: rgba(9, 25, 48, 0.76);
+    border: 1px solid var(--hairline);
+    border-radius: 5px 16px 16px 16px;
+    box-shadow: 0 6px 20px rgba(1, 7, 24, 0.28);
+  }
+
+  .tool-trace {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 9px;
+    border-radius: 99px;
+    background: rgba(126, 227, 211, 0.09);
+    border: 1px solid rgba(126, 227, 211, 0.22);
+    color: #9BF2E4;
+    font-family: "Consolas", monospace;
+    font-size: clamp(9.5px, 0.72vw, 11px);
+    margin-bottom: 8px;
+  }
+
+  .saved-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 9px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background: rgba(140, 216, 255, 0.11);
+    border: 1px solid rgba(140, 216, 255, 0.26);
+    color: var(--accent);
+    font-size: clamp(10px, 0.76vw, 11.5px);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: all 0.7s var(--expo);
+  }
+  .saved-pill.show { opacity: 1; transform: translateY(0); }
+
+  /* Composer */
+  .ui-composer-wrap { padding: 6px 24px 16px; }
+  .ui-composer {
+    border-radius: 18px;
+    padding: 11px 14px 9px;
+    background: rgba(9, 23, 46, 0.82);
+    border: 1px solid rgba(200, 230, 255, 0.22);
+    transition: border-color 0.5s var(--expo), box-shadow 0.5s var(--expo);
+  }
+  .ui-composer.focused {
+    border-color: rgba(140, 216, 255, 0.72);
+    box-shadow: 0 0 24px rgba(46, 155, 237, 0.26);
+  }
+  .ui-input-line {
+    min-height: 22px;
+    font-size: clamp(11.5px, 0.92vw, 14px);
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .ui-composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .ui-tool-dots { display: flex; gap: 10px; color: var(--muted); font-size: 12px; opacity: 0.75; }
+  .ui-send-btn {
+    padding: 5px 15px;
+    border-radius: 99px;
+    font-size: clamp(10.5px, 0.8vw, 12px);
+    font-weight: 600;
+    color: #F8FCFF;
+    background: linear-gradient(135deg, #2B7CE8, #238AD5);
+    border: 1px solid rgba(167, 220, 255, 0.36);
+    box-shadow: 0 4px 16px rgba(74, 184, 245, 0.32);
+  }
+
+  /* ==================== ACT IV: MEMORY UNIVERSE OVERLAY ==================== */
+  #scene-4 {
+    justify-content: space-between;
+    align-items: stretch;
+    padding: 3.6% 4.4%;
+    z-index: 12;
+  }
+
+  .universe-caption-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+
+  .universe-headline {
+    max-width: 52%;
+  }
+  .universe-headline .hero-title {
+    text-align: left;
+    font-size: clamp(22px, 2.55vw, 40px);
+    line-height: 1.32;
+  }
+
+  .orbit-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 12px 15px;
+    border-radius: 14px;
+    background: linear-gradient(155deg, rgba(10, 25, 49, 0.84), rgba(6, 15, 31, 0.78));
+    border: 1px solid var(--hairline-strong);
+    box-shadow: 0 12px 32px rgba(2, 6, 18, 0.45), 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+    font-size: clamp(10px, 0.78vw, 12px);
+    color: var(--muted);
+  }
+  .legend-row { display: flex; align-items: center; gap: 8px; }
+  .dot-glow { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
+  /* Floating Frosted Inspector Drawer in Act IV */
+  .universe-inspector {
+    position: absolute;
+    right: 4.2%;
+    bottom: 11%;
+    width: 27%;
+    padding: 16px 18px;
+    border-radius: 16px;
+    background: linear-gradient(160deg, rgba(11, 27, 52, 0.90), rgba(6, 16, 33, 0.86));
+    border: 1px solid rgba(200, 230, 255, 0.28);
+    box-shadow: 0 24px 60px rgba(2, 6, 18, 0.72), 0 1px 0 rgba(255, 255, 255, 0.14) inset;
+    will-change: transform, opacity;
+    transform: translateX(36px);
+    opacity: 0;
+    transition: transform 0.95s var(--expo), opacity 0.85s var(--expo);
+  }
+  .universe-inspector.open { transform: translateX(0); opacity: 1; }
+  .insp-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: clamp(10px, 0.8vw, 12px);
+    font-weight: 600;
+    color: var(--warm-gold);
+    margin-bottom: 8px;
+  }
+  .insp-body {
+    font-size: clamp(12px, 0.96vw, 14.5px);
+    line-height: 1.55;
+    color: var(--ink);
+    margin-bottom: 10px;
+  }
+  .insp-meta {
+    font-size: clamp(9.5px, 0.72vw, 11px);
+    color: var(--muted);
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .universe-caption-bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+
+  .status-pill-float {
+    padding: 6px 14px;
+    border-radius: 99px;
+    background: rgba(8, 20, 40, 0.84);
+    border: 1px solid var(--hairline-strong);
+    font-family: "Consolas", monospace;
+    font-size: clamp(10px, 0.78vw, 12px);
+    color: var(--accent);
+    letter-spacing: 0.1em;
+    will-change: opacity;
+    opacity: 0;
+    transition: opacity 0.7s var(--expo);
+  }
+  .status-pill-float.show { opacity: 1; }
+
+  /* ==================== ACT V: QUIET CONTINUITY ==================== */
+  #scene-5 {
+    padding: 5% 6%;
+  }
+
+  .pillars-grid {
+    margin-top: 34px;
+    width: 100%;
+    max-width: 1060px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+
+  .pillar-card {
+    padding: 24px 22px;
+    border-radius: 18px;
+    background: linear-gradient(160deg, rgba(11, 26, 51, 0.86), rgba(6, 15, 31, 0.82));
+    border: 1px solid var(--hairline-strong);
+    box-shadow: 0 20px 54px rgba(1, 5, 16, 0.55), 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+    will-change: transform, opacity;
+    transform: translateY(28px);
+    opacity: 0;
+    transition: transform 1.0s var(--expo), opacity 0.85s var(--expo);
+  }
+  .reveal .pillar-card { transform: translateY(0); opacity: 1; }
+  .reveal .pillar-card:nth-child(2) { transition-delay: 0.14s; }
+  .reveal .pillar-card:nth-child(3) { transition-delay: 0.28s; }
+
+  .pillar-num {
+    font-family: "Consolas", monospace;
+    font-size: 11px;
+    letter-spacing: 0.22em;
+    color: var(--accent);
+    margin-bottom: 12px;
+  }
+  .pillar-title {
+    font-size: clamp(16px, 1.35vw, 21px);
+    font-weight: 600;
+    color: var(--ink);
+    margin-bottom: 10px;
+    letter-spacing: 0.04em;
+  }
+  .pillar-desc {
+    font-size: clamp(11.5px, 0.88vw, 13.5px);
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .pillar-preview {
+    margin-top: 16px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(4, 11, 24, 0.74);
+    border: 1px solid var(--hairline);
+    font-size: clamp(10.5px, 0.78vw, 12px);
+    color: var(--ink);
+  }
+
+  .voice-wave {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+  }
+  .voice-wave span {
+    width: 3px;
+    border-radius: 3px;
+    background: var(--accent);
+    animation: wavePulse 1.2s ease-in-out infinite;
+  }
+  .voice-wave span:nth-child(2) { animation-delay: 0.15s; }
+  .voice-wave span:nth-child(3) { animation-delay: 0.3s; }
+  .voice-wave span:nth-child(4) { animation-delay: 0.45s; }
+  .voice-wave span:nth-child(5) { animation-delay: 0.2s; }
+  @keyframes wavePulse {
+    0%, 100% { height: 6px; opacity: 0.45; }
+    50% { height: 20px; opacity: 1; }
+  }
+
+  /* ==================== ACT VI: END SLATE ==================== */
+  .end-divider {
+    width: 48px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--warm-gold), transparent);
+    margin: 22px 0;
+    opacity: 0.75;
+  }
+
+  .end-spec {
+    font-family: "Consolas", monospace;
+    font-size: clamp(10px, 0.8vw, 12px);
+    letter-spacing: 0.28em;
+    color: var(--muted);
+  }
+
+  /* ==================== CINEMA CONTROLS HUD ==================== */
+  .start-curtain {
+    position: absolute;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 45%, rgba(8, 22, 46, 0.88), rgba(2, 5, 13, 0.96));
+    backdrop-filter: blur(10px);
+    transition: opacity 0.9s var(--expo), visibility 0.9s;
+  }
+  .start-curtain.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+
+  .play-hero-btn {
+    margin-top: 28px;
+    padding: 13px 34px;
+    border-radius: 99px;
+    border: 1px solid rgba(167, 220, 255, 0.48);
+    background: linear-gradient(135deg, #2B7CE8, #238AD5);
+    color: #F8FCFF;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    cursor: pointer;
+    box-shadow: 0 12px 36px rgba(43, 124, 232, 0.42);
+    transition: transform 0.35s var(--expo), box-shadow 0.35s var(--expo);
+  }
+  .play-hero-btn:hover {
+    transform: translateY(-2px) scale(1.02);
+    box-shadow: 0 16px 44px rgba(74, 184, 245, 0.55);
+  }
+
+  .hud-bar {
+    position: absolute;
+    left: 20px;
+    right: 20px;
+    bottom: 16px;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    border-radius: 14px;
+    background: rgba(6, 16, 32, 0.72);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--hairline-strong);
+    opacity: 0.92;
+    transition: opacity 0.45s ease;
+  }
+  .hud-bar.clean-hidden { opacity: 0; pointer-events: none; }
+
+  .hud-btn {
+    background: rgba(184, 222, 255, 0.1);
+    border: 1px solid var(--hairline);
+    color: var(--ink);
+    border-radius: 8px;
+    padding: 5px 11px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.25s;
+    white-space: nowrap;
+  }
+  .hud-btn:hover { background: rgba(184, 222, 255, 0.22); }
+
+  .timeline-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .timeline {
+    flex: 1;
+    height: 4px;
+    border-radius: 4px;
+    background: rgba(200, 230, 255, 0.16);
+    position: relative;
+    cursor: pointer;
+  }
+  .timeline-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 4px;
+    background: linear-gradient(90deg, var(--accent-deep), var(--accent), var(--warm-gold));
+  }
+  .timecode {
+    font-family: "Consolas", monospace;
+    font-size: 11px;
+    color: var(--muted);
+    min-width: 78px;
+    text-align: right;
+  }
+</style>
+</head>
+<body>
+<div class="cinema-shell">
+  <div class="stage" id="stage">
+    <canvas id="skyCanvas"></canvas>
+    <canvas id="universeCanvas"></canvas>
+
+    <!-- ACT I: THE FRICTION (0 - 12s) -->
+    <section class="scene" id="scene-1">
+      <div class="ghost-logs" id="ghostLogs">
+        <div class="ghost-log" style="top:14%; left:10%;">SESSION_ID: null // CONTEXT_CLEARED</div>
+        <div class="ghost-log warn" style="top:24%; right:12%;">WARN: PREVIOUS CONVERSATION NOT FOUND</div>
+        <div class="ghost-log" style="top:37%; left:16%;">ASSISTANT: 你好，请问我应该怎么称呼你？</div>
+        <div class="ghost-log" style="top:63%; right:15%;">MEMORY_STORE: 0 RECORDS LOADED</div>
+        <div class="ghost-log warn" style="top:74%; left:13%;">ERR_TRANSIENT_STATE — HISTORY DISCARDED</div>
+        <div class="ghost-log" style="top:81%; right:22%;">NEW_TAB_042 · 请重新描述你的偏好与背景…<span class="terminal-cursor"></span></div>
+      </div>
+      <div style="text-align:center; z-index:2;">
+        <div class="kicker"><span class="mask-line"><span class="mask-inner" style="transition-duration:0.85s;">EVERY NEW WINDOW STARTS FROM ZERO</span></span></div>
+        <h1 class="hero-title">
+          <span class="mask-line"><span class="mask-inner" style="transition-duration:0.85s;">每一次关闭窗口，</span></span>
+          <span class="mask-line"><span class="mask-inner" style="transition-duration:0.85s; transition-delay:0.1s;">世界都把你归零。</span></span>
+        </h1>
+      </div>
+    </section>
+
+    <!-- ACT II: THE ARRIVAL (5.2 - 11.2s) -->
+    <section class="scene" id="scene-2">
+      <svg class="brand-emblem" style="transition-duration:1.05s;" viewBox="0 0 64 64" fill="none">
+        <defs>
+          <linearGradient id="moonGrad" x1="8" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#FFF6E6"/>
+            <stop offset="52%" stop-color="#9CE0FF"/>
+            <stop offset="100%" stop-color="#3A5C94"/>
+          </linearGradient>
+          <mask id="crescentMask">
+            <rect width="64" height="64" fill="white"/>
+            <circle cx="38" cy="24" r="20" fill="black"/>
+          </mask>
+        </defs>
+        <circle cx="27" cy="34" r="22" fill="url(#moonGrad)" mask="url(#crescentMask)"/>
+        <path d="M44 10 Q44 18 52 18 Q44 18 44 26 Q44 18 36 18 Q44 18 44 10Z" fill="#FFD39C"/>
+        <path d="M54 5 Q54 8.5 57.5 8.5 Q54 8.5 54 12 Q54 8.5 50.5 8.5 Q54 8.5 54 5Z" fill="#FFD39C" opacity="0.9"/>
+        <path d="M53 28 Q53 31 56 31 Q53 31 53 34 Q53 31 50 31 Q53 31 53 28Z" fill="#8CD8FF" opacity="0.9"/>
+      </svg>
+      <div class="kicker"><span class="mask-line"><span class="mask-inner" style="transition-duration:0.85s;">WINDOWS DESKTOP · LOCAL-FIRST · v0.8.5</span></span></div>
+      <h1 class="hero-title">
+        <span class="mask-line"><span class="mask-inner" style="transition-duration:0.85s; transition-delay:0.06s;">AI 伴侣</span></span>
+      </h1>
+      <p class="sub-copy">
+        <span class="mask-line"><span class="mask-inner" style="transition-duration:0.85s; transition-delay:0.16s;">这一次，它真正记得你。</span></span>
+      </p>
+    </section>
+
+    <!-- ACT III: PRESENCE & DESKTOP GLASS UI (11.2 - 30.5s) -->
+    <section class="scene" id="scene-3">
+      <div class="editorial-top">
+        <span class="left-tag">01 / STARLIGHT FROSTED GLASS · SCOPED WINDOWS CAPABILITIES</span>
+        <span class="right-line">自由接入你的模型，安静触达你的桌面。</span>
+      </div>
+      <div class="desktop-window">
+        <aside class="ui-sidebar">
+          <div class="ui-brand-row">
+            <div class="ui-brand-left">
+              <span style="color:var(--warm-gold);">☾</span>
+              <span>AI 伴侣</span>
+            </div>
+            <div class="ui-icon-chip">+</div>
+          </div>
+          <div class="ui-seg-track">
+            <div class="ui-seg-item on">伙伴</div>
+            <div class="ui-seg-item">最近</div>
+          </div>
+          <div class="ui-partner-item active">
+            <div class="avatar-ring"><div class="avatar-core">屿</div></div>
+            <div>
+              <div style="font-weight:600;">林屿</div>
+              <div class="ui-meta">刚为你记下茉莉花茶…</div>
+            </div>
+          </div>
+          <div class="ui-partner-item">
+            <div class="avatar-ring" style="opacity:0.7;"><div class="avatar-core" style="background:radial-gradient(circle at 30% 30%,#488889,#214659);">岚</div></div>
+            <div>
+              <div style="color:var(--muted);">清岚</div>
+              <div class="ui-meta">晚安，明天见。</div>
+            </div>
+          </div>
+          <div style="margin-top:auto; padding-top:10px; border-top:1px solid var(--hairline); font-size:11px; color:var(--muted); display:flex; justify-content:space-between;">
+            <span>系统设置 · 安全凭据库</span>
+            <span>›</span>
+          </div>
+        </aside>
+
+        <main class="ui-main">
+          <header class="ui-header">
+            <div class="ui-header-left">
+              <div class="avatar-ring" style="width:36px;height:36px;"><div class="avatar-core">屿</div></div>
+              <div>
+                <div style="font-weight:600; font-size:clamp(13px,1.08vw,16px);">林屿</div>
+                <div class="ui-model-pill">DeepSeek · deepseek-chat ▾</div>
+              </div>
+            </div>
+            <div class="ui-header-actions">
+              <div class="glass-pill-btn" id="memoryBtn">✦ 记忆</div>
+              <div class="warm-micro-pill">2 条待确认</div>
+            </div>
+          </header>
+
+          <div class="ui-messages">
+            <div class="msg-row user" id="msgUser">
+              <div class="bubble user">帮我看看 D:\示例资料\星海书单 目录，顺便记住我平时最喜欢喝清淡的茉莉花茶。</div>
+            </div>
+            <div class="msg-row" id="msgPartner">
+              <div class="avatar-ring" style="width:30px;height:30px;margin-top:2px;"><div class="avatar-core" style="font-size:11px;">屿</div></div>
+              <div class="bubble partner">
+                <div class="tool-trace">◈ 只读目录 · D:\示例资料\星海书单 · 仅本轮授权</div>
+                <div id="partnerStream"></div>
+                <div class="saved-pill" id="savedPill">✦ 已记住 2 条 · 仅当前伙伴可见</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ui-composer-wrap">
+            <div class="ui-composer" id="demoComposer">
+              <div class="ui-input-line" id="composerTyping">输入消息…</div>
+              <div class="ui-composer-bar">
+                <div class="ui-tool-dots">
+                  <span>📎</span><span>🎙</span><span>|</span><span>⚙ 工具与审批</span><span>≡ 队列</span>
+                </div>
+                <div class="ui-send-btn">↑ 发送</div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </section>
+
+    <!-- ACT IV: MEMORY UNIVERSE OVERLAY (46 - 70s) -->
+    <section class="scene" id="scene-4">
+      <div class="universe-caption-top">
+        <div class="universe-headline">
+          <div class="kicker"><span class="mask-line"><span class="mask-inner">02 / THE 3D MEMORY UNIVERSE</span></span></div>
+          <h2 class="hero-title">
+            <span class="mask-line"><span class="mask-inner" style="transition-delay:0.12s;">每一句值得珍藏的话，</span></span>
+            <span class="mask-line"><span class="mask-inner" style="transition-delay:0.24s;">都会凝结成星。</span></span>
+          </h2>
+        </div>
+        <div class="orbit-legend">
+          <div class="legend-row"><span class="dot-glow" style="background:#7EE3D3;box-shadow:0 0 8px #7EE3D3;"></span>基本信息 · 星雾青琉璃</div>
+          <div class="legend-row"><span class="dot-glow" style="background:#F5C792;box-shadow:0 0 8px #F5C792;"></span>喜好／雷点 · 暮光琥珀星</div>
+          <div class="legend-row"><span class="dot-glow" style="background:#8CCBFF;box-shadow:0 0 8px #8CCBFF;"></span>共同经历 · 苍穹星海珠</div>
+          <div class="legend-row"><span class="dot-glow" style="background:#F4A9CA;box-shadow:0 0 8px #F4A9CA;"></span>关系里程碑 · 樱霞星辉石</div>
+          <div class="legend-row"><span class="dot-glow" style="background:#C7BFFF;box-shadow:0 0 8px #C7BFFF;"></span>重要语句 · 月影紫晶核</div>
+        </div>
+      </div>
+
+      <div class="universe-inspector" id="universeInspector">
+        <div class="insp-tag"><span class="dot-glow" style="background:#F5C792;box-shadow:0 0 8px #F5C792;"></span>喜好／雷点 · 饮品偏好 · 已置顶</div>
+        <div class="insp-body">平时最喜欢喝清淡的茉莉花茶，夜晚看书时会泡一杯放凉慢慢喝。</div>
+        <div class="insp-meta">
+          <span>证据溯源 · 原消息 #128</span>
+          <span style="color:var(--accent);">仅林屿可见</span>
+        </div>
+      </div>
+
+      <div class="universe-caption-bottom">
+        <div class="status-pill-float" id="hoverFreezeTag">◈ 悬停星球 · 全轨道温柔凝滞 · 关联记忆已点亮</div>
+        <div class="kicker" style="margin:0;">ISOLATED BY DEFAULT · PROMOTE TO SHARED ONLY WHEN YOU CHOOSE</div>
+      </div>
+    </section>
+
+    <!-- ACT V: QUIET CONTINUITY (70 - 82s) -->
+    <section class="scene" id="scene-5">
+      <div class="kicker"><span class="mask-line"><span class="mask-inner">03 / QUIET CONTINUITY &amp; LOCAL SOVEREIGNTY</span></span></div>
+      <h2 class="hero-title">
+        <span class="mask-line"><span class="mask-inner" style="transition-delay:0.1s;">不催促，不打扰。只在需要时轻轻亮起。</span></span>
+      </h2>
+      <div class="pillars-grid">
+        <div class="pillar-card">
+          <div class="pillar-num">01 · PROACTIVE CARE</div>
+          <div class="pillar-title">有节制的主动守候</div>
+          <div class="pillar-desc">自然语言定时提醒、免打扰时段与每日限频。关闭窗口也可静默托盘守候，绝不制造焦虑。</div>
+          <div class="pillar-preview" style="border-color:rgba(255,211,156,0.28);">
+            <div style="color:var(--warm-gold);font-size:11px;margin-bottom:4px;">🔔 22:00 · 林屿的定时提醒</div>
+            周末别忘带胶片相机去江边吹风，早点休息。
+          </div>
+        </div>
+        <div class="pillar-card">
+          <div class="pillar-num">02 · LOCAL VOICE</div>
+          <div class="pillar-title">按住说话 · 本机转写</div>
+          <div class="pillar-desc">调用 Windows 原生桌面语音识别，音频不上传、不存档。识别文字先预览编辑，确认后才发送。</div>
+          <div class="pillar-preview" style="display:flex;align-items:center;justify-content:space-between;">
+            <div class="voice-wave"><span></span><span></span><span></span><span></span><span></span></div>
+            <span style="color:var(--accent);">本机识别 · zh-CN</span>
+          </div>
+        </div>
+        <div class="pillar-card">
+          <div class="pillar-num">03 · SOVEREIGN PRIVACY</div>
+          <div class="pillar-title">数据与边界完全归你</div>
+          <div class="pillar-desc">聊天与记忆存于本地 SQLite，API Key 锁入 Windows 安全存储，所有电脑能力可逐次审批或一键全停。</div>
+          <div class="pillar-preview" style="font-family:Consolas,monospace;color:#9BF2E4;">
+            ✓ SQLite Local · ✓ Win Vault · ✓ Instant Stop
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT VI: END SLATE (82 - 90s) -->
+    <section class="scene" id="scene-6">
+      <svg class="brand-emblem" viewBox="0 0 64 64" fill="none" style="margin-bottom:20px;">
+        <defs>
+          <linearGradient id="moonGrad2" x1="8" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#FFF6E6"/>
+            <stop offset="52%" stop-color="#9CE0FF"/>
+            <stop offset="100%" stop-color="#3A5C94"/>
+          </linearGradient>
+          <mask id="crescentMask2">
+            <rect width="64" height="64" fill="white"/>
+            <circle cx="38" cy="24" r="20" fill="black"/>
+          </mask>
+        </defs>
+        <circle cx="27" cy="34" r="22" fill="url(#moonGrad2)" mask="url(#crescentMask2)"/>
+        <path d="M44 10 Q44 18 52 18 Q44 18 44 26 Q44 18 36 18 Q44 18 44 10Z" fill="#FFD39C"/>
+        <path d="M54 5 Q54 8.5 57.5 8.5 Q54 8.5 54 12 Q54 8.5 50.5 8.5 Q54 8.5 54 5Z" fill="#FFD39C" opacity="0.9"/>
+        <path d="M53 28 Q53 31 56 31 Q53 31 53 34 Q53 31 50 31 Q53 31 53 28Z" fill="#8CD8FF" opacity="0.9"/>
+      </svg>
+      <h1 class="hero-title">
+        <span class="mask-line"><span class="mask-inner">AI 伴侣</span></span>
+      </h1>
+      <p class="sub-copy" style="font-size:clamp(16px,1.65vw,26px);color:var(--ink);letter-spacing:0.22em;margin-top:14px;">
+        <span class="mask-line"><span class="mask-inner" style="transition-delay:0.2s;">长夜有星，久伴如初。</span></span>
+      </p>
+      <div class="end-divider"></div>
+      <div class="end-spec">WINDOWS DESKTOP · v0.8.5 · STARLIT LOCAL-FIRST COMPANION</div>
+    </section>
+
+    <div class="vignette"></div>
+
+    <!-- Start Curtain -->
+    <div class="start-curtain" id="startCurtain">
+      <div class="kicker" style="margin-bottom:10px;">OFFICIAL LAUNCH FILM · 68s DIRECTOR'S CUT</div>
+      <div class="hero-title" style="font-size:clamp(26px,3vw,46px);">AI 伴侣 · 星光共鸣</div>
+      <div class="sub-copy" style="margin-top:10px;">参考 Claude Code 极简电影美学 · 实时 60fps 星空与 3D 记忆宇宙母带渲染</div>
+      <button class="play-hero-btn" id="startBtn">▶ 播放官方宣传片（含合成音效）</button>
+      <div style="margin-top:14px;font-size:12px;color:var(--subtle);">提示：按 H 键可随时隐藏底部控制条，配合 F11 全屏即可直接 OBS 录屏出片</div>
+    </div>
+
+    <!-- Bottom Cinema HUD -->
+    <div class="hud-bar" id="hudBar">
+      <button class="hud-btn" id="playPauseBtn">播放</button>
+      <button class="hud-btn" id="restartBtn">重播</button>
+      <div class="timeline-wrap">
+        <div class="timeline" id="timeline"><div class="timeline-fill" id="timelineFill"></div></div>
+        <div class="timecode" id="timecode">00:00 / 01:08</div>
+      </div>
+      <button class="hud-btn" id="audioBtn">音效：开</button>
+      <button class="hud-btn" id="cleanBtn">纯净录屏 (H)</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const DURATION = 68.0;
+  const CAPTURE_MODE = new URLSearchParams(location.search).get('capture') === '1';
+  let playing = false;
+  let t = 0;
+  let lastNow = performance.now();
+  let soundOn = true;
+  let cleanMode = false;
+  let currentSceneIdx = -1;
+
+  const stage = document.getElementById('stage');
+  const skyCanvas = document.getElementById('skyCanvas');
+  const skyCtx = skyCanvas.getContext('2d');
+  const uniCanvas = document.getElementById('universeCanvas');
+  const uniCtx = uniCanvas.getContext('2d');
+
+  const scenes = [1,2,3,4,5,6].map(i => document.getElementById('scene-' + i));
+  const startCurtain = document.getElementById('startCurtain');
+  const hudBar = document.getElementById('hudBar');
+  const playPauseBtn = document.getElementById('playPauseBtn');
+  const timelineFill = document.getElementById('timelineFill');
+  const timecodeEl = document.getElementById('timecode');
+  const audioBtn = document.getElementById('audioBtn');
+
+  // Load real project starfall.png backdrop
+  const bgImg = new Image();
+  let bgLoaded = false;
+  bgImg.onload = () => { bgLoaded = true; };
+  bgImg.src = '../assets/starfall.png';
+
+  // Resize canvases crisply (cap DPR at 1.5 for silky 60fps interactive, 1.0 at exact 1920x1080 capture)
+  function resize() {
+    const rect = stage.getBoundingClientRect();
+    const dpr = CAPTURE_MODE ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    for (const c of [skyCanvas, uniCanvas]) {
+      c.width = Math.round(rect.width * dpr);
+      c.height = Math.round(rect.height * dpr);
+      c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ==================== WEB AUDIO SYNTHESIZER (Claude Code Quiet Luxury Soundscape) ====================
+  let audioCtx = null;
+  let masterGain = null;
+  let droneGain = null;
+  let padGain = null;
+  const firedCues = new Set();
+
+  function initAudio() {
+    if (audioCtx) {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = soundOn ? 0.55 : 0;
+    masterGain.connect(audioCtx.destination);
+
+    // Subtle deep ambient drone (Act I)
+    droneGain = audioCtx.createGain();
+    droneGain.gain.value = 0.0001;
+    const droneOsc = audioCtx.createOscillator();
+    droneOsc.type = 'sine';
+    droneOsc.frequency.value = 46;
+    droneOsc.connect(droneGain).connect(masterGain);
+    droneOsc.start();
+
+    // Warm starlight analog pad (Act II-VI) - D minor / F major luminous fifths
+    padGain = audioCtx.createGain();
+    padGain.gain.value = 0.0001;
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 620;
+    padGain.connect(lp).connect(masterGain);
+
+    for (const freq of [146.83, 220.0, 261.63, 329.63]) {
+      const o = audioCtx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = freq;
+      const g = audioCtx.createGain();
+      g.gain.value = 0.09;
+      o.connect(g).connect(padGain);
+      o.start();
+    }
+  }
+
+  function playSubHit(freq = 58, dur = 1.4, vol = 0.5) {
+    if (!audioCtx || !soundOn) return;
+    const now = audioCtx.currentTime;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(freq, now);
+    o.frequency.exponentialRampToValueAtTime(30, now + dur);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    o.connect(g).connect(masterGain);
+    o.start(now);
+    o.stop(now + dur + 0.05);
+  }
+
+  function playChime(freq = 880, dur = 2.0, vol = 0.14) {
+    if (!audioCtx || !soundOn) return;
+    const now = audioCtx.currentTime;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    o.connect(g).connect(masterGain);
+    o.start(now);
+    o.stop(now + dur + 0.05);
+  }
+
+  function playKeyClick() {
+    if (!audioCtx || !soundOn) return;
+    const now = audioCtx.currentTime;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(320 + Math.random() * 90, now);
+    o.frequency.exponentialRampToValueAtTime(90, now + 0.025);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+    o.connect(g).connect(masterGain);
+    o.start(now);
+    o.stop(now + 0.035);
+  }
+
+  function cueOnce(id, fn) {
+    if (!firedCues.has(id)) {
+      firedCues.add(id);
+      fn();
+    }
+  }
+
+  function updateAudioMix(sec) {
+    if (!audioCtx || !droneGain || !padGain) return;
+    const now = audioCtx.currentTime;
+    masterGain.gain.setTargetAtTime(soundOn && playing ? 0.55 : 0.0001, now, 0.12);
+
+    // Act I tension drone, abrupt silence at 4.9s
+    const droneTarget = (sec > 0.15 && sec < 4.9) ? 0.18 : 0.0001;
+    droneGain.gain.setTargetAtTime(droneTarget, now, 0.12);
+
+    // Warm starlight pad from Act II onward, swelling in Act IV, fading at end
+    let padTarget = 0.0001;
+    if (sec >= 5.25 && sec < 30.5) padTarget = 0.22;
+    else if (sec >= 30.5 && sec < 51.5) padTarget = (sec > 41.2 && sec < 49.5) ? 0.17 : 0.34;
+    else if (sec >= 51.5 && sec < 64.5) padTarget = 0.20;
+    else if (sec >= 64.5) padTarget = 0.0001;
+    padGain.gain.setTargetAtTime(padTarget, now, 0.45);
+
+    if (sec >= 5.2) cueOnce('act2-drop', () => { playSubHit(62, 1.5, 0.52); playChime(587.33, 2.4, 0.13); playChime(880, 2.8, 0.09); });
+    if (sec >= 11.3) cueOnce('act3-in', () => playSubHit(54, 1.0, 0.3));
+    if (sec >= 17.0) cueOnce('act3-send', () => { playChime(659.25, 0.9, 0.10); });
+    if (sec >= 25.6) cueOnce('act3-saved', () => { playChime(1046.5, 1.5, 0.11); playChime(1318.5, 1.9, 0.07); });
+    if (sec >= 30.5) cueOnce('act4-universe', () => { playSubHit(58, 2.0, 0.55); playChime(523.25, 3.2, 0.12); playChime(783.99, 3.4, 0.09); });
+    if (sec >= 41.2) cueOnce('act4-lock', () => { playChime(1174.66, 1.4, 0.11); });
+    if (sec >= 51.6) cueOnce('act5-in', () => { playChime(659.25, 2.0, 0.09); });
+    if (sec >= 61.0) cueOnce('act6-end', () => { playSubHit(50, 2.2, 0.35); playChime(587.33, 3.8, 0.12); playChime(880, 4.2, 0.08); });
+  }
+
+  // ==================== PERSISTENT STARFIELD & METEORS ====================
+  const stars = Array.from({ length: 130 }, (_, i) => {
+    const s = Math.sin(i * 78.233) * 43758.5453;
+    const rx = s - Math.floor(s);
+    const s2 = Math.sin(i * 19.19 + 4.1) * 19283.12;
+    const ry = s2 - Math.floor(s2);
+    return { x: rx, y: ry * 0.78, r: 0.5 + (i % 5) * 0.28, phase: i * 1.17, speed: 0.9 + (i % 4) * 0.45 };
+  });
+
+  function drawSky(sec) {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    skyCtx.clearRect(0, 0, w, h);
+
+    // Subtle parallax drift
+    const dx = Math.sin(sec * 0.16) * 12;
+    const dy = Math.sin(sec * 0.22) * 6;
+    const zoom = 1.05 + Math.sin(sec * 0.07) * 0.025;
+
+    if (bgLoaded) {
+      const iw = bgImg.naturalWidth, ih = bgImg.naturalHeight;
+      const scale = Math.max(w / iw, h / ih) * zoom;
+      const dw = iw * scale, dh = ih * scale;
+      skyCtx.save();
+      skyCtx.globalAlpha = (sec >= 30.0 && sec < 51.5) ? 0.78 : 0.92;
+      skyCtx.drawImage(bgImg, (w - dw) * 0.52 + dx, (h - dh) * 0.48 + dy, dw, dh);
+      skyCtx.restore();
+    } else {
+      const g = skyCtx.createLinearGradient(0, 0, w * 0.6, h);
+      g.addColorStop(0, '#040B18');
+      g.addColorStop(0.55, '#0A214A');
+      g.addColorStop(0.88, '#1B3A63');
+      g.addColorStop(1, '#58343A');
+      skyCtx.fillStyle = g;
+      skyCtx.fillRect(0, 0, w, h);
+    }
+
+    // Atmospheric cinema grading overlay
+    const dim = skyCtx.createLinearGradient(0, 0, 0, h);
+    dim.addColorStop(0, 'rgba(3, 11, 26, 0.56)');
+    dim.addColorStop(0.5, 'rgba(3, 12, 28, 0.28)');
+    dim.addColorStop(1, 'rgba(3, 9, 22, 0.68)');
+    skyCtx.fillStyle = dim;
+    skyCtx.fillRect(0, 0, w, h);
+
+    // Twinkling stars
+    for (const st of stars) {
+      const pulse = 0.5 + 0.5 * Math.sin(sec * st.speed + st.phase);
+      const a = 0.16 + 0.78 * pulse * pulse;
+      const px = st.x * w + dx * 0.4;
+      const py = st.y * h + dy * 0.4;
+      skyCtx.fillStyle = `rgba(112, 207, 255, ${a * 0.16})`;
+      skyCtx.beginPath();
+      skyCtx.arc(px, py, st.r * 2.4, 0, Math.PI * 2);
+      skyCtx.fill();
+      skyCtx.fillStyle = `rgba(235, 248, 255, ${a})`;
+      skyCtx.beginPath();
+      skyCtx.arc(px, py, st.r * (0.65 + pulse * 0.35), 0, Math.PI * 2);
+      skyCtx.fill();
+    }
+
+    // Occasional crisp shooting stars (matched to key narrative beats)
+    const meteors = [
+      { start: 5.7,  x: 0.85, y: 0.08, len: 0.28 },
+      { start: 16.5, x: 0.76, y: 0.06, len: 0.22 },
+      { start: 34.5, x: 0.92, y: 0.12, len: 0.24 },
+      { start: 62.0, x: 0.80, y: 0.07, len: 0.30 },
+    ];
+    for (const m of meteors) {
+      const mt = (sec - m.start) / 1.85;
+      if (mt <= 0 || mt >= 1) continue;
+      const intensity = Math.sin(Math.PI * mt);
+      const run = Math.min(w * m.len * 1.25, h * 1.1);
+      const vx = -run, vy = run * 0.48;
+      const hx = w * m.x + vx * mt, hy = h * m.y + vy * mt;
+      const tailRatio = Math.min(mt, 0.58 * intensity);
+      const tx = hx - vx * tailRatio, ty = hy - vy * tailRatio;
+      const grad = skyCtx.createLinearGradient(tx, ty, hx, hy);
+      grad.addColorStop(0, 'rgba(53, 151, 255, 0)');
+      grad.addColorStop(0.8, `rgba(122, 224, 255, ${0.85 * intensity})`);
+      grad.addColorStop(1, `rgba(255, 244, 224, ${intensity})`);
+      skyCtx.strokeStyle = grad;
+      skyCtx.lineWidth = 2.2;
+      skyCtx.beginPath();
+      skyCtx.moveTo(tx, ty);
+      skyCtx.lineTo(hx, hy);
+      skyCtx.stroke();
+      const halo = skyCtx.createRadialGradient(hx, hy, 0, hx, hy, 14);
+      halo.addColorStop(0, `rgba(255, 236, 206, ${0.9 * intensity})`);
+      halo.addColorStop(1, 'rgba(112, 222, 255, 0)');
+      skyCtx.fillStyle = halo;
+      skyCtx.beginPath();
+      skyCtx.arc(hx, hy, 14, 0, Math.PI * 2);
+      skyCtx.fill();
+    }
+  }
+
+  // ==================== ACT IV LIVE 3D MEMORY UNIVERSE (v0.8.5 FAITHFUL) ====================
+  const ORBITS = [
+    { r: 108, inc: 0.81, ang: -0.27, color: '#7EE3D3', core: '#8CF2E2', deep: '#12485B', rim: '#D8FFF8', title: '基本信息' },
+    { r: 158, inc: 0.96, ang:  0.15, color: '#F5C792', core: '#FFD5A1', deep: '#6E383C', rim: '#FFF2DC', title: '喜好／雷点' },
+    { r: 208, inc: 0.68, ang: -0.14, color: '#8CCBFF', core: '#8AD4FF', deep: '#163675', rim: '#E3F5FF', title: '共同经历' },
+    { r: 256, inc: 0.90, ang:  0.22, color: '#F4A9CA', core: '#FFB7D5', deep: '#5E2854', rim: '#FFEAF3', title: '关系里程碑' },
+    { r: 302, inc: 0.70, ang: -0.07, color: '#C7BFFF', core: '#CEC4FF', deep: '#332B6B', rim: '#F0ECFF', title: '重要语句' },
+  ];
+
+  const MEMORIES = [
+    { id: 1, orbit: 0, phase: 0.4,  title: '临海小城', pinned: false, pending: false, shared: false },
+    { id: 2, orbit: 0, phase: 2.6,  title: '称呼 · 阿青', pinned: true,  pending: false, shared: false },
+    { id: 3, orbit: 0, phase: 4.9,  title: '作息偏夜猫', pinned: false, pending: false, shared: true  },
+    { id: 4, orbit: 1, phase: 0.35, title: '茉莉花茶', pinned: true,  pending: false, shared: false, hero: true },
+    { id: 5, orbit: 1, phase: 2.3,  title: '少糖微冰', pinned: false, pending: false, shared: false },
+    { id: 6, orbit: 1, phase: 4.4,  title: '雨天散步', pinned: false, pending: true,  shared: false },
+    { id: 7, orbit: 2, phase: 1.0,  title: '江边夜聊', pinned: true,  pending: false, shared: false },
+    { id: 8, orbit: 2, phase: 3.1,  title: '一起改代码', pinned: false, pending: false, shared: false },
+    { id: 9, orbit: 2, phase: 5.2,  title: '深夜听雨', pinned: false, pending: false, shared: true  },
+    { id: 10, orbit: 3, phase: 0.8, title: '初次相遇', pinned: true,  pending: false, shared: false },
+    { id: 11, orbit: 3, phase: 3.7, title: '百日纪念', pinned: false, pending: false, shared: false },
+    { id: 12, orbit: 4, phase: 1.7, title: '长夜有星', pinned: false, pending: false, shared: false },
+    { id: 13, orbit: 4, phase: 4.1, title: '慢慢来也很好', pinned: false, pending: true, shared: false },
+    { id: 14, orbit: 4, phase: 5.8, title: '你一直都在', pinned: true,  pending: false, shared: false },
+  ];
+
+  const LINKS = [
+    [3, 4], [3, 6], [3, 11], [1, 9], [6, 9], [7, 0]
+  ];
+
+  function orbitPos(orb, az) {
+    const x = orb.r * Math.cos(az);
+    const y = orb.r * Math.sin(az);
+    const sy = y * Math.cos(orb.inc);
+    const ca = Math.cos(orb.ang), sa = Math.sin(orb.ang);
+    return { x: x * ca - sy * sa, y: x * sa + sy * ca, z: y * Math.sin(orb.inc) };
+  }
+
+  function project3D(pt, yaw, pitch, cx, cy, scale) {
+    const cyw = Math.cos(yaw), syw = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x = cyw * pt.x + syw * pt.z;
+    const z = cyw * pt.z - syw * pt.x;
+    const y = cp * pt.y - sp * z;
+    const depth = sp * pt.y + cp * z;
+    const dist = 940;
+    const pScale = dist / (dist - depth);
+    return { x: cx + x * pScale * scale, y: cy + y * pScale * scale, depth, pScale };
+  }
+
+  function drawFourPointStar(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.quadraticCurveTo(0, 0, r * 0.78, 0);
+    ctx.quadraticCurveTo(0, 0, 0, r);
+    ctx.quadraticCurveTo(0, 0, -r * 0.78, 0);
+    ctx.quadraticCurveTo(0, 0, 0, -r);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCrystalOrb(ctx, p, m, orb, orbClock, isSelected, isNeighbor, cx, cy) {
+    const rad = p.radius;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    // Outer glow
+    const glowR = rad * (isSelected ? 3.2 : 2.5);
+    const glow = ctx.createRadialGradient(0, 0, rad * 0.2, 0, 0, glowR);
+    glow.addColorStop(0, orb.color + (isSelected ? '88' : '55'));
+    glow.addColorStop(1, orb.color + '00');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pinned dust ring (rear half)
+    const tilt = m.id % 2 === 0 ? -0.32 : 0.28;
+    const drawDustRing = (startA, endA) => {
+      ctx.save();
+      ctx.rotate(tilt);
+      for (const [rw, lw, al] of [[1.48, 0.18, 0.22], [1.56, 0.08, 0.50], [1.65, 0.032, 0.90]]) {
+        ctx.strokeStyle = orb.rim;
+        ctx.globalAlpha = al;
+        ctx.lineWidth = lw * rad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rw * rad, rw * 0.31 * rad, 0, startA, endA);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    };
+
+    if (m.pinned) drawDustRing(Math.PI, Math.PI * 2);
+
+    if (m.pending) {
+      // Pending translucent protostar wisp + 18-dash fine ring
+      const pg = ctx.createRadialGradient(-rad * 0.3, -rad * 0.3, 0, 0, 0, rad);
+      pg.addColorStop(0, orb.rim + '66');
+      pg.addColorStop(0.55, orb.core + '2A');
+      pg.addColorStop(1, orb.deep + '18');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, 0, Math.PI * 2);
+      ctx.fill();
+      drawFourPointStar(ctx, 0, 0, rad * 0.45, orb.rim);
+      ctx.strokeStyle = orb.color;
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.05;
+      for (let i = 0; i < 18; i++) {
+        const a = (i * Math.PI * 2) / 18 + orbClock * 0.15;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, a, a + 0.17);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      // Procedural Crystal Nebula Orb
+      const lx = Math.cos(Math.atan2(cy - p.y, cx - p.x));
+      const ly = Math.sin(Math.atan2(cy - p.y, cx - p.x));
+      const g = ctx.createRadialGradient(lx * rad * 0.42, ly * rad * 0.42, rad * 0.08, 0, 0, rad);
+      g.addColorStop(0, orb.rim);
+      g.addColorStop(0.28, orb.core);
+      g.addColorStop(0.76, orb.deep);
+      g.addColorStop(1, orb.core + 'CC');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Internal swirling aurora ribbon clipped to sphere
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.96, 0, Math.PI * 2);
+      ctx.clip();
+      const sw = Math.sin(orbClock * 0.7 + m.phase) * rad * 0.35;
+      ctx.strokeStyle = orb.rim + '55';
+      ctx.lineWidth = rad * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(-rad * 1.1, sw);
+      ctx.bezierCurveTo(-rad * 0.3, -rad * 0.6 + sw, rad * 0.4, rad * 0.55 - sw, rad * 1.1, -sw * 0.6);
+      ctx.stroke();
+
+      // Crisp specular glass crescent
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.lineWidth = Math.max(1.1, rad * 0.08);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.82, 3.65, 4.6);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (m.pinned) drawDustRing(0, Math.PI);
+
+    // Shared memory lavender satellite moon
+    if (m.shared) {
+      ctx.strokeStyle = 'rgba(200, 194, 255, 0.62)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad + 6, -1.4, -0.25);
+      ctx.stroke();
+      const mx = Math.cos(-0.78) * (rad + 6), my = Math.sin(-0.78) * (rad + 6);
+      ctx.fillStyle = 'rgba(200, 194, 255, 0.35)';
+      ctx.beginPath(); ctx.arc(mx, my, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#C8C2FF';
+      ctx.beginPath(); ctx.arc(mx, my, 2.3, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Selected 4-arc astronomical lock-on reticle
+    if (isSelected) {
+      ctx.strokeStyle = '#F3F8FF';
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + 0.35;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad + 6.5, a - 0.28, a + 0.28);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (rad + 6.5), Math.sin(a) * (rad + 6.5));
+        ctx.lineTo(Math.cos(a) * (rad + 10.5), Math.sin(a) * (rad + 10.5));
+        ctx.stroke();
+      }
+    } else if (isNeighbor) {
+      ctx.strokeStyle = orb.color + 'B0';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+  function smoothstep(a, b, x) {
+    const u = clamp01((x - a) / (b - a));
+    return u * u * (3 - 2 * u);
+  }
+  function expoOut(u) {
+    const c = clamp01(u);
+    return c === 1 ? 1 : 1 - Math.pow(2, -10 * c);
+  }
+
+  // Smoothly integrated orbital time: eases smoothly to 0 velocity for hover-pause (40.7->41.3s)
+  // and eases smoothly back to 1.0 velocity (49.2->49.9s) with zero abrupt jumps!
+  function smoothOrbClock(sec) {
+    const u = Math.max(0, sec - 30.5);
+    const t0 = 10.2, t1 = 10.8; // ease down 40.7s -> 41.3s
+    const t2 = 18.7, t3 = 19.4; // ease up   49.2s -> 49.9s
+    if (u <= t0) return u;
+    if (u <= t1) {
+      const f = (u - t0) / (t1 - t0);
+      // integral of (1 - smoothstep(0,1,s)) ds = s - s^3 + 0.5*s^4
+      return t0 + (t1 - t0) * (f - f * f * f + 0.5 * f * f * f * f);
+    }
+    const baseStop = t0 + (t1 - t0) * 0.5;
+    if (u <= t2) return baseStop;
+    if (u <= t3) {
+      const f = (u - t2) / (t3 - t2);
+      // integral of smoothstep(0,1,s) ds = s^3 - 0.5*s^4
+      return baseStop + (t3 - t2) * (f * f * f - 0.5 * f * f * f * f);
+    }
+    return baseStop + (t3 - t2) * 0.5 + (u - t3);
+  }
+
+  function drawUniverse(sec) {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    uniCtx.clearRect(0, 0, w, h);
+    if (sec < 29.8 || sec > 52.8) return;
+
+    const uTime = Math.max(0, sec - 30.5);
+    const orbClock = smoothOrbClock(sec);
+    const lockAlpha = smoothstep(40.7, 41.5, sec) * (1 - smoothstep(49.0, 49.8, sec));
+    const frozen = sec >= 41.15 && sec <= 49.35;
+
+    // Silky smooth camera center pan (zero jump when inspector slides in/out!)
+    const cx = w * (0.50 - 0.055 * lockAlpha);
+    const cy = h * 0.52;
+    const sceneScale = Math.min(w, h) / 690;
+    const yaw = 0.14 + Math.sin(orbClock * 0.24) * 0.26;
+    const pitch = -0.14 + Math.cos(orbClock * 0.19) * 0.08;
+
+    // 1. Draw 5 inclined 3D orbits (rear & front, 72 smooth segments)
+    for (const orb of ORBITS) {
+      uniCtx.beginPath();
+      let prev = null, prevD = 0;
+      const pts = [];
+      for (let step = 0; step <= 72; step++) {
+        const az = (step / 72) * Math.PI * 2;
+        pts.push(project3D(orbitPos(orb, az), yaw, pitch, cx, cy, sceneScale));
+      }
+      // Rear segments
+      uniCtx.beginPath();
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i].depth + pts[i - 1].depth < 0) {
+          uniCtx.moveTo(pts[i - 1].x, pts[i - 1].y);
+          uniCtx.lineTo(pts[i].x, pts[i].y);
+        }
+      }
+      uniCtx.strokeStyle = orb.color + '29';
+      uniCtx.lineWidth = 0.75;
+      uniCtx.stroke();
+
+      // Front segments
+      uniCtx.beginPath();
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i].depth + pts[i - 1].depth >= 0) {
+          uniCtx.moveTo(pts[i - 1].x, pts[i - 1].y);
+          uniCtx.lineTo(pts[i].x, pts[i].y);
+        }
+      }
+      uniCtx.strokeStyle = orb.color + '16';
+      uniCtx.lineWidth = 2.6;
+      uniCtx.stroke();
+
+      uniCtx.strokeStyle = orb.color + '6B';
+      uniCtx.lineWidth = 0.95;
+      uniCtx.stroke();
+    }
+
+    // 2. Central Main Star — Starlight Astrolabe Sanctuary (4 layers)
+    const coreR = Math.min(w, h) * 0.056;
+    const pulse = 1 + 0.065 * Math.sin(uTime * Math.PI * 2 / 7.5);
+    uniCtx.save();
+    uniCtx.translate(cx, cy);
+    uniCtx.globalCompositeOperation = 'screen';
+    const cold = uniCtx.createRadialGradient(0, 0, 0, 0, 0, coreR * 4.5 * pulse);
+    cold.addColorStop(0, 'rgba(90, 196, 255, 0.26)');
+    cold.addColorStop(1, 'rgba(90, 196, 255, 0)');
+    uniCtx.fillStyle = cold;
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR * 4.5 * pulse, 0, Math.PI * 2); uniCtx.fill();
+
+    const warm = uniCtx.createRadialGradient(0, 0, 0, 0, 0, coreR * 2.15 * pulse);
+    warm.addColorStop(0.25, 'rgba(255, 232, 200, 0.38)');
+    warm.addColorStop(0.65, 'rgba(127, 216, 255, 0.18)');
+    warm.addColorStop(1, 'rgba(127, 216, 255, 0)');
+    uniCtx.fillStyle = warm;
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR * 2.15 * pulse, 0, Math.PI * 2); uniCtx.fill();
+    uniCtx.globalCompositeOperation = 'source-over';
+
+    // Precision Astrolabe Hairline Rings & 4-Point Glints
+    uniCtx.strokeStyle = 'rgba(140, 216, 255, 0.42)';
+    uniCtx.lineWidth = 0.85;
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR * 1.18, 0, Math.PI * 2); uniCtx.stroke();
+    uniCtx.strokeStyle = 'rgba(243, 248, 255, 0.24)';
+    uniCtx.lineWidth = 0.6;
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR * 1.38, 0, Math.PI * 2); uniCtx.stroke();
+
+    for (let i = 0; i < 4; i++) {
+      const a = (i + 0.5) * Math.PI / 2 - uTime * 0.08;
+      drawFourPointStar(uniCtx, Math.cos(a) * coreR * 1.38, Math.sin(a) * coreR * 1.38, i % 2 === 0 ? 4.8 : 3.0, i % 2 === 0 ? '#FFD39C' : '#F3F8FF');
+    }
+
+    // Inclined luminous main star ring
+    uniCtx.save();
+    uniCtx.rotate(-Math.PI / 10);
+    const rg = uniCtx.createLinearGradient(-coreR * 1.65, 0, coreR * 1.65, 0);
+    rg.addColorStop(0, 'rgba(255, 227, 187, 0.68)');
+    rg.addColorStop(0.5, 'rgba(140, 216, 255, 0.82)');
+    rg.addColorStop(1, 'rgba(255, 227, 187, 0.35)');
+    uniCtx.strokeStyle = rg;
+    uniCtx.lineWidth = 1.25;
+    uniCtx.beginPath();
+    uniCtx.ellipse(0, 0, coreR * 1.68, coreR * 0.43, 0, 0, Math.PI * 2);
+    uniCtx.stroke();
+    uniCtx.restore();
+    uniCtx.restore();
+
+    // 3. Project all memory orbs
+    const projected = MEMORIES.map((m, idx) => {
+      const orb = ORBITS[m.orbit];
+      const period = 44 + m.orbit * 14;
+      const az = m.phase + (Math.PI * 2 * orbClock) / period;
+      const pt = project3D(orbitPos(orb, az), yaw, pitch, cx, cy, sceneScale);
+      const baseR = (m.hero ? 16.5 : m.pinned ? 13.5 : 10.5) * sceneScale;
+      return { idx, m, orb, x: pt.x, y: pt.y, depth: pt.depth, radius: baseR * Math.max(0.72, Math.min(1.5, pt.pScale)) };
+    });
+
+    const selectedIdx = frozen ? 3 : -1;
+    const neighbors = new Set();
+    if (selectedIdx >= 0) {
+      for (const [a, b] of LINKS) {
+        if (a === selectedIdx) neighbors.add(b);
+        if (b === selectedIdx) neighbors.add(a);
+      }
+    }
+
+    // 4. Constellation Bézier Links
+    for (const [ai, bi] of LINKS) {
+      const a = projected[ai], b = projected[bi];
+      const emph = ai === selectedIdx || bi === selectedIdx;
+      const mx = (a.x + b.x) * 0.5 - (b.y - a.y) * 0.1;
+      const my = (a.y + b.y) * 0.5 + (b.x - a.x) * 0.1;
+      uniCtx.beginPath();
+      uniCtx.moveTo(a.x, a.y);
+      uniCtx.quadraticCurveTo(mx, my, b.x, b.y);
+      if (emph) {
+        uniCtx.strokeStyle = 'rgba(200, 194, 255, 0.22)';
+        uniCtx.lineWidth = 4.2;
+        uniCtx.stroke();
+        const lg = uniCtx.createLinearGradient(a.x, a.y, b.x, b.y);
+        lg.addColorStop(0, '#C8C2FF');
+        lg.addColorStop(0.5, '#8CD8FF');
+        lg.addColorStop(1, '#FFD39C');
+        uniCtx.strokeStyle = lg;
+        uniCtx.lineWidth = 1.5;
+        uniCtx.stroke();
+      } else {
+        uniCtx.strokeStyle = `rgba(200, 194, 255, ${selectedIdx >= 0 ? 0.08 : 0.22})`;
+        uniCtx.lineWidth = 0.8;
+        uniCtx.stroke();
+      }
+    }
+
+    // 5. Draw orbs depth-sorted (back to front)
+    const sorted = [...projected].sort((a, b) => a.depth - b.depth);
+    for (const p of sorted) {
+      if (p.depth < 0) drawCrystalOrb(uniCtx, p, p.m, p.orb, orbClock, p.idx === selectedIdx, neighbors.has(p.idx), cx, cy);
+    }
+
+    // 6. Central Partner Crystal Avatar Sphere
+    uniCtx.save();
+    uniCtx.translate(cx, cy);
+    const rimGrad = uniCtx.createLinearGradient(-coreR, -coreR, coreR, coreR);
+    rimGrad.addColorStop(0, '#FFF6E6');
+    rimGrad.addColorStop(0.5, '#9CE0FF');
+    rimGrad.addColorStop(1, '#3A5C94');
+    uniCtx.fillStyle = rimGrad;
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR, 0, Math.PI * 2); uniCtx.fill();
+
+    uniCtx.fillStyle = '#071224';
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR - 1.8, 0, Math.PI * 2); uniCtx.fill();
+
+    const avGrad = uniCtx.createRadialGradient(-coreR * 0.35, -coreR * 0.35, 0, 0, 0, coreR);
+    avGrad.addColorStop(0, '#5FA0D6');
+    avGrad.addColorStop(0.58, '#413B82');
+    avGrad.addColorStop(1, '#0E1C3D');
+    uniCtx.fillStyle = avGrad;
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR - 4.2, 0, Math.PI * 2); uniCtx.fill();
+
+    // Subtle crystal top sheen
+    const sheen = uniCtx.createRadialGradient(-coreR * 0.28, -coreR * 0.58, 0, 0, 0, coreR * 0.85);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.28)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    uniCtx.fillStyle = sheen;
+    uniCtx.beginPath(); uniCtx.arc(0, 0, coreR - 4.2, 0, Math.PI * 2); uniCtx.fill();
+
+    // Partner Initial
+    uniCtx.fillStyle = '#F3F8FF';
+    uniCtx.font = `600 ${Math.round(coreR * 0.72)}px "Microsoft YaHei UI", sans-serif`;
+    uniCtx.textAlign = 'center';
+    uniCtx.textBaseline = 'middle';
+    uniCtx.fillText('屿', 0, 1);
+
+    // Floating Frosted Pill Identity Badge below Main Star
+    const pillW = 114, pillH = 38, pillY = coreR + 10;
+    uniCtx.fillStyle = 'rgba(7, 19, 38, 0.76)';
+    uniCtx.strokeStyle = 'rgba(200, 230, 255, 0.28)';
+    uniCtx.lineWidth = 1;
+    uniCtx.beginPath();
+    uniCtx.roundRect(-pillW / 2, pillY, pillW, pillH, 12);
+    uniCtx.fill();
+    uniCtx.stroke();
+    uniCtx.fillStyle = '#F3F8FF';
+    uniCtx.font = '700 12.5px "Microsoft YaHei UI", sans-serif';
+    uniCtx.fillText('林屿', 0, pillY + 13);
+    uniCtx.fillStyle = '#9EB4D1';
+    uniCtx.font = '400 10.5px "Microsoft YaHei UI", sans-serif';
+    uniCtx.fillText('14 条记忆', 0, pillY + 27);
+    uniCtx.restore();
+
+    // Front-half orbs
+    for (const p of sorted) {
+      if (p.depth >= 0) drawCrystalOrb(uniCtx, p, p.m, p.orb, orbClock, p.idx === selectedIdx, neighbors.has(p.idx), cx, cy);
+    }
+
+    // Floating label on locked hero orb & neighbor
+    if (selectedIdx >= 0) {
+      const drawTag = (p, text) => {
+        uniCtx.save();
+        uniCtx.font = '600 12px "Microsoft YaHei UI", sans-serif';
+        const tw = uniCtx.measureText(text).width + 18;
+        const bx = p.x + p.radius + 14, by = p.y - 13;
+        uniCtx.fillStyle = 'rgba(7, 19, 38, 0.84)';
+        uniCtx.strokeStyle = p.orb.color + '99';
+        uniCtx.lineWidth = 1;
+        uniCtx.beginPath();
+        uniCtx.roundRect(bx, by, tw, 26, 8);
+        uniCtx.fill();
+        uniCtx.stroke();
+        uniCtx.fillStyle = '#F3F8FF';
+        uniCtx.textBaseline = 'middle';
+        uniCtx.fillText(text, bx + 9, by + 13);
+        uniCtx.restore();
+      };
+      drawTag(projected[selectedIdx], '茉莉花茶 · 喜好／雷点');
+      drawTag(projected[4], '少糖微冰 · 同标签');
+    }
+  }
+
+  // ==================== TIMELINE CHOREOGRAPHY ====================
+  const userDraftText = '帮我看看 D:\\示例资料\\星海书单 目录，顺便记住我平时最喜欢喝清淡的茉莉花茶。';
+  const partnerReplyText = '已经帮你看过了，D:\\示例资料\\星海书单 里有「秋日收藏」和 观星笔记.md。另外也把你喜欢清淡茉莉花茶的习惯记下来啦，以后天凉时提醒你泡一杯。';
+  let lastTypedLen = 0;
+
+  function setScene(idx) {
+    if (idx === currentSceneIdx) return;
+    currentSceneIdx = idx;
+    scenes.forEach((el, i) => {
+      const active = i === idx;
+      el.classList.toggle('active', active);
+      if (active) {
+        if (CAPTURE_MODE) {
+          el.classList.add('reveal');
+        } else {
+          requestAnimationFrame(() => el.classList.add('reveal'));
+        }
+      } else {
+        el.classList.remove('reveal');
+      }
+    });
+  }
+
+  // Deterministic frame-exact style updater for zero-drop headless MP4 capture
+  const ACT_BOUNDS = [
+    [0.0, 5.2],
+    [5.2, 11.2],
+    [11.2, 30.5],
+    [30.5, 51.5],
+    [51.5, 61.0],
+    [61.0, 68.0],
+  ];
+
+  function applyDeterministicCaptureStyles(sec) {
+    skyCanvas.style.opacity = String(smoothstep(5.1, 6.4, sec));
+    uniCanvas.style.opacity = String(smoothstep(30.3, 31.4, sec) * (1 - smoothstep(51.1, 52.0, sec)));
+
+    scenes.forEach((el, i) => {
+      const [s0, s1] = ACT_BOUNDS[i];
+      const fadeIn = i === 0 ? 1 : smoothstep(s0, s0 + 0.65, sec);
+      const fadeOut = i === 5 ? (1 - smoothstep(66.6, 68.0, sec)) : (1 - smoothstep(s1 - 0.55, s1 + 0.15, sec));
+      const op = fadeIn * fadeOut;
+      el.style.opacity = op.toFixed(4);
+      const local = Math.max(0, sec - s0);
+
+      el.querySelectorAll('.mask-inner').forEach((m, mi) => {
+        const p = expoOut((local - mi * 0.1) / 0.85);
+        m.style.transform = `translateY(${((1 - p) * 115).toFixed(2)}%)`;
+        m.style.opacity = p.toFixed(4);
+      });
+      const emb = el.querySelector('.brand-emblem');
+      if (emb) {
+        const p = expoOut(local / 1.05);
+        emb.style.transform = `scale(${(0.84 + 0.16 * p).toFixed(4)})`;
+        emb.style.opacity = p.toFixed(4);
+      }
+      const edTop = el.querySelector('.editorial-top');
+      if (edTop) {
+        const p = expoOut(local / 0.9);
+        edTop.style.opacity = p.toFixed(4);
+        edTop.style.transform = `translateY(${((1 - p) * -10).toFixed(2)}px)`;
+      }
+      const win = el.querySelector('.desktop-window');
+      if (win) {
+        const p = expoOut(local / 1.2);
+        win.style.opacity = p.toFixed(4);
+        win.style.transform = `translateY(${((1 - p) * 32).toFixed(2)}px) scale(${(0.965 + 0.035 * p).toFixed(4)})`;
+      }
+      el.querySelectorAll('.pillar-card').forEach((card, ci) => {
+        const p = expoOut((local - ci * 0.14) / 0.95);
+        card.style.opacity = p.toFixed(4);
+        card.style.transform = `translateY(${((1 - p) * 28).toFixed(2)}px)`;
+      });
+    });
+
+    // Act III sub-elements
+    const msgU = document.getElementById('msgUser');
+    const pu = expoOut((sec - 17.0) / 0.7);
+    msgU.style.opacity = pu.toFixed(4);
+    msgU.style.transform = `translateY(${((1 - pu) * 14).toFixed(2)}px)`;
+
+    const msgP = document.getElementById('msgPartner');
+    const pp = expoOut((sec - 18.4) / 0.7);
+    msgP.style.opacity = pp.toFixed(4);
+    msgP.style.transform = `translateY(${((1 - pp) * 14).toFixed(2)}px)`;
+
+    const sp = document.getElementById('savedPill');
+    const ps = expoOut((sec - 25.5) / 0.65);
+    sp.style.opacity = ps.toFixed(4);
+    sp.style.transform = `translateY(${((1 - ps) * 6).toFixed(2)}px)`;
+
+    // Act IV inspector & hover pill
+    const lockIn = expoOut((sec - 41.15) / 0.85);
+    const lockOut = 1 - smoothstep(49.1, 49.85, sec);
+    const lockP = sec < 41.15 ? 0 : (sec > 49.85 ? 0 : Math.min(lockIn, lockOut));
+    const insp = document.getElementById('universeInspector');
+    insp.style.opacity = lockP.toFixed(4);
+    insp.style.transform = `translateX(${((1 - lockP) * 36).toFixed(2)}px)`;
+    document.getElementById('hoverFreezeTag').style.opacity = lockP.toFixed(4);
+
+    // Deterministic voice wave bars in Act V
+    document.querySelectorAll('.voice-wave span').forEach((bar, bi) => {
+      const h = 6 + 14 * (0.5 + 0.5 * Math.sin(sec * 5.2 + bi * 1.1));
+      bar.style.animation = 'none';
+      bar.style.height = `${h.toFixed(1)}px`;
+      bar.style.opacity = (0.45 + 0.55 * ((h - 6) / 14)).toFixed(3);
+    });
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function updateChoreography(sec) {
+    // Backdrop visibility
+    skyCanvas.style.opacity = sec >= 5.2 ? '1' : '0';
+    uniCanvas.style.opacity = (sec >= 30.5 && sec < 51.5) ? '1' : '0';
+
+    // Determine active Act (fast, punchy social-media opening)
+    let activeIdx = 0;
+    if (sec < 5.2) activeIdx = 0;
+    else if (sec < 11.2) activeIdx = 1;
+    else if (sec < 30.5) activeIdx = 2;
+    else if (sec < 51.5) activeIdx = 3;
+    else if (sec < 61.0) activeIdx = 4;
+    else activeIdx = 5;
+
+    setScene(activeIdx);
+
+    // Act I: fade out noisy logs quickly so editorial quote lands crisp
+    const logs = document.getElementById('ghostLogs');
+    logs.style.opacity = sec < 2.1 ? '1' : '0.12';
+
+    // Act III: live typing, sending, streaming reply & memory saved pill
+    const composer = document.getElementById('demoComposer');
+    const typingEl = document.getElementById('composerTyping');
+    const msgUser = document.getElementById('msgUser');
+    const msgPartner = document.getElementById('msgPartner');
+    const partnerStream = document.getElementById('partnerStream');
+    const savedPill = document.getElementById('savedPill');
+    const memBtn = document.getElementById('memoryBtn');
+
+    if (sec >= 11.2 && sec < 31.0) {
+      composer.classList.toggle('focused', sec >= 12.1 && sec < 17.3);
+      if (sec < 12.3) {
+        typingEl.textContent = '输入消息…';
+        typingEl.style.color = 'var(--subtle)';
+        lastTypedLen = 0;
+      } else if (sec < 17.0) {
+        const ratio = Math.min(1, (sec - 12.3) / 4.0);
+        const len = Math.floor(ratio * userDraftText.length);
+        if (len > lastTypedLen && len % 4 === 0 && playing) playKeyClick();
+        lastTypedLen = len;
+        typingEl.textContent = userDraftText.slice(0, len) + '▏';
+        typingEl.style.color = 'var(--ink)';
+      } else {
+        typingEl.textContent = '输入消息…';
+        typingEl.style.color = 'var(--subtle)';
+      }
+
+      msgUser.classList.toggle('show', sec >= 17.0);
+      msgPartner.classList.toggle('show', sec >= 18.4);
+
+      if (sec >= 19.1) {
+        const pRatio = Math.min(1, (sec - 19.1) / 6.0);
+        partnerStream.textContent = partnerReplyText.slice(0, Math.floor(pRatio * partnerReplyText.length));
+      } else {
+        partnerStream.textContent = '';
+      }
+
+      savedPill.classList.toggle('show', sec >= 25.5);
+      memBtn.classList.toggle('highlight-click', sec >= 28.4 && sec < 30.5);
+    }
+
+    // Act IV: inspector drawer + hover freeze tag
+    const insp = document.getElementById('universeInspector');
+    const freezeTag = document.getElementById('hoverFreezeTag');
+    const locked = sec >= 41.15 && sec <= 49.35;
+    insp.classList.toggle('open', locked);
+    freezeTag.classList.toggle('show', locked);
+
+    if (CAPTURE_MODE) {
+      applyDeterministicCaptureStyles(sec);
+    }
+
+    // HUD
+    timelineFill.style.width = `${Math.min(100, (sec / DURATION) * 100)}%`;
+    timecodeEl.textContent = `${formatTime(sec)} / ${formatTime(DURATION)}`;
+    if (!CAPTURE_MODE) updateAudioMix(sec);
+  }
+
+  function tick(now) {
+    if (CAPTURE_MODE) return;
+    const dt = Math.min(0.05, (now - lastNow) / 1000);
+    lastNow = now;
+    if (playing) {
+      t += dt;
+      if (t >= DURATION) {
+        t = DURATION;
+        playing = false;
+        playPauseBtn.textContent = '重播';
+      }
+    }
+    updateChoreography(t);
+    drawSky(t);
+    drawUniverse(t);
+    requestAnimationFrame(tick);
+  }
+
+  if (CAPTURE_MODE) {
+    // Disable CSS transitions so JS drives every frame with exact expo.out curves
+    const style = document.createElement('style');
+    style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.appendChild(style);
+    startCurtain.classList.add('hidden');
+    hudBar.classList.add('clean-hidden');
+    stage.classList.add('fullscreen-fill');
+    resize();
+    window.__seekFilm = (sec) => {
+      t = sec;
+      updateChoreography(sec);
+      drawSky(sec);
+      drawUniverse(sec);
+      return bgLoaded;
+    };
+    window.__filmReady = () => bgLoaded;
+    window.__seekFilm(0);
+  } else {
+    requestAnimationFrame(tick);
+  }
+
+  // ==================== CONTROLS ====================
+  function startPlayback() {
+    initAudio();
+    startCurtain.classList.add('hidden');
+    if (t >= DURATION - 0.1) { t = 0; firedCues.clear(); }
+    playing = true;
+    playPauseBtn.textContent = '暂停';
+    lastNow = performance.now();
+  }
+
+  document.getElementById('startBtn').addEventListener('click', startPlayback);
+
+  playPauseBtn.addEventListener('click', () => {
+    if (!playing) startPlayback();
+    else { playing = false; playPauseBtn.textContent = '播放'; }
+  });
+
+  document.getElementById('restartBtn').addEventListener('click', () => {
+    t = 0;
+    firedCues.clear();
+    lastTypedLen = 0;
+    startPlayback();
+  });
+
+  audioBtn.addEventListener('click', () => {
+    soundOn = !soundOn;
+    audioBtn.textContent = `音效：${soundOn ? '开' : '关'}`;
+  });
+
+  function toggleClean() {
+    cleanMode = !cleanMode;
+    hudBar.classList.toggle('clean-hidden', cleanMode);
+    stage.classList.toggle('fullscreen-fill', cleanMode);
+    resize();
+  }
+  document.getElementById('cleanBtn').addEventListener('click', toggleClean);
+
+  document.getElementById('timeline').addEventListener('click', (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    t = ratio * DURATION;
+    firedCues.clear();
+    updateChoreography(t);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!playing) startPlayback(); else { playing = false; playPauseBtn.textContent = '播放'; }
+    } else if (e.key === 'h' || e.key === 'H') {
+      toggleClean();
+    }
+  });
+})();
+</script>
+</body>
+</html>

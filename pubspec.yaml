@@ -1,11 +1,14 @@
 name: companion
 description: 中文本地优先的 AI 伴侣桌面应用。
 publish_to: none
-version: 0.8.6+25
+version: 0.11.0+30
 environment:
   sdk: ^3.14.0
   flutter: '>=3.50.0'
 dependencies:
+  archive: ^4.0.7
+  crypto: ^3.0.8
+  cryptography: ^2.7.0
   flutter:
     sdk: flutter
   ffi: ^2.2.0
@@ -24,5 +27,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/starfall.png
+    - assets/avatars/
+    - assets/chibi/
+    - assets/wallpapers/
   shaders:
     - shaders/planet.frag

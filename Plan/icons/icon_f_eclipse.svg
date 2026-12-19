@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="f-bg" x1="18%" y1="0%" x2="84%" y2="100%">
+      <stop offset="0%" stop-color="#182236"/>
+      <stop offset="52%" stop-color="#0C1322"/>
+      <stop offset="100%" stop-color="#060A13"/>
+    </linearGradient>
+    <linearGradient id="f-rim" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.25"/>
+      <stop offset="28%" stop-color="#B8D4F8" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <radialGradient id="f-sheen" cx="50%" cy="4%" r="65%">
+      <stop offset="0%" stop-color="#6CA7FF" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#6CA7FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="f-moon" x1="20%" y1="12%" x2="82%" y2="88%">
+      <stop offset="0%" stop-color="#FAFCFF"/>
+      <stop offset="55%" stop-color="#DCE9FB"/>
+      <stop offset="100%" stop-color="#9BBCE8"/>
+    </linearGradient>
+    <linearGradient id="f-dot" x1="18%" y1="12%" x2="84%" y2="88%">
+      <stop offset="0%" stop-color="#FFF4E0"/>
+      <stop offset="100%" stop-color="#EFC28A"/>
+    </linearGradient>
+    <mask id="f-cut">
+      <rect width="256" height="256" fill="#000"/>
+      <circle cx="127" cy="131" r="65" fill="#FFF"/>
+      <circle cx="155" cy="107" r="55" fill="#000"/>
+    </mask>
+    <clipPath id="f-clip">
+      <rect x="4" y="4" width="248" height="248" rx="56" ry="56"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#f-clip)">
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#f-bg)"/>
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#f-sheen)"/>
+
+    <!-- Whisper-thin precision orbit track -->
+    <circle cx="128" cy="128" r="89" fill="none" stroke="#92BCFA" stroke-opacity="0.10" stroke-width="1.5"/>
+    <path d="M 194 69 A 89 89 0 0 1 207 169" fill="none" stroke="#BEDBFF" stroke-opacity="0.30" stroke-width="1.75" stroke-linecap="round"/>
+
+    <!-- Sculpted monochrome eclipse crescent -->
+    <rect x="54" y="58" width="146" height="146" fill="url(#f-moon)" mask="url(#f-cut)"/>
+
+    <!-- Warm champagne companion orb -->
+    <circle cx="166" cy="96" r="14.5" fill="url(#f-dot)"/>
+  </g>
+
+  <rect x="4.75" y="4.75" width="246.5" height="246.5" rx="55.25" ry="55.25" fill="none" stroke="url(#f-rim)" stroke-width="1.5"/>
+</svg>

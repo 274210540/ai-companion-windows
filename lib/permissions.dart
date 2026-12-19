@@ -108,86 +108,129 @@ class _AccessPanelState extends State<AccessPanel> {
         : all
         ? '已开启全部 $count 项能力'
         : '已开启 $count / ${Capability.values.length} 项能力';
+    final pal = CompanionPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (id == null) ...[
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              '允许电脑能力',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+        Container(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(panelRadius),
+            border: Border.all(color: pal.hairlineStrong),
+            image: id == null && pal.isDark
+                ? const DecorationImage(
+                    image: starfall,
+                    fit: BoxFit.cover,
+                    alignment: Alignment(.3, -.2),
+                    opacity: .42,
+                  )
+                : null,
+            gradient: id == null && !pal.isDark
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      pal.ambientOrbA.withValues(alpha: 0.45),
+                      pal.ambientOrbB.withValues(alpha: 0.30),
+                      pal.cardGlass,
+                    ],
+                  )
+                : null,
+            color: id == null
+                ? (pal.isDark ? pal.canvas : null)
+                : pal.cardGlass,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                editorialEyebrow(
+                  id == null ? '电脑能力总控' : '伙伴能力审批',
+                  color: runtime.enabled ? pal.accent : pal.muted,
+                  dot: true,
+                ),
+                const SizedBox(height: 6),
+                if (id == null) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '允许电脑能力',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                        color: pal.ink,
+                      ),
+                    ),
+                    subtitle: Text(summary, style: captionStyle(context)),
+                    value: runtime.enabled,
+                    onChanged: (v) => setState(() => runtime.setEnabled(v)),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      if (!all || !runtime.enabled)
+                        FilledButton.icon(
+                          onPressed: () => setState(runtime.enableAll),
+                          icon: const Icon(LucideIcons.check, size: 17),
+                          label: const Text('全部开启'),
+                        ),
+                      if (runtime.enabled)
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              setState(() => runtime.setEnabled(false)),
+                          icon: const Icon(LucideIcons.circleStop, size: 17),
+                          label: const Text('停止全部操作'),
+                          style: dangerStyle,
+                        ),
+                    ],
+                  ),
+                ] else ...[
+                  const Text('审批方式', style: caption),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final option in PermissionMode.values)
+                        ChoiceChip(
+                          label: Text(option.title),
+                          selected: mode == option,
+                          onSelected: (_) => _mode(id, option),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(mode!.description, style: bodyText),
+                  const SizedBox(height: 4),
+                  Text(summary, style: caption),
+                  if (blocked.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () =>
+                            setState(() => runtime.setPartner(id, mode, {})),
+                        child: const Text('全部跟随系统'),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 10),
+                const Text(
+                  '直接说「看看桌面上有什么」或给出路径。只读结果会发给当前模型。PowerShell 执行前会显示命令，截图和录音由你启动。',
+                  style: caption,
+                ),
+              ],
             ),
-            subtitle: Text(summary, style: caption),
-            value: runtime.enabled,
-            onChanged: (v) => setState(() => runtime.setEnabled(v)),
           ),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              if (!all || !runtime.enabled)
-                FilledButton.icon(
-                  onPressed: () => setState(runtime.enableAll),
-                  icon: const Icon(LucideIcons.check, size: 17),
-                  label: const Text('全部开启'),
-                ),
-              if (runtime.enabled)
-                OutlinedButton.icon(
-                  onPressed: () => setState(() => runtime.setEnabled(false)),
-                  icon: const Icon(LucideIcons.circleStop, size: 17),
-                  label: const Text('停止全部操作'),
-                  style: dangerStyle,
-                ),
-            ],
-          ),
-        ] else ...[
-          const Text('审批方式', style: caption),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final option in PermissionMode.values)
-                ChoiceChip(
-                  label: Text(option.title),
-                  selected: mode == option,
-                  onSelected: (_) => _mode(id, option),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(mode!.description, style: bodyText),
-          const SizedBox(height: 6),
-          Text(summary, style: caption),
-          if (blocked.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: () =>
-                    setState(() => runtime.setPartner(id, mode, {})),
-                child: const Text('全部跟随系统'),
-              ),
-            ),
-        ],
-        const SizedBox(height: 14),
-        const Text(
-          '直接说「看看桌面上有什么」或给出路径。只读结果会发给当前模型。PowerShell 执行前会显示命令，截图和录音由你启动。',
-          style: caption,
         ),
         const SizedBox(height: 16),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          leading: const Icon(
-            LucideIcons.slidersHorizontal,
-            color: accent,
-            size: 19,
-          ),
-          title: Text(id == null ? '高级权限设置' : '单独限制能力'),
-          subtitle: Text(
-            id == null ? '开关与已有授权' : '未限制的能力跟随系统设置',
-            style: caption,
-          ),
+        GlassAccordion(
+          index: '01',
+          icon: LucideIcons.slidersHorizontal,
+          title: id == null ? '高级权限设置' : '单独限制能力',
+          subtitle: id == null ? '单能力开关与历史授权撤销' : '未限制的能力跟随系统设置',
           children: [
             for (final c in Capability.values) ...[
               SwitchListTile(
@@ -195,7 +238,7 @@ class _AccessPanelState extends State<AccessPanel> {
                 secondary: Icon(
                   capabilityIcons[c.index],
                   color: accent,
-                  size: 20,
+                  size: 19,
                 ),
                 title: Text(c.title),
                 subtitle: Text(
@@ -271,16 +314,13 @@ class _AccessPanelState extends State<AccessPanel> {
               Text(_feedback!, style: caption),
           ],
         ),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          leading: const Icon(LucideIcons.history, size: 19, color: accent),
-          title: const Text('近期操作'),
-          subtitle: Text(
-            runs.isEmpty
-                ? '暂无记录'
-                : '${runs.first["action"]} · ${runs.first["decision"]}',
-            style: caption,
-          ),
+        GlassAccordion(
+          index: '02',
+          icon: LucideIcons.history,
+          title: '近期操作',
+          subtitle: runs.isEmpty
+              ? '暂无记录'
+              : '${runs.first["action"]} · ${runs.first["decision"]}',
           children: [
             const Text('仅记录结果，不保存命令原文和输出。', style: caption),
             for (final r in runs)
@@ -294,10 +334,11 @@ class _AccessPanelState extends State<AccessPanel> {
               ),
           ],
         ),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          leading: const Icon(LucideIcons.flaskConical, size: 19, color: muted),
-          title: const Text('权限演练', style: caption),
+        GlassAccordion(
+          index: '03',
+          icon: LucideIcons.flaskConical,
+          title: '权限演练',
+          subtitle: '内置示例模拟，不访问真实资源',
           children: [
             const Text('仅使用内置示例，不访问真实资源。', style: caption),
             if (id == null)
@@ -316,7 +357,7 @@ class _AccessPanelState extends State<AccessPanel> {
                       : null,
                 ),
             if (id != null) ...[
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
               DropdownButtonFormField<DemoTool>(
                 initialValue: _action,
                 decoration: const InputDecoration(labelText: '模拟工具请求'),

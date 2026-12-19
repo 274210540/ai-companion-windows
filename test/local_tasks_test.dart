@@ -7,13 +7,15 @@ import 'package:companion/local_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'directory_fixture.dart';
+
 void main() {
   late Directory dir, root;
   late Store db;
   late int partner, session, grant;
   late ToolRuntime engine;
   setUp(() {
-    dir = Directory('build').absolute.createTempSync('scope-');
+    dir = memoryTestDirectory('scope-');
     root = Directory(p.join(dir.path, '项目Demo'))..createSync();
     db = Store.open(dir);
     partner = db.savePartner(null, {'name': 'A', 'description': '朋友'});
@@ -81,6 +83,22 @@ void main() {
       expect(body, contains('线性代数'));
     },
   );
+  test('directory recall skips sensitive numeric identifiers', () async {
+    final folder = Directory(p.join(root.path, 'scope-f3339242'))..createSync();
+    await run('list_files', {
+      'path': 'scope-f3339242',
+    }, input: '查看 ${folder.path} 目录');
+    expect(engine.runs().single['decision'], '已完成');
+    db.writeMemoryTurn(
+      partner,
+      session,
+      '把目前知道的写入记忆',
+      activeDirectory: folder.path,
+      entries: const ['线性代数/'],
+    );
+    expect(db.memories(partner), isEmpty);
+  });
+
   test('one-shot approval expires and cannot be replayed', () async {
     engine.setPartner(partner, PermissionMode.ask, {});
     final turn = db.beginTurn(partner, session, '查看目录');

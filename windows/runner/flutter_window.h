@@ -16,6 +16,7 @@ class FlutterWindow : public Win32Window {
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
+  void SetHeadless(bool value) { headless_ = value; }
 
  protected:
   // Win32Window:
@@ -26,6 +27,7 @@ class FlutterWindow : public Win32Window {
 
  private:
   bool SetTray(bool enable);
+  bool headless_ = false;
   bool keep_running_ = false;
   bool tray_visible_ = false;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> notifications_;

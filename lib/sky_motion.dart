@@ -51,8 +51,8 @@ class _SkyMotionState extends State<SkyMotion> with WidgetsBindingObserver {
             state == AppLifecycleState.resumed ||
             state == AppLifecycleState.inactive)) {
       final start = _seconds.value;
-      _timer ??= Timer.periodic(const Duration(milliseconds: 33), (timer) {
-        _seconds.value = start + timer.tick * .033;
+      _timer ??= Timer.periodic(const Duration(milliseconds: 16), (timer) {
+        _seconds.value = start + timer.tick * .016;
       });
     } else {
       _timer?.cancel();

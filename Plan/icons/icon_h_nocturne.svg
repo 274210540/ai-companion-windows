@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Nordic muted twilight indigo (Things / Craft / Arc warmth) -->
+    <linearGradient id="h-bg" x1="16%" y1="0%" x2="84%" y2="100%">
+      <stop offset="0%" stop-color="#1E3056"/>
+      <stop offset="55%" stop-color="#13203C"/>
+      <stop offset="100%" stop-color="#0B1326"/>
+    </linearGradient>
+    <linearGradient id="h-rim" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="30%" stop-color="#C8DEFF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <!-- Matte warm-porcelain card -->
+    <linearGradient id="h-card" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCE8F8"/>
+    </linearGradient>
+    <!-- Soft layered twilight echo behind -->
+    <linearGradient id="h-echo" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#87C3FF" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#698FE0" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="h-warm" x1="20%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#FFF2DC"/>
+      <stop offset="100%" stop-color="#F0BE82"/>
+    </linearGradient>
+    <!-- Bold, generous negative-space moon carved cleanly so even 16px reads effortlessly -->
+    <mask id="h-moon-cut">
+      <rect width="256" height="256" fill="#000"/>
+      <path d="M 86 78 H 146 A 40 40 0 0 1 186 118 V 146 A 40 40 0 0 1 146 186 H 68 A 14 14 0 0 1 54 172 V 110 A 32 32 0 0 1 86 78 Z" fill="#FFF"/>
+      <!-- Bold crescent carved out of the card -->
+      <circle cx="114" cy="136" r="32" fill="#000"/>
+      <circle cx="128" cy="124" r="24" fill="#FFF"/>
+    </mask>
+    <clipPath id="h-clip">
+      <rect x="4" y="4" width="248" height="248" rx="56" ry="56"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#h-clip)">
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#h-bg)"/>
+
+    <!-- Layered memory echo silhouette behind -->
+    <rect x="94" y="54" width="108" height="108" rx="34" fill="url(#h-echo)"/>
+
+    <!-- Foreground dialogue monolith with bold carved crescent -->
+    <rect x="48" y="72" width="144" height="120" fill="url(#h-card)" mask="url(#h-moon-cut)"/>
+
+    <!-- Crisp warm companion dot nestled inside the crescent hollow -->
+    <circle cx="139" cy="118" r="10.5" fill="url(#h-warm)"/>
+  </g>
+
+  <rect x="4.75" y="4.75" width="246.5" height="246.5" rx="55.25" ry="55.25" fill="none" stroke="url(#h-rim)" stroke-width="1.5"/>
+</svg>

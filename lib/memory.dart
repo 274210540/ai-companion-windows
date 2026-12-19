@@ -47,7 +47,19 @@ class _MemoryPageState extends State<MemoryPage> {
   int? _selectedId;
   String? _feedback;
   String? _error;
+  late final Set<int> _newlyAdded = _recentMemoryIds();
   int get _id => widget.partner['id'] as int;
+
+  Set<int> _recentMemoryIds() {
+    final cutoff = DateTime.now().millisecondsSinceEpoch - 12000;
+    return {
+      for (final row in widget.store.availableMemories(
+        _id,
+        includePending: true,
+      ))
+        if ((row['updated'] as int? ?? 0) >= cutoff) row['id'] as int,
+    };
+  }
   bool get _hasFilters =>
       _query.text.trim().isNotEmpty ||
       _category != null ||
@@ -203,12 +215,30 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   Future<void> _edit([Record? memory]) async {
-    await showDialog<bool>(
+    final before = memory == null
+        ? widget.store
+              .availableMemories(_id, includePending: true)
+              .map((r) => r['id'] as int)
+              .toSet()
+        : null;
+    final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => MemoryForm(widget.store, _id, memory: memory),
     );
-    if (mounted) _change(() {});
+    if (mounted) {
+      _change(() {
+        if (saved == true && before != null) {
+          for (final row in widget.store.availableMemories(
+            _id,
+            includePending: true,
+          )) {
+            final id = row['id'] as int;
+            if (!before.contains(id)) _newlyAdded.add(id);
+          }
+        }
+      });
+    }
   }
 
   Future<void> _promote(Record memory) async {
@@ -887,6 +917,8 @@ class _MemoryPageState extends State<MemoryPage> {
                       ),
                 selectedId: _selectedId,
                 highlightMatches: _query.text.trim().isNotEmpty,
+                newlyAddedIds: _newlyAdded,
+                autoFocusSelection: true,
                 onResetSelection: () => setState(() => _selectedId = null),
                 onOpen: (row) => _pickNode(row, entries, wide: wide),
               ),
@@ -927,6 +959,7 @@ class _MemoryPageState extends State<MemoryPage> {
       );
     }
     return FormDialog(
+      eyebrow: '记忆库与星图',
       title: '$name的记忆',
       titleIcon: LucideIcons.orbit,
       width: 1120,
@@ -1069,6 +1102,8 @@ class _MemoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pending = memory['state'] == 'pending';
     final pinned = memory['pinned'] == 1;
+    final temporal = memory['temporal'] as String?;
+    final validUntil = memory['valid_until'] as int?;
     final shared = memory['shared_from'] as String?;
     final sourceId = memory['evidence_id'] ?? memory['source_id'];
     return Container(
@@ -1139,6 +1174,37 @@ class _MemoryCard extends StatelessWidget {
                                     style: TextStyle(
                                       color: lavender,
                                       fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (temporal == 'temporary' || temporal == 'past')
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color:
+                                      (temporal == 'temporary'
+                                              ? warmGold
+                                              : subtle)
+                                          .withValues(alpha: .14),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  child: Text(
+                                    temporal == 'past'
+                                        ? '已过期'
+                                        : validUntil == null
+                                        ? '限时状态'
+                                        : '限时 · 至 ${DateTime.fromMillisecondsSinceEpoch(validUntil).toIso8601String().substring(0, 10)}',
+                                    style: TextStyle(
+                                      color: temporal == 'temporary'
+                                          ? warmGold
+                                          : muted,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                                 ),
@@ -1339,7 +1405,11 @@ class _MemoryFormState extends State<MemoryForm> {
     super.dispose();
   }
 
-  Future<void> _save({bool confirm = true, int? replace}) async {
+  Future<void> _save({
+    bool confirm = true,
+    int? replace,
+    bool keepBoth = false,
+  }) async {
     if (!_form.currentState!.validate()) return;
     try {
       if (_shared) {
@@ -1361,6 +1431,7 @@ class _MemoryFormState extends State<MemoryForm> {
           _tag.text,
           _body.text,
           confirmed: confirm,
+          keepBoth: keepBoth,
           eventDay: _hasDay ? _eventDay.text.trim() : null,
           pinned: _pinned,
           replaceId: replace,
@@ -1370,10 +1441,11 @@ class _MemoryFormState extends State<MemoryForm> {
     } on MemoryConflict catch (error) {
       if (!mounted) return;
       final old = error.existing;
-      final useNew = await showDialog<bool>(
+      final similar = old['similar'] == 1;
+      final useNew = await showDialog<String>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('该标签已有一条已确认记忆'),
+          title: Text(similar ? '这两条记忆很相似' : '该标签已有一条已确认记忆'),
           content: SizedBox(
             width: 400,
             child: SingleChildScrollView(
@@ -1388,17 +1460,32 @@ class _MemoryFormState extends State<MemoryForm> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('保留旧值'),
+              onPressed: () => Navigator.pop(context, 'ignore'),
+              child: Text(similar ? '忽略新候选' : '保留旧值'),
             ),
+            if (similar &&
+                (old['label'] == '' || old['label'] != _tag.text.trim()))
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'both'),
+                child: const Text('保留两条'),
+              ),
             FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('使用新值'),
+              onPressed: () => Navigator.pop(context, 'replace'),
+              child: Text(similar ? '合并替换' : '使用新值'),
             ),
           ],
         ),
       );
-      if (mounted && useNew == true) await _save(replace: old['id'] as int);
+      if (!mounted) return;
+      if (useNew == 'replace') await _save(replace: old['id'] as int);
+      if (useNew == 'both') await _save(keepBoth: true);
+      if (similar && useNew == 'ignore') {
+        widget.store.deleteMemory(
+          widget.partnerId!,
+          widget.memory!['id'] as int,
+        );
+        if (mounted) Navigator.pop(context, true);
+      }
     } catch (_) {
       setState(() => _error = '无法保存记忆，请检查本地磁盘。');
     }
@@ -1429,6 +1516,32 @@ class _MemoryFormState extends State<MemoryForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (!_shared && widget.memory?['shared_id'] != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: glassCard(
+                color: lavender.withValues(alpha: .10),
+                radius: 11,
+                edge: lavender.withValues(alpha: .32),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(LucideIcons.info, size: 15, color: lavender),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '共享总库存在独立副本，修改原件不会同步变更副本。',
+                      style: TextStyle(color: ink, fontSize: 12.5, height: 1.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (_shared)
             Padding(
               padding: const EdgeInsets.only(bottom: 16),

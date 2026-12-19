@@ -1,22 +1,57 @@
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bloom_motion.dart';
+import 'contracts/m3_workshop_contract.dart';
+import 'stage_panel.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'forms.dart';
 
-class PartnerContext extends StatelessWidget {
+class PartnerContext extends StatefulWidget {
   const PartnerContext(
     this.store,
     this.partner, {
     required this.openMemory,
     required this.openAccess,
     required this.close,
+    this.editPartner,
+    this.openStudio,
+    this.stageController,
     super.key,
   });
   final Store store;
   final Record partner;
   final VoidCallback openMemory, openAccess, close;
+  final VoidCallback? editPartner, openStudio;
+  final M3StageController? stageController;
+
+  @override
+  State<PartnerContext> createState() => _PartnerContextState();
+}
+
+class _PartnerContextState extends State<PartnerContext> {
+  bool _showStage = false;
+
+  Store get store => widget.store;
+  Record get partner => widget.partner;
+  VoidCallback get openMemory => widget.openMemory;
+  VoidCallback get openAccess => widget.openAccess;
+  VoidCallback get close => widget.close;
+  VoidCallback? get editPartner => widget.editPartner;
+  VoidCallback? get openStudio => widget.openStudio;
+
+  @override
+  void didUpdateWidget(covariant PartnerContext oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.stageController == null && _showStage) {
+      _showStage = false;
+    } else if (oldWidget.stageController == null &&
+        widget.stageController != null) {
+      _showStage = true;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final id = partner['id'] as int;
@@ -46,16 +81,17 @@ class PartnerContext extends StatelessWidget {
                   .expand(store.tools.scopes)
                   .length
         : 0;
+    final pal = CompanionPalette.of(context);
     Widget heading(IconData icon, String name) => Padding(
       padding: const EdgeInsets.only(top: 21, bottom: 10),
       child: Row(
         children: [
-          Icon(icon, color: accent, size: 16),
+          Icon(icon, color: pal.accent, size: 16),
           const SizedBox(width: 8),
           Text(
             name,
-            style: const TextStyle(
-              color: ink,
+            style: TextStyle(
+              color: pal.ink,
               fontWeight: FontWeight.w600,
               fontSize: 14,
             ),
@@ -65,86 +101,245 @@ class PartnerContext extends StatelessWidget {
     );
     Widget line(String text) => Text(
       text,
-      style: caption.copyWith(height: 1.75, fontSize: 13),
+      style: captionStyle(context).copyWith(height: 1.75, fontSize: 13),
       maxLines: 5,
       overflow: TextOverflow.ellipsis,
     );
     return GlassSurface(
+      radius: 22,
+      blur: 24,
+      color: pal.islandGlass,
+      edge: pal.whisperRim,
+      shadows: pal.islandShadows,
       child: Material(
         type: MaterialType.transparency,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(19, 15, 19, 24),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    '伙伴档案',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    _showStage && widget.stageController != null
+                        ? '舞台状态'
+                        : '伙伴档案',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: pal.muted,
+                    ),
                   ),
                 ),
                 IconButton(
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(28),
+                    padding: const EdgeInsets.all(4),
+                  ),
                   tooltip: '收起档案',
                   onPressed: close,
-                  icon: const Icon(LucideIcons.panelRight, size: 18),
+                  icon: const Icon(LucideIcons.panelRight, size: 15),
                 ),
               ],
             ),
-            const Divider(height: 22),
-            Row(
-              children: [
-                PartnerAvatar(store, partner, size: 44),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        partner['name'] as String,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+            if (widget.stageController != null) ...[
+              const SizedBox(height: 8),
+              segmentTrack(
+                Row(
+                  children: [
+                    for (final tab in [
+                      (false, '伙伴档案'),
+                      (true, '舞台状态'),
+                    ])
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () => setState(() => _showStage = tab.$1),
+                          style: TextButton.styleFrom(
+                            backgroundColor: _showStage == tab.$1
+                                ? pal.selectedFill
+                                : Colors.transparent,
+                            foregroundColor: _showStage == tab.$1
+                                ? pal.accent
+                                : pal.muted,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            minimumSize: const Size(0, 30),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: EdgeInsets.zero,
+                          ),
+                          child: Text(
+                            tab.$2,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        model == null
-                            ? '尚未选择模型'
-                            : store.model(model)?['model'] as String? ??
-                                  '模型不可用',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: caption,
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            if (_showStage && widget.stageController != null) ...[
+              RpStagePanel(controller: widget.stageController!),
+            ] else ...[
+            Tooltip(
+              message: editPartner != null ? '点击编辑伙伴档案与人设' : '',
+              child: BloomTapScale(
+                borderRadius: 16,
+                hoverScale: 1.015,
+                hoverLiftY: -1.5,
+                onTap: editPartner,
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: glassCard(
+                    color: pal.cardGlass,
+                    radius: 16,
+                    edge: pal.hairlineStrong,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          BloomFloatBob(
+                            amplitude: 1.4,
+                            periodSeconds: 4.0,
+                            child: PartnerAvatar(store, partner, size: 42),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  partner['name'] as String,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: pal.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  model == null
+                                      ? '尚未选择模型'
+                                      : store.model(model)?['model']
+                                                as String? ??
+                                            '模型不可用',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: captionStyle(context),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (editPartner != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: glassCard(
+                                color: pal.pillBg,
+                                radius: 99,
+                                edge: pal.accent.withValues(alpha: 0.35),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    LucideIcons.pencil,
+                                    size: 11,
+                                    color: pal.accent,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '编辑',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: pal.accent,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 9),
+                      line(summary),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (openStudio != null) ...[
+              const SizedBox(height: 8),
+              BloomTapScale(
+                borderRadius: 12,
+                hoverScale: 1.015,
+                hoverLiftY: -1,
+                onTap: openStudio,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: glassCard(
+                    color: pal.pillBg,
+                    radius: 12,
+                    edge: pal.accent.withValues(alpha: 0.28),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.sparkles, size: 14, color: pal.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '角色展示室 · 60fps 小人',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: pal.ink,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        LucideIcons.chevronRight,
+                        size: 14,
+                        color: pal.accent,
                       ),
                     ],
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            line(summary),
+              ),
+            ],
             heading(LucideIcons.orbit, '记忆宇宙'),
-            InkWell(
-              hoverColor: glassSelected,
+            BloomTapScale(
+              borderRadius: 16,
+              hoverScale: 1.025,
+              hoverLiftY: -2,
               onTap: openMemory,
-              borderRadius: BorderRadius.circular(14),
-              child: Ink(
+              child: Container(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: hairlineStrong),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: pal.isDark
+                        ? pal.hairlineStrong
+                        : const Color(0x284A7CF0),
+                  ),
                   gradient: const LinearGradient(
-                    colors: [glassComposer, Color(0x38498aea)],
+                    colors: [Color(0xDD08162F), Color(0xAA254D99)],
                   ),
                   image: const DecorationImage(
                     image: starfall,
                     fit: BoxFit.cover,
                     alignment: Alignment(.4, -.68),
-                    opacity: .55,
+                    opacity: .68,
                   ),
                 ),
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(13),
                 child: Row(
                   children: [
                     Expanded(
@@ -155,23 +350,27 @@ class PartnerContext extends StatelessWidget {
                             '${records.length} 条已确认',
                             style: const TextStyle(
                               fontWeight: FontWeight.w700,
-                              fontSize: 16,
+                              fontSize: 15,
+                              color: Color(0xFFF6FAFF),
                             ),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 4),
                           Text(
                             partner['memory_isolated'] == 1
                                 ? '仅当前伙伴'
                                 : '伙伴互通已开启',
-                            style: caption,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFFD2E4FA),
+                            ),
                           ),
                         ],
                       ),
                     ),
                     const Icon(
                       LucideIcons.arrowUpRight,
-                      size: 16,
-                      color: accent,
+                      size: 15,
+                      color: Color(0xFF96DCFF),
                     ),
                   ],
                 ),
@@ -181,16 +380,16 @@ class PartnerContext extends StatelessWidget {
             if (moments.isEmpty) line('确认的共同经历会出现在这里。'),
             for (final row in moments)
               Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 7, right: 9),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, right: 8),
                       child: Icon(
                         LucideIcons.circleDot,
-                        size: 10,
-                        color: lavender,
+                        size: 9,
+                        color: pal.lavender,
                       ),
                     ),
                     Expanded(
@@ -200,7 +399,10 @@ class PartnerContext extends StatelessWidget {
                           if (row['event_day'] != null)
                             Text(
                               row['event_day'] as String,
-                              style: caption.copyWith(color: lavender),
+                              style: captionStyle(
+                                context,
+                                color: pal.lavender,
+                              ),
                             ),
                           line(row['body'] as String),
                         ],
@@ -215,11 +417,30 @@ class PartnerContext extends StatelessWidget {
             ),
             if (task != null) line('${task["action"]} · ${task["decision"]}'),
             const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: openAccess,
-              icon: const Icon(LucideIcons.shieldCheck, size: 16),
-              label: const Text('查看伙伴权限'),
+            BloomTapScale(
+              borderRadius: 99,
+              hoverScale: 1.02,
+              hoverLiftY: -1.5,
+              spotlight: false,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  backgroundColor: pal.pillBg,
+                  foregroundColor: pal.accent,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                ),
+                onPressed: openAccess,
+                icon: const Icon(LucideIcons.shieldCheck, size: 15),
+                label: const Text(
+                  '查看伙伴权限',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
             ),
+            ],
           ],
         ),
       ),

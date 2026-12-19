@@ -4,11 +4,18 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'contracts/m1_chat_contract.dart';
+import 'contracts/m3_workshop_contract.dart';
+import 'data_root.dart';
 import 'memory_candidate.dart';
 import 'reply_text.dart';
+import 'rp_card_codec.dart';
+import 'rp_variables.dart';
+import 'rp_worldbook.dart';
 import 'local_files.dart';
 import 'bridge.dart';
 part 'device_runtime.dart';
@@ -16,7 +23,9 @@ part 'local_tasks.dart';
 part 'insights.dart';
 part 'tool_runtime.dart';
 part 'outbox.dart';
+part 'conversation.dart';
 part 'proactive.dart';
+part 'rp_store.dart';
 
 typedef Record = Map<String, Object?>;
 typedef Turn = ({int sessionId, int userId, int assistantId});
@@ -83,24 +92,38 @@ class MemoryConflict implements Exception {
   final Record existing;
 }
 
-class Store {
-  Store._(this.directory, this._db);
-  final Directory directory;
+/// Thrown when opening a database created by a newer app schema version.
+/// Subclasses [StateError] to preserve existing callers while allowing M4
+/// rollback conflict recovery to inspect exact schema versions.
+class NewerSchemaException extends StateError {
+  NewerSchemaException(this.detectedVersion, this.maxSupportedVersion)
+    : super('数据库需要更高版本的应用（库 v$detectedVersion > 当前支持 v$maxSupportedVersion）。');
+
+  final int detectedVersion;
+  final int maxSupportedVersion;
+}
+
+class Store implements M1ChatOperations, M1AppearanceRepository {
+  Store._(this.dataRoot, this._db);
+  final DataRoot dataRoot;
+  Directory get directory => dataRoot.rootDir;
   final Database _db;
-  static const _schemaVersion = 10;
+  static const schemaVersion = 14;
 
   // Keep old transcripts intact while showing and searching only visible text.
   static const _chatMessages = """(
-    SELECT id, session_id, turn_id, role, state, error, created,
-      CASE WHEN role='assistant' AND instr(body,'<')>0 AND instr(upper(body),'DSML')>0
+    SELECT id, session_id, turn_id, role, state, error, created, selected_version, edited_at,
+      CASE WHEN role='assistant' AND instr(body,'<')>0 AND (instr(upper(body),'DSML')>0 OR instr(lower(body),'state_patch')>0)
         THEN visible_reply(body) ELSE body END AS body
     FROM messages
   )""";
 
-  static Store open(Directory directory) {
-    directory.createSync(recursive: true);
-    final db = sqlite3.open(p.join(directory.path, 'companion.sqlite3'));
-    final store = Store._(directory, db);
+  static Store open(Directory directory) => openRoot(DataRoot(directory));
+
+  static Store openRoot(DataRoot root) {
+    root.rootDir.createSync(recursive: true);
+    final db = sqlite3.open(root.dbFile.path);
+    final store = Store._(root, db);
     try {
       db.createFunction(
         functionName: 'visible_reply',
@@ -113,11 +136,14 @@ class Store {
       db.execute('PRAGMA secure_delete = ON');
       final version =
           db.select('PRAGMA user_version').single.values.single as int;
-      if (version > _schemaVersion) throw StateError('数据库需要更高版本的应用。');
-      if (version < _schemaVersion) {
+      if (version > schemaVersion) {
+        throw NewerSchemaException(version, schemaVersion);
+      }
+      if (version < schemaVersion) {
         if (version > 0) {
+          root.backupsDir.createSync(recursive: true);
           final backup = p.join(
-            directory.path,
+            root.backupsDir.path,
             'companion-v$version-${DateTime.now().microsecondsSinceEpoch}.sqlite3.bak',
           );
           db.execute('VACUUM INTO ?', [backup]);
@@ -161,7 +187,16 @@ class Store {
               );
             }
           }
-          db.execute('PRAGMA user_version = $_schemaVersion');
+          if (version < 11) _upgradeConversation(db);
+          if (version < 12 &&
+              !db
+                  .select('PRAGMA table_info(messages)')
+                  .any((c) => c['name'] == 'edited_at')) {
+            db.execute('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
+          }
+          if (version < 13) _upgradeRpWorkshop(db);
+          if (version < 14) _upgradeRpVariables(db);
+          db.execute('PRAGMA user_version = $schemaVersion');
         });
       }
       db.execute(
@@ -186,6 +221,11 @@ class Store {
 
   late final tools = ToolRuntime(this);
   bool _closed = false;
+  void snapshot(File destination) {
+    if (destination.existsSync()) throw StateError('备份目标已存在。');
+    _db.execute('VACUUM INTO ?', [destination.path]);
+  }
+
   void close() {
     tools.cancel();
     _closed = true;
@@ -240,6 +280,53 @@ class Store {
         deleteProvider(pair.key);
       }
     });
+  }
+
+  // Keep the OS caption until the native runner supports contrast-aware tinting.
+  @override
+  bool get supportsNativeCaptionTint => false;
+
+  @override
+  AppearancePrefs loadAppearance() {
+    final values = {
+      for (final row in _db.select(
+        "SELECT name,value FROM app_preferences WHERE name GLOB 'ui_*'",
+      ))
+        row['name'] as String: row['value'] as int,
+    };
+    return AppearancePrefs.defaults.copyWith(
+      bubbleOpacityPercent: values['ui_bubble_opacity'],
+      fontScalePercent: values['ui_font_scale'],
+      roleplayItalic: values['ui_roleplay_italic'] != 0,
+    );
+  }
+
+  @override
+  void saveAppearance(AppearancePrefs prefs) => _transaction(() {
+    final safe = AppearancePrefs.defaults.copyWith(
+      bubbleOpacityPercent: prefs.bubbleOpacityPercent,
+      fontScalePercent: prefs.fontScalePercent,
+      roleplayItalic: prefs.roleplayItalic,
+    );
+    for (final e in {
+      'ui_bubble_opacity': safe.bubbleOpacityPercent,
+      'ui_font_scale': safe.fontScalePercent,
+      'ui_roleplay_italic': safe.roleplayItalic ? 1 : 0,
+    }.entries) {
+      _db.execute(
+        'INSERT OR REPLACE INTO app_preferences(name,value) VALUES(?,?)',
+        [e.key, e.value],
+      );
+    }
+  });
+
+  @override
+  AppearancePrefs resetAppearance() {
+    _db.execute(
+      """DELETE FROM app_preferences WHERE name IN
+        ('ui_bubble_opacity','ui_font_scale','ui_roleplay_italic','ui_native_caption')""",
+    );
+    return AppearancePrefs.defaults;
   }
 
   int get _now => DateTime.now().millisecondsSinceEpoch;
@@ -375,7 +462,7 @@ class Store {
   }
 
   File avatarFile(String path) =>
-      File(p.join(directory.path, 'avatars', p.basename(path)));
+      File(p.join(dataRoot.avatarsDir.path, p.basename(path)));
 
   void _deleteAvatar(String? path) {
     if (path == null) return;
@@ -495,6 +582,107 @@ class Store {
     return id;
   });
 
+  @override
+  MessageImpact deleteImpact(int partnerId, int sessionId, int messageId) =>
+      _impact(partnerId, sessionId, messageId, MessageImpactKind.deleteMessage);
+
+  @override
+  MessageImpact editTurnImpact(
+    int partnerId,
+    int sessionId,
+    int userMessageId,
+  ) => _impact(partnerId, sessionId, userMessageId, MessageImpactKind.editTurn);
+
+  @override
+  bool canEditTurn(int partnerId, int sessionId, int userMessageId) =>
+      _editableReply(partnerId, sessionId, userMessageId) != null;
+
+  @override
+  void deleteMessage(
+    int partnerId,
+    int sessionId,
+    int messageId, {
+    required MessageImpact expectedImpact,
+    PlanResolution? linkedPlanAction,
+  }) => _transaction(() {
+    _confirmChange(
+      partnerId,
+      sessionId,
+      messageId,
+      MessageImpactKind.deleteMessage,
+      expectedImpact,
+      linkedPlanAction,
+    );
+    _db.execute('DELETE FROM messages WHERE session_id=? AND id=?', [
+      sessionId,
+      messageId,
+    ]);
+    invalidateInsights(partnerId);
+  });
+
+  @override
+  void commitEditedTurn(
+    int partnerId,
+    int sessionId,
+    int userMessageId, {
+    required MessageImpact expectedImpact,
+    required String newUserBody,
+    required String newAssistantBody,
+    required int? actualModelId,
+    PlanResolution? linkedPlanAction,
+  }) => _transaction(() {
+    final body = newUserBody.trim();
+    if (body.isEmpty ||
+        body.length > 20000 ||
+        newAssistantBody.trim().isEmpty) {
+      throw ArgumentError('提问或回复无效。');
+    }
+    final reply = _confirmChange(
+      partnerId,
+      sessionId,
+      userMessageId,
+      MessageImpactKind.editTurn,
+      expectedImpact,
+      linkedPlanAction,
+    )!;
+    final ids = [userMessageId, reply];
+    _db.execute('DELETE FROM message_revisions WHERE message_id=?', [reply]);
+    _db.execute('UPDATE messages SET body=?,edited_at=? WHERE id=?', [
+      body,
+      _now,
+      userMessageId,
+    ]);
+    _db.execute(
+      'UPDATE messages SET body=?,selected_version=1,reply_model=? WHERE id=?',
+      [newAssistantBody, actualModelId, reply],
+    );
+    // The row IDs survive an edit. Detach references to the original text.
+    for (final table in ['drafts', 'outbox']) {
+      _db.execute(
+        'UPDATE $table SET quote_message_id=NULL,quote_excerpt=NULL WHERE quote_message_id IN (?,?)',
+        ids,
+      );
+    }
+    _db.execute(
+      "UPDATE message_quotes SET quoted_message_id=NULL,excerpt='' WHERE quoted_message_id IN (?,?)",
+      ids,
+    );
+    _db.execute('DELETE FROM memory_writes WHERE operation IN (?,?)', ids);
+    _db.execute(
+      'UPDATE memories SET source_id=NULL WHERE source_id IN (?,?)',
+      ids,
+    );
+    _db.execute(
+      'UPDATE memory_events SET message_id=NULL WHERE message_id IN (?,?)',
+      ids,
+    );
+    _db.execute(
+      'UPDATE shared_memories SET source_message_id=NULL WHERE source_message_id IN (?,?)',
+      ids,
+    );
+    invalidateInsights(partnerId);
+  });
+
   void deleteSession(int partnerId, int sessionId) {
     _db.execute('DELETE FROM sessions WHERE partner_id = ? AND id = ?', [
       partnerId,
@@ -516,10 +704,17 @@ class Store {
   }) {
     final rows = _db.select(
       '''
-      SELECT m.*, (SELECT count(*) FROM memory_events e JOIN memories saved ON e.memory_id=saved.id
-         WHERE e.message_id=original.id AND e.automatic=1 AND saved.partner_id=s.partner_id AND saved.state='confirmed') AS saved_count,
+      SELECT m.*,q.message_id AS has_quote,src.id AS quote_id,CASE WHEN src.id IS NOT NULL THEN q.excerpt END AS quote_excerpt,
+        CASE WHEN m.selected_version IS NOT NULL THEN max(1,(SELECT count(*) FROM message_revisions WHERE message_id=m.id)) END AS versions,
+        NOT EXISTS(SELECT 1 FROM messages newer WHERE newer.session_id=m.session_id AND newer.id>m.id) AS latest,
+        original.id AS operation_id,
+        (SELECT id FROM contact_rules WHERE source=original.id AND session_id=s.id AND state IN ('on','pending','paused')) AS contact_rule,
+        (SELECT count(*) FROM memory_writes w JOIN memories saved ON w.memory_id=saved.id
+         WHERE w.operation=original.id AND saved.partner_id=s.partner_id AND saved.state='confirmed') AS saved_count,
         (SELECT reason FROM contact_inbox WHERE message_id=m.id) AS proactive, (SELECT group_concat(t.label || ' · ' || r.decision, char(10)) FROM task_sources t JOIN tool_runs r ON r.id=t.run_id WHERE t.message_id=m.id) AS tool_source, original.body AS turn_input, EXISTS(SELECT 1 FROM queued_turns q WHERE q.message_id=m.id) AS queued FROM $_chatMessages m
       JOIN sessions s ON s.id = m.session_id
+      LEFT JOIN message_quotes q ON q.message_id=m.id
+      LEFT JOIN messages src ON src.id=q.quoted_message_id AND src.session_id=s.id
       LEFT JOIN messages original ON m.role = 'assistant' AND original.session_id = m.session_id
         AND original.turn_id = m.turn_id AND original.role = 'user'
       WHERE s.partner_id = ? AND s.id = ?
@@ -592,7 +787,9 @@ class Store {
     ).isNotEmpty) {
       throw StateError('当前会话已有回复正在生成。');
     }
-    if (queuedId != null) _dequeue(sessionId, queuedId, body);
+    final queued = queuedId == null
+        ? null
+        : _dequeue(sessionId, queuedId, body);
     final now = _now;
     final next = _db.select(
       'SELECT COALESCE(MAX(turn_id), 0) + 1 AS next FROM messages WHERE session_id = ?',
@@ -603,6 +800,11 @@ class Store {
       [sessionId, next, body, now],
     );
     final userId = _db.lastInsertRowId;
+    _attachQuote(sessionId, userId, queued);
+    final rpTurn = isRpSession(sessionId);
+    if (!rpTurn) {
+      _observeFollow(partnerId, sessionId, body, userId);
+    }
     _db.execute(
       "INSERT INTO messages(session_id, turn_id, role, body, state, created) VALUES (?, ?, 'assistant', '', 'streaming', ?)",
       [sessionId, next, now],
@@ -616,8 +818,10 @@ class Store {
       _db.execute('INSERT INTO queued_turns VALUES(?)', [result.assistantId]);
     }
     if (!stage ||
+        rpTurn ||
         _clauseBreak.hasMatch(body) ||
         _unsafeMemory.hasMatch(body) ||
+        _fleetingMood.hasMatch(body) ||
         _uncertainClaim.hasMatch(body)) {
       return result;
     }
@@ -633,11 +837,13 @@ class Store {
     if (requested != null && requested.isNotEmpty && requested.length <= 4000) {
       _markPrivate(_candidate(partnerId, userId, requested), userId);
     } else if (suggestMemory(body) case final fact?) {
-      final duplicate = _db.select(
-        'SELECT id FROM memories WHERE partner_id = ? AND body = ? COLLATE NOCASE LIMIT 1',
-        [partnerId, fact.body],
-      );
-      if (duplicate.isEmpty) {
+      final key = _normal(fact.body);
+      if (!_db
+          .select('SELECT body FROM memories WHERE partner_id = ? AND type=?', [
+            partnerId,
+            fact.type,
+          ])
+          .any((m) => _normal(m['body'] as String) == key)) {
         _markPrivate(
           _candidate(
             partnerId,
@@ -698,10 +904,11 @@ class Store {
     String body,
     String state, {
     String? error,
+    int? ordinaryModel,
   }) {
     _db.execute(
       '''
-      UPDATE messages SET body = ?, state = ?, error = ? WHERE id = ? AND session_id = ?
+      UPDATE messages SET body = ?, state = ?, error = ?, selected_version=?,reply_model=? WHERE id = ? AND session_id = ?
       AND role = 'assistant' AND state = 'streaming' AND
       session_id IN (SELECT id FROM sessions WHERE partner_id = ? AND id = ?)
     ''',
@@ -709,6 +916,8 @@ class Store {
         body,
         state,
         error,
+        state == 'complete' && ordinaryModel != null ? 1 : null,
+        ordinaryModel,
         turn.assistantId,
         turn.sessionId,
         partnerId,
@@ -770,7 +979,7 @@ class Store {
     List<int>? ids,
   }) => _db.select(
     '''
-      SELECT m.*,e.kind,e.reason,e.confidence,e.importance,e.automatic,e.domain,e.event_day,e.related,
+      SELECT m.*,e.kind,e.reason,e.confidence,e.importance,e.automatic,e.domain,e.event_day,e.related,e.valid_until,e.temporal,
         coalesce(m.source_id,e.message_id) AS evidence_id, links.shared_id, links.memory_id AS managed_source, CASE WHEN m.partner_id != viewer.id THEN owner.name END AS shared_from
       FROM memories m
       LEFT JOIN memory_events e ON e.memory_id=m.id
@@ -812,12 +1021,11 @@ class Store {
         [category, category, search.trim(), search.trim()],
       );
 
-  // Partner memory IDs are positive. Negative request IDs distinguish shared
-  // entries without changing either table's primary keys or the graph layout.
-  List<Record> recallMemories(int partnerId, {List<int>? ids}) {
-    final local = availableMemories(partnerId, ids: ids);
-    final shared = _db.select(
-      '''
+  /// Returns shared global memories visible to [partnerId] honoring both
+  /// `partners.memory_isolated` and `shared_memory_settings.inject_enabled`.
+  List<Record> sharedMemoriesForPartner(int partnerId, {List<int>? ids}) =>
+      _db.select(
+        '''
       SELECT -s.id AS id, s.type,s.label,s.body,s.pinned,s.updated,
         'confirmed' AS state, 'global' AS scope
       FROM shared_memories s
@@ -825,12 +1033,22 @@ class Store {
       JOIN shared_memory_settings cfg ON cfg.id=1 AND cfg.inject_enabled=1
       ${ids == null ? '' : 'WHERE s.id IN (${ids.map((_) => '?').join(',')})'}
     ''',
-      [
-        partnerId,
-        if (ids != null)
-          for (final id in ids) -id,
-      ],
+        [
+          partnerId,
+          if (ids != null)
+            for (final id in ids) -id,
+        ],
+      );
+
+  // Partner memory IDs are positive. Negative request IDs distinguish shared
+  // entries without changing either table's primary keys or the graph layout.
+  List<Record> recallMemories(int partnerId, {List<int>? ids}) {
+    final local = availableMemories(partnerId, ids: ids).where(
+      (m) =>
+          m['temporal'] != 'past' &&
+          (m['valid_until'] == null || (m['valid_until'] as int) > _now),
     );
+    final shared = sharedMemoriesForPartner(partnerId, ids: ids);
     return [...local, ...shared];
   }
 
@@ -920,7 +1138,21 @@ class Store {
 
   Record candidate(int partnerId, int sessionId, int messageId) =>
       _transaction(() {
-        final text = userText(partnerId, sessionId, messageId);
+        if (isRpSession(sessionId)) {
+          throw StateError('剧本会话已隔离现实记忆与提醒。');
+        }
+        final text =
+            _db
+                    .select(
+                      """
+          SELECT m.body FROM $_chatMessages m JOIN sessions s ON s.id=m.session_id
+          WHERE s.partner_id=? AND s.id=? AND m.id=? AND m.state='complete'
+          """,
+                      [partnerId, sessionId, messageId],
+                    )
+                    .firstOrNull?['body']
+                as String?;
+        if (text == null || text.trim().isEmpty) throw StateError('没有可保存的消息。');
         final id = _candidate(
           partnerId,
           messageId,
@@ -966,7 +1198,7 @@ class Store {
               .select(
                 '''
     SELECT s.id FROM sessions s JOIN messages m ON m.session_id = s.id
-    WHERE s.partner_id = ? AND m.id = ? AND m.role = 'user'
+    WHERE s.partner_id = ? AND m.id = ? AND m.state = 'complete'
   ''',
                 [partnerId, messageId],
               )
@@ -983,6 +1215,7 @@ class Store {
     bool pinned = false,
     String? eventDay,
     int? replaceId,
+    bool keepBoth = false,
   }) => _transaction(() {
     final text = body.trim();
     final tag = label.trim();
@@ -999,6 +1232,26 @@ class Store {
         ]).isEmpty) {
       throw StateError('记忆已删除。');
     }
+    if (confirmed && id != null && !keepBoth) {
+      final similar = _db
+          .select(
+            """
+        SELECT old.*,1 AS similar FROM memories incoming
+        JOIN memory_events e ON e.memory_id=incoming.id
+        JOIN memories old ON old.id=e.related AND old.partner_id=incoming.partner_id
+        WHERE incoming.id=? AND incoming.partner_id=? AND incoming.state='pending'
+        AND e.reason=? AND old.state='confirmed' AND old.id!=incoming.id AND (old.label='' OR old.label!=incoming.label)
+        AND NOT EXISTS (SELECT 1 FROM shared_memory_sources WHERE memory_id=old.id)
+      """,
+            [id, partnerId, _reviewReason],
+          )
+          .firstOrNull;
+      if (similar != null) {
+        if (similar['id'] != replaceId) throw MemoryConflict(similar);
+        deleteMemory(partnerId, replaceId!);
+      }
+    }
+
     if (confirmed && tag.isNotEmpty) {
       final old = _db
           .select(

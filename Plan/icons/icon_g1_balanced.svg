@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Refined anodized midnight lacquer (Linear / Apple hardware finish) -->
+    <linearGradient id="g1-bg" x1="18%" y1="0%" x2="82%" y2="100%">
+      <stop offset="0%" stop-color="#192338"/>
+      <stop offset="48%" stop-color="#0C1322"/>
+      <stop offset="100%" stop-color="#060911"/>
+    </linearGradient>
+    <radialGradient id="g1-topglow" cx="35%" cy="8%" r="68%">
+      <stop offset="0%" stop-color="#79B4FF" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#79B4FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="g1-rim" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="26%" stop-color="#B6D6FF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <!-- Satin silver-ice primary disc -->
+    <linearGradient id="g1-disc" x1="14%" y1="8%" x2="86%" y2="92%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#D7E8FC"/>
+      <stop offset="100%" stop-color="#89B5E8"/>
+    </linearGradient>
+    <!-- Crisp warm champagne satellite -->
+    <linearGradient id="g1-dot" x1="18%" y1="12%" x2="84%" y2="88%">
+      <stop offset="0%" stop-color="#FFF5E2"/>
+      <stop offset="100%" stop-color="#EEBE84"/>
+    </linearGradient>
+    <!-- Clean 3-cut progressive Swiss rhythm with zero fragile sliver -->
+    <mask id="g1-mask">
+      <rect width="256" height="256" fill="#000"/>
+      <circle cx="118" cy="136" r="66" fill="#FFF"/>
+      <g transform="translate(118 136) rotate(-38)">
+        <rect x="-84" y="4" width="168" height="8" fill="#000"/>
+        <rect x="-84" y="23" width="168" height="10" fill="#000"/>
+        <rect x="-84" y="45" width="168" height="12" fill="#000"/>
+      </g>
+    </mask>
+    <clipPath id="g1-clip">
+      <rect x="4" y="4" width="248" height="248" rx="56" ry="56"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#g1-clip)">
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#g1-bg)"/>
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#g1-topglow)"/>
+
+    <!-- Main sliced celestial monolith -->
+    <rect x="44" y="62" width="148" height="148" fill="url(#g1-disc)" mask="url(#g1-mask)"/>
+
+    <!-- Generous 10px breathing gap to the warm champagne companion orb -->
+    <circle cx="185" cy="74" r="14.5" fill="url(#g1-dot)"/>
+  </g>
+
+  <rect x="4.75" y="4.75" width="246.5" height="246.5" rx="55.25" ry="55.25" fill="none" stroke="url(#g1-rim)" stroke-width="1.5"/>
+</svg>

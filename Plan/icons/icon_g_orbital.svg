@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Pure Linear / Braun architectural dark lacquer -->
+    <linearGradient id="g-bg" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#172033"/>
+      <stop offset="56%" stop-color="#0B111F"/>
+      <stop offset="100%" stop-color="#060912"/>
+    </linearGradient>
+    <linearGradient id="g-rim" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="30%" stop-color="#A6CBF8" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="g-sphere" x1="16%" y1="10%" x2="84%" y2="90%">
+      <stop offset="0%" stop-color="#F7FAFF"/>
+      <stop offset="55%" stop-color="#C9E0FA"/>
+      <stop offset="100%" stop-color="#76A4DF"/>
+    </linearGradient>
+    <linearGradient id="g-star" x1="20%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#FFF4DF"/>
+      <stop offset="100%" stop-color="#F0C28A"/>
+    </linearGradient>
+    <!-- Swiss diagonal precision slices across the celestial disc (Linear-inspired) -->
+    <mask id="g-slices">
+      <rect width="256" height="256" fill="#000"/>
+      <circle cx="122" cy="134" r="68" fill="#FFF"/>
+      <g transform="translate(122 134) rotate(-36)">
+        <!-- Two razor-sharp parallel orbital cuts carving rhythmic Swiss stripes -->
+        <rect x="-90" y="10" width="180" height="9.5" fill="#000"/>
+        <rect x="-90" y="30" width="180" height="11.5" fill="#000"/>
+        <rect x="-90" y="51" width="180" height="13" fill="#000"/>
+      </g>
+    </mask>
+    <clipPath id="g-clip">
+      <rect x="4" y="4" width="248" height="248" rx="56" ry="56"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#g-clip)">
+    <rect x="4" y="4" width="248" height="248" rx="56" ry="56" fill="url(#g-bg)"/>
+
+    <!-- Architectural sliced celestial sphere (bold, unmistakable, zero eye-look, zero AI glow) -->
+    <rect x="48" y="60" width="150" height="150" fill="url(#g-sphere)" mask="url(#g-slices)"/>
+
+    <!-- Cleanly separated warm champagne companion satellite at top-right -->
+    <circle cx="182" cy="76" r="14" fill="url(#g-star)"/>
+  </g>
+
+  <rect x="4.75" y="4.75" width="246.5" height="246.5" rx="55.25" ry="55.25" fill="none" stroke="url(#g-rim)" stroke-width="1.5"/>
+</svg>
