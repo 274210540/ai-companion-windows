@@ -873,6 +873,137 @@ void main() {
       expect(capturedPrompt!.last['content'], contains('引用资料（JSON）'));
     },
   );
+
+  test(
+    'Round 3: prompt-too-long marks turn failed (not streaming), deleted reply never mis-pairs history, and blockedCapabilities persists',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('astralis_round3_');
+      final store = Store.open(dir);
+      final theme = ThemeController(storageDirectory: dir);
+      const token = 'round3-token-1234567890';
+      List<PromptMessage>? lastPrompt;
+      final client = _CapturingChatClient((msgs) => lastPrompt = msgs);
+      final bridge = AstralisWebBridge(
+        store: store,
+        themeController: theme,
+        token: token,
+        client: client,
+      );
+      final port = await bridge.start(port: 0);
+      final http = HttpClient();
+      addTearDown(() async {
+        http.close(force: true);
+        await bridge.close();
+        theme.dispose();
+        store.close();
+        dir.deleteSync(recursive: true);
+      });
+
+      Future<({int status, Map<String, dynamic> body})> req(
+        String method,
+        String path, {
+        Map<String, dynamic>? json,
+      }) async {
+        final r = await http.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        r.headers.set('X-Astralis-Token', token);
+        if (json != null) {
+          r.headers.contentType = ContentType.json;
+          r.write(jsonEncode(json));
+        }
+        final res = await r.close();
+        final txt = await utf8.decoder.bind(res).join();
+        return (
+          status: res.statusCode,
+          body: jsonDecode(txt) as Map<String, dynamic>,
+        );
+      }
+
+      final prov = store.saveProvider(
+        name: 'Mock3',
+        kind: 'openai_compatible',
+        base: 'http://127.0.0.1:9999/v1',
+        reference: 'ref_mock3',
+        enabled: true,
+        models: [
+          CatalogModel(
+            'm3',
+            name: 'm3',
+            enabled: true,
+            source: 'manual',
+            fetchedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ],
+        checkedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      final modelId = store.catalog(prov).first['id'] as int;
+      final pid = store.savePartner(null, {'name': '长文测试', 'description': 'x'});
+      store.assignModel(pid, modelId);
+      final sid = store.newSession(pid);
+
+      // 1. Red #1: oversized input triggers ChatProblem('context') -> HTTP 400 AND row finalized as 'failed'
+      final tooLong = await req(
+        'POST',
+        '/api/chat/stream',
+        json: {'partnerId': pid, 'sessionId': sid, 'input': '字' * 6000},
+      );
+      expect(tooLong.status, 400);
+      expect(tooLong.body['error'], isNotEmpty);
+      final rowsAfterFail = store.messages(pid, sid, limit: 10);
+      final aiFail = rowsAfterFail.lastWhere((m) => m['role'] == 'assistant');
+      expect(aiFail['state'], 'failed');
+
+      // Subsequent normal message in the SAME session MUST succeed!
+      final ok1 = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      ok1.headers.set('X-Astralis-Token', token);
+      ok1.headers.contentType = ContentType.json;
+      ok1.write(jsonEncode({'partnerId': pid, 'sessionId': sid, 'input': '正常短消息'}));
+      final ok1Res = await ok1.close();
+      await ok1Res.drain<void>();
+      expect(ok1Res.statusCode, 200);
+
+      // 2. P1-3: orphaned user message (deleted assistant reply) must NOT mis-pair with next assistant turn
+      final sid2 = store.newSession(pid);
+      final t1 = store.beginTurn(pid, sid2, '孤立问题U1');
+      store.finish(pid, t1, '被删回答A1', 'complete');
+      final impact = store.deleteImpact(pid, sid2, t1.assistantId);
+      store.deleteMessage(pid, sid2, t1.assistantId, expectedImpact: impact);
+      final t2 = store.beginTurn(pid, sid2, '正常问题U2');
+      store.finish(pid, t2, '正常回答A2', 'complete');
+
+      final s3 = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      s3.headers.set('X-Astralis-Token', token);
+      s3.headers.contentType = ContentType.json;
+      s3.write(jsonEncode({'partnerId': pid, 'sessionId': sid2, 'input': '新问题U3'}));
+      final s3Res = await s3.close();
+      await s3Res.drain<void>();
+      expect(s3Res.statusCode, 200);
+      final joined = lastPrompt!.map((m) => m['content']).join('\n');
+      expect(joined, isNot(contains('孤立问题U1')));
+      expect(joined, contains('正常问题U2'));
+      expect(joined, contains('正常回答A2'));
+
+      // 3. P2: PUT /api/permissions/:pid persists blocked capabilities
+      final permRes = await req(
+        'PUT',
+        '/api/permissions/$pid',
+        json: {
+          'mode': 'review',
+          'blocked': ['commands', 'browser'],
+        },
+      );
+      expect(permRes.status, 200);
+      final pJson = ((permRes.body['state'] as Map)['partners'] as List).single as Map;
+      expect(pJson['blockedCapabilities'], containsAll(['commands', 'browser']));
+      expect(store.tools.blocked(pid), containsAll(['commands', 'browser']));
+    },
+  );
 }
 
 class _CapturingChatClient implements ChatClient {

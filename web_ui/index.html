@@ -634,7 +634,7 @@
   }
   .top-capsules {
     width: 100%; max-width: 890px; display: flex; align-items: center;
-    justify-content: space-between; gap: 10px; padding: 2px 6px 10px; z-index: 5;
+    justify-content: space-between; gap: 8px; flex-wrap: nowrap; padding: 2px 6px 10px; z-index: 5;
   }
   .floating-capsule {
     height: 44px; padding: 0 14px 0 8px; border-radius: var(--radius-pill);
@@ -643,31 +643,36 @@
     border: 1px solid var(--rim); box-shadow: var(--shadow-float);
     display: flex; align-items: center; gap: 10px;
   }
-  .partner-capsule { cursor: pointer; }
+  .partner-capsule { cursor: pointer; min-width: 0; flex: 0 1 auto; max-width: 48%; overflow: hidden; }
+  .partner-capsule > div:not(.avatar-orb) { min-width: 0; overflow: hidden; flex: 1 1 auto; }
   .partner-capsule:hover { border-color: var(--rim-strong); }
-  .capsule-name { font-size: 13.8px; font-weight: 650; line-height: 1.15; }
-  .capsule-model { font-size: 10.8px; color: var(--ink-muted); display: flex; align-items: center; gap: 4px; }
+  .capsule-name { font-size: 13.8px; font-weight: 650; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .capsule-model { font-size: 10.8px; color: var(--ink-muted); display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #headerModel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; display: inline-block; vertical-align: bottom; }
   .capsule-badge {
     font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
     background: var(--glass-active); color: var(--accent); font-weight: 600;
+    white-space: nowrap; flex-shrink: 0;
   }
-  .toolbar-capsule { padding: 0 8px; gap: 5px; }
+  .toolbar-capsule { padding: 0 8px; gap: 5px; flex-shrink: 0; white-space: nowrap; }
   .universe-pill {
     height: 30px; padding: 0 11px; border-radius: 999px;
     border: 1px solid var(--rim); background: var(--glass-hover);
     color: var(--ink); font-size: 12px; font-weight: 560;
     display: flex; align-items: center; gap: 6px;
+    white-space: nowrap; flex-shrink: 0;
   }
+  .universe-pill span { white-space: nowrap; }
   .universe-pill:hover { border-color: var(--rim-strong); background: var(--glass-active); }
   .orbit-spin { display: inline-block; animation: slowOrbit 9s linear infinite; }
   @keyframes slowOrbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
   .pearl-strip {
-    display: flex; align-items: center; gap: 6px; padding: 0 8px;
+    display: flex; align-items: center; gap: 6px; padding: 0 8px; flex-shrink: 0;
     border-left: 1px solid var(--rim); border-right: 1px solid var(--rim); height: 22px;
   }
   .pearl {
-    width: 15px; height: 15px; border-radius: 50%;
+    width: 15px; height: 15px; border-radius: 50%; flex-shrink: 0;
     border: 1.5px solid rgba(255, 255, 255, 0.78); cursor: pointer;
     transition: transform 0.36s var(--spring), box-shadow 0.28s ease;
   }
@@ -1203,6 +1208,11 @@
 </head>
 <body data-palette="starlight">
 <script>
+  window.__astralisAccountEpoch__ = 0;
+  window.__bumpAccountEpoch__ = function() {
+    window.__astralisAccountEpoch__ = (window.__astralisAccountEpoch__ || 0) + 1;
+    return window.__astralisAccountEpoch__;
+  };
   window.__astralisBootErrors__ = [];
   window.addEventListener('error', function(e) {
     window.__astralisBootErrors__.push(String(e && (e.message || e.error) || 'script_error'));
@@ -1663,21 +1673,21 @@
             <div class="set-row-title">本地工作区文件读取</div>
             <div class="set-row-desc">仅允许读取你明确授权的文件夹，自动过滤敏感路径与凭据。</div>
           </div>
-          <div class="switch" id="permFileSwitch" onclick="this.classList.toggle('on');syncPermDisplay()"></div>
+          <div class="switch" id="permFileSwitch" data-cap="files"></div>
         </div>
         <div class="set-row">
           <div>
-            <div class="set-row-title">主动定时提醒与日程创建</div>
-            <div class="set-row-desc">允许伙伴根据约定在聊天里向你确认创建待办提醒。</div>
+            <div class="set-row-title">独立受控浏览器与网页查看</div>
+            <div class="set-row-desc">仅在你主动发起时打开受控浏览器并读取目标网页内容。</div>
           </div>
-          <div class="switch on" id="permReminderSwitch" onclick="this.classList.toggle('on');syncPermDisplay()"></div>
+          <div class="switch" id="permReminderSwitch" data-cap="browser"></div>
         </div>
         <div class="set-row">
           <div>
             <div class="set-row-title">系统命令执行（高危需每次弹窗确认）</div>
             <div class="set-row-desc">默认关闭；开启后仍须逐条预览影响并由你手动点击批准。</div>
           </div>
-          <div class="switch" id="permCmdSwitch" onclick="this.classList.toggle('on');syncPermDisplay()"></div>
+          <div class="switch" id="permCmdSwitch" data-cap="commands"></div>
         </div>
       </div>
 
@@ -2855,6 +2865,10 @@
     document.getElementById('permMasterSwitch').classList.toggle('on', masterPermEnabled);
     document.getElementById('setMasterPermSwitch').classList.toggle('on', masterPermEnabled);
     document.querySelectorAll('#permLevelGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.lvl === p.permLevel));
+    const blocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
+    document.querySelectorAll('[data-cap]').forEach(sw => {
+      sw.classList.toggle('on', !blocked.has(sw.dataset.cap));
+    });
     if (window.__ASTRALIS_LIVE__ && typeof window.__renderLiveSidebar__ === 'function') {
       window.__renderLiveSidebar__();
     } else {
@@ -4032,19 +4046,48 @@
     { id: 8, title: '迎来芙宁娜、胡桃与神里绫华小人', cat: '事件', temporal: '里程碑 · 今天', quote: '「三套 72 帧透明小人正式入驻星栖桌角！」', weight: 96, orbit: 162, tilt: 0.53, rot: -0.05, speed: 0.15, phase: 2.85, size: 12.5, links: [2] }
   ];
   function resizeUniverseCanvas() {
-    const r = uCanvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
-    uCanvas.width = r.width * dpr; uCanvas.height = r.height * dpr; uctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    uBgStars = Array.from({ length: 190 }, () => ({ x: Math.random()*r.width, y: Math.random()*r.height, r: 0.45+Math.random()*1.45, depth: 0.3+Math.random()*0.7, phase: Math.random()*Math.PI*2, hue: Math.random()<0.25?'255,226,186':'202,224,255' }));
+    const w = uCanvas.clientWidth || 960;
+    const h = uCanvas.clientHeight || 580;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    uCanvas.width = Math.round(w * dpr);
+    uCanvas.height = Math.round(h * dpr);
+    uctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    uBgStars = Array.from({ length: 190 }, () => ({ x: Math.random()*w, y: Math.random()*h, r: 0.45+Math.random()*1.45, depth: 0.3+Math.random()*0.7, phase: Math.random()*Math.PI*2, hue: Math.random()<0.25?'255,226,186':'202,224,255' }));
   }
+  window.addEventListener('resize', () => {
+    if (universeOverlay.classList.contains('open')) resizeUniverseCanvas();
+  });
   function getPlanetPos(n, cx, cy) {
     const ang = n.phase + uTime * n.speed, lx = Math.cos(ang)*n.orbit*uZoom, ly = Math.sin(ang)*n.orbit*n.tilt*uZoom;
     const cosR = Math.cos(n.rot), sinR = Math.sin(n.rot);
     const depth = Math.sin(ang);
     return { x: cx + lx*cosR - ly*sinR, y: cy + lx*sinR + ly*cosR, depth, scale: 0.84 + (depth+1)*0.15 };
   }
+  function universePointerCoords(e) {
+    const r = uCanvas.getBoundingClientRect();
+    const w = uCanvas.clientWidth || r.width || 1;
+    const h = uCanvas.clientHeight || r.height || 1;
+    return {
+      w,
+      h,
+      mx: (e.clientX - r.left) * (w / (r.width || w)),
+      my: (e.clientY - r.top) * (h / (r.height || h))
+    };
+  }
+  function hitTestPlanet(mx, my, w, h) {
+    const cx = w / 2 + uShiftX + uPanX;
+    const cy = h / 2 + 16 + uPanY;
+    let found = -1;
+    NODES.forEach((n, idx) => {
+      if (uFilterCat !== 'all' && n.cat !== uFilterCat) return;
+      const p = getPlanetPos(n, cx, cy);
+      if (Math.hypot(mx - p.x, my - p.y) < n.size * p.scale * uZoom + 18) found = idx;
+    });
+    return found;
+  }
   function openUniverseDetail(idx) {
-    uSelectedIdx = idx; const n = NODES[idx], st = CAT_STYLES[n.cat];
-    document.getElementById('uDetailCat').innerHTML = `<span class="u-dot" style="background:${st.mid}"></span>${n.cat}`;
+    uSelectedIdx = idx; const n = NODES[idx], st = CAT_STYLES[n.cat] || CAT_STYLES['偏好'];
+    document.getElementById('uDetailCat').innerHTML = `<span class="u-dot" style="background:${st.mid}"></span>${escapeHtml(n.cat)}`;
     document.getElementById('uDetailTitle').textContent = n.title;
     document.getElementById('uDetailTemporal').textContent = n.temporal;
     document.getElementById('uDetailQuote').textContent = n.quote;
@@ -4057,20 +4100,38 @@
   document.getElementById('uDetailClose').addEventListener('click', closeUniverseDetail);
   document.querySelectorAll('.u-filter-pill').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('.u-filter-pill').forEach(x => x.classList.remove('active')); b.classList.add('active'); uFilterCat = b.dataset.cat; }));
   document.getElementById('uBirthBtn').addEventListener('click', () => {
-    const r = uCanvas.getBoundingClientRect(), cats = ['偏好','约定','事件','习惯','限时'];
-    uCometBirth = { sx: r.width*0.08, sy: r.height*0.14, t: 0, node: { id: NODES.length, title: `新诞生的星辰记忆 #${NODES.length+1}`, cat: cats[NODES.length%5], temporal: '刚刚点亮', quote: '「带着星尘尾迹汇入星轨的新记忆。」', weight: 98, orbit: 132+(NODES.length%5)*34, tilt: 0.54, rot: (Math.random()-0.5)*0.25, speed: 0.14, phase: Math.random()*6.28, size: 13.5, links: [0] } };
+    const w = uCanvas.clientWidth || 960, h = uCanvas.clientHeight || 580, cats = ['偏好','约定','事件','习惯','限时'];
+    uCometBirth = { sx: w*0.08, sy: h*0.14, t: 0, node: { id: NODES.length, title: `新诞生的星辰记忆 #${NODES.length+1}`, cat: cats[NODES.length%5], temporal: '刚刚点亮', quote: '「带着星尘尾迹汇入星轨的新记忆。」', weight: 98, orbit: 176+(NODES.length%5)*34, tilt: 0.56, rot: (Math.random()-0.5)*0.25, speed: 0.14, phase: Math.random()*6.28, size: 13.5, links: [] } };
   });
   let uDrag = null;
-  uCanvas.addEventListener('pointerdown', (e) => { uDrag = { sx: e.clientX, sy: e.clientY, px: uPanX, py: uPanY, moved: false }; });
-  uCanvas.addEventListener('pointermove', (e) => {
-    const r = uCanvas.getBoundingClientRect();
-    if (uDrag) { const dx = e.clientX-uDrag.sx, dy = e.clientY-uDrag.sy; if (Math.hypot(dx,dy)>4) uDrag.moved=true; uPanX=Math.max(-180,Math.min(180,uDrag.px+dx)); uPanY=Math.max(-120,Math.min(120,uDrag.py+dy)); return; }
-    const mx = e.clientX-r.left, my = e.clientY-r.top, cx = r.width/2+uShiftX+uPanX, cy = r.height/2+16+uPanY;
-    uHoverIdx = -1;
-    NODES.forEach((n, idx) => { if (uFilterCat!=='all' && n.cat!==uFilterCat) return; const p = getPlanetPos(n, cx, cy); if (Math.hypot(mx-p.x, my-p.y) < n.size*p.scale+15) uHoverIdx = idx; });
-    uPaused = uHoverIdx !== -1;
+  uCanvas.addEventListener('pointerdown', (e) => {
+    uDrag = { sx: e.clientX, sy: e.clientY, px: uPanX, py: uPanY, moved: false };
+    uCanvas.style.cursor = 'grabbing';
   });
-  uCanvas.addEventListener('pointerup', () => { if (uDrag && !uDrag.moved) { if (uHoverIdx!==-1) openUniverseDetail(uHoverIdx); else closeUniverseDetail(); } uDrag = null; });
+  uCanvas.addEventListener('pointermove', (e) => {
+    if (uDrag) {
+      const dx = e.clientX - uDrag.sx, dy = e.clientY - uDrag.sy;
+      if (Math.hypot(dx, dy) > 4) uDrag.moved = true;
+      uPanX = Math.max(-180, Math.min(180, uDrag.px + dx));
+      uPanY = Math.max(-120, Math.min(120, uDrag.py + dy));
+      return;
+    }
+    const { w, h, mx, my } = universePointerCoords(e);
+    uHoverIdx = hitTestPlanet(mx, my, w, h);
+    uPaused = uHoverIdx !== -1;
+    uCanvas.style.cursor = uHoverIdx !== -1 ? 'pointer' : 'grab';
+  });
+  uCanvas.addEventListener('pointerup', (e) => {
+    const { w, h, mx, my } = universePointerCoords(e);
+    const hit = hitTestPlanet(mx, my, w, h);
+    uHoverIdx = hit;
+    if (uDrag && !uDrag.moved) {
+      if (hit !== -1) openUniverseDetail(hit);
+      else closeUniverseDetail();
+    }
+    uDrag = null;
+    uCanvas.style.cursor = hit !== -1 ? 'pointer' : 'grab';
+  });
   uCanvas.addEventListener('wheel', (e) => { e.preventDefault(); uZoom = Math.max(0.72, Math.min(1.42, uZoom - e.deltaY*0.0008)); }, { passive: false });
 
   function drawMainStar(cx, cy, t) {
@@ -4109,12 +4170,40 @@
   }
   function drawUniverse(ts) {
     if (universeOverlay.classList.contains('open')) {
+      const w = uCanvas.clientWidth || 960;
+      const h = uCanvas.clientHeight || 580;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (uCanvas.width !== Math.round(w * dpr) || uCanvas.height !== Math.round(h * dpr)) {
+        resizeUniverseCanvas();
+      }
       const t = ts * 0.001; if (!uPaused) uTime += 0.0095; uShiftX += (uTargetShiftX - uShiftX) * 0.1;
-      const r = uCanvas.getBoundingClientRect(), cx = r.width/2+uShiftX+uPanX, cy = r.height/2+16+uPanY;
-      uctx.clearRect(0, 0, r.width, r.height);
+      const cx = w / 2 + uShiftX + uPanX, cy = h / 2 + 16 + uPanY;
+      uctx.clearRect(0, 0, w, h);
       for (const s of uBgStars) { uctx.fillStyle = `rgba(${s.hue},${(0.25+0.55*(0.5+0.5*Math.sin(t+s.phase))).toFixed(2)})`; uctx.beginPath(); uctx.arc(s.x, s.y, s.r, 0, Math.PI*2); uctx.fill(); }
       const pos = NODES.map(n => getPlanetPos(n, cx, cy));
-      NODES.forEach((n, idx) => { uctx.save(); uctx.translate(cx, cy); uctx.rotate(n.rot); uctx.strokeStyle = 'rgba(176,212,255,0.11)'; uctx.lineWidth = 0.9; uctx.beginPath(); uctx.ellipse(0,0,n.orbit*uZoom,n.orbit*n.tilt*uZoom,0,0,Math.PI*2); uctx.stroke(); uctx.restore(); });
+      NODES.forEach((n) => { uctx.save(); uctx.translate(cx, cy); uctx.rotate(n.rot); uctx.strokeStyle = 'rgba(176,212,255,0.11)'; uctx.lineWidth = 0.9; uctx.beginPath(); uctx.ellipse(0,0,n.orbit*uZoom,n.orbit*n.tilt*uZoom,0,0,Math.PI*2); uctx.stroke(); uctx.restore(); });
+      // Subtle constellation lines only between genuinely linked memories
+      const drawnEdges = new Set();
+      NODES.forEach((n, idx) => {
+        if (uFilterCat !== 'all' && n.cat !== uFilterCat) return;
+        (n.links || []).forEach(targetIdx => {
+          const tn = NODES[targetIdx];
+          if (!tn || targetIdx === idx) return;
+          if (uFilterCat !== 'all' && tn.cat !== uFilterCat) return;
+          const ek = idx < targetIdx ? `${idx}-${targetIdx}` : `${targetIdx}-${idx}`;
+          if (drawnEdges.has(ek)) return;
+          drawnEdges.add(ek);
+          const hot = idx === uHoverIdx || targetIdx === uHoverIdx || idx === uSelectedIdx || targetIdx === uSelectedIdx;
+          uctx.save();
+          uctx.strokeStyle = hot ? 'rgba(196,228,255,0.62)' : 'rgba(164,204,255,0.20)';
+          uctx.lineWidth = hot ? 1.4 : 0.9;
+          uctx.beginPath();
+          uctx.moveTo(pos[idx].x, pos[idx].y);
+          uctx.lineTo(pos[targetIdx].x, pos[targetIdx].y);
+          uctx.stroke();
+          uctx.restore();
+        });
+      });
       const queue = NODES.map((n, idx) => ({ kind:'p', n, idx, pos: pos[idx], depth: pos[idx].depth }));
       queue.push({ kind:'m', depth: 0 }); queue.sort((a,b) => a.depth - b.depth);
       for (const q of queue) { if (q.kind==='m') drawMainStar(cx, cy, t); else drawPlanet(q.n, q.pos, q.idx===uHoverIdx, q.idx===uSelectedIdx, uFilterCat!=='all'&&q.n.cat!==uFilterCat, t); }
@@ -4203,6 +4292,8 @@
   }
 
   function clearLiveUiState() {
+    if (typeof window.__bumpAccountEpoch__ === 'function') window.__bumpAccountEpoch__();
+    if (prefTimer) { clearTimeout(prefTimer); prefTimer = null; }
     if (liveAbort) { try { liveAbort.abort(); } catch {} liveAbort = null; }
     liveState = null;
     PARTNERS.splice(0, PARTNERS.length);
@@ -4221,12 +4312,12 @@
     const comp = document.getElementById('composerInput');
     if (comp) { comp.value = ''; comp.style.height = 'auto'; }
     if (typeof window.__setComposerQuote__ === 'function') window.__setComposerQuote__(null);
-    const provKey = document.getElementById('provKeyInput');
-    if (provKey) provKey.value = '';
-    const provModels = document.getElementById('provModelsInput');
-    if (provModels) provModels.value = '';
-    const bakPwd = document.getElementById('bakExportPwd');
-    if (bakPwd) bakPwd.value = '';
+    ['provNameInput', 'provBaseInput', 'provKeyInput', 'provModelsInput', 'provModelFilterInput', 'bakExportPwd'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const lp = document.getElementById('liveProviderList');
+    if (lp) lp.innerHTML = '';
     const bakBox = document.getElementById('bakPreviewBox');
     if (bakBox) bakBox.innerHTML = '';
     const rpList = document.getElementById('rpAssetList');
@@ -4243,6 +4334,7 @@
     if (typeof syncUniverseNodes === 'function') syncUniverseNodes(null);
     renderHeaderAndContext();
     renderChat();
+    if (typeof window.__clearParityUiState__ === 'function') window.__clearParityUiState__();
     if (typeof window.__syncStageForSession__ === 'function') window.__syncStageForSession__(null);
     if (typeof window.__cancelPendingBackupPreview__ === 'function') window.__cancelPendingBackupPreview__();
   }
@@ -4278,6 +4370,8 @@
       modelId: rp.modelId,
       mood: permLabel,
       permLevel: permLabel,
+      permissionMode: rp.permissionMode || 'ask',
+      blockedCapabilities: Array.isArray(rp.blockedCapabilities) ? rp.blockedCapabilities : [],
       desc: (rp.description || '').slice(0, 60) || '点击右侧档案卡片编辑人设',
       persona: rp.description || '',
       summary: rp.description || '还没有填写人设描述',
@@ -4393,8 +4487,11 @@
 
   async function loadSessionMessages(p) {
     if (!p || !p.dbId || !p.activeSessionId) { if (p) p.messages = []; return; }
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
+    const reqSid = p.activeSessionId;
     try {
-      const data = await api('GET', '/api/sessions/' + p.dbId + '/' + p.activeSessionId + '/messages');
+      const data = await api('GET', '/api/sessions/' + p.dbId + '/' + reqSid + '/messages');
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0) || p.activeSessionId !== reqSid) return;
       p.messages = (data.messages || []).map(m => ({
         id: m.id, state: m.state,
         role: m.role === 'user' ? 'user' : 'ai',
@@ -4470,7 +4567,9 @@
   function scheduleSaveUiPrefs() {
     if (suppressPrefSave) return;
     clearTimeout(prefTimer);
+    const schedEpoch = window.__astralisAccountEpoch__ || 0;
     prefTimer = setTimeout(async () => {
+      if (schedEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       try {
         const revPal = {
           starlight: 'starlight', daylight: 'daylightBloom',
@@ -4521,18 +4620,27 @@
     return '偏好';
   }
 
+  function memoryBigrams(text) {
+    const out = new Set();
+    const s = String(text || '').toLowerCase().replace(/[\s，。！？、,.!?;:；：“”"'‘’（）()\[\]]+/g, '');
+    for (let i = 0; i + 1 < s.length; i++) out.add(s.slice(i, i + 2));
+    return out;
+  }
+
   function syncUniverseNodes(p) {
     if (typeof NODES === 'undefined' || !Array.isArray(NODES)) return;
     const mems = (p && Array.isArray(p.memories)) ? p.memories : [];
     const nextNodes = mems.length > 0
       ? mems.map((m, idx) => {
           const cat = mapMemoryCategory(m.cat || m.type, m.eventDay);
-          const orbit = 118 + (idx % 6) * 32;
-          const phase = (idx * 2.39996) % (Math.PI * 2);
+          const orbit = 168 + (idx % 6) * 32;
+          const phase = (idx * 2.39996 - 0.55) % (Math.PI * 2);
           const speed = Math.max(0.08, 0.19 - (idx % 6) * 0.018);
           return {
             id: idx,
             dbId: m.id,
+            rawLabel: String(m.label || '').trim(),
+            bigrams: memoryBigrams((m.label || '') + ' ' + (m.text || m.body || '')),
             title: String(m.label || m.text || '星辰记忆').slice(0, 28),
             cat,
             temporal: m.eventDay ? ('限时 · ' + m.eventDay) : (m.confirmed ? '长期记忆 · 已确认' : '候选记忆 · 待确认'),
@@ -4544,7 +4652,7 @@
             speed,
             phase,
             size: m.confirmed ? 13.5 : 11.5,
-            links: idx > 0 ? [idx - 1] : []
+            links: []
           };
         })
       : [{
@@ -4554,14 +4662,34 @@
           temporal: '星轨已就绪',
           quote: '「继续和「' + (p ? p.name : '伙伴') + '」聊天，确认后的长期记忆会化作星辰留在这里。」',
           weight: 80,
-          orbit: 146,
-          tilt: 0.55,
+          orbit: 176,
+          tilt: 0.56,
           rot: 0,
           speed: 0.14,
-          phase: 0.8,
+          phase: -0.45,
           size: 13,
           links: []
         }];
+    if (mems.length > 1) {
+      for (let i = 0; i < nextNodes.length; i++) {
+        const a = nextNodes[i];
+        const scored = [];
+        for (let j = 0; j < nextNodes.length; j++) {
+          if (i === j) continue;
+          const b = nextNodes[j];
+          let score = 0;
+          if (a.rawLabel && b.rawLabel && a.rawLabel === b.rawLabel) score += 10;
+          if (a.cat === b.cat) {
+            let overlap = 0;
+            a.bigrams.forEach(g => { if (b.bigrams.has(g)) overlap++; });
+            if (overlap >= 2) score += Math.min(8, overlap);
+          }
+          if (score > 0) scored.push({ idx: j, score });
+        }
+        scored.sort((x, y) => y.score - x.score);
+        a.links = scored.slice(0, 2).map(x => x.idx);
+      }
+    }
     NODES.splice(0, NODES.length, ...nextNodes);
     if (typeof closeUniverseDetail === 'function') closeUniverseDetail();
   }
@@ -4857,6 +4985,26 @@
     });
   });
 
+  // Persist individual capability switches to SQLite
+  document.querySelectorAll('[data-cap]').forEach(sw => {
+    sw.addEventListener('click', async () => {
+      const p = PARTNERS[activeIdx];
+      if (!p || !p.dbId) return;
+      const cap = sw.dataset.cap;
+      const nextBlocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
+      if (nextBlocked.has(cap)) nextBlocked.delete(cap);
+      else nextBlocked.add(cap);
+      const mode = p.permissionMode || permModeMap[p.permLevel] || 'ask';
+      try {
+        const res = await api('PUT', '/api/permissions/' + p.dbId, {
+          mode,
+          blocked: Array.from(nextBlocked)
+        });
+        syncFromState(res.state, p.dbId);
+      } catch (e) { showToast('能力开关保存失败：' + e.message); }
+    });
+  });
+
   // Header model switcher (cycles enabled models or opens settings)
   const headerModelEl = document.getElementById('headerModel');
   if (headerModelEl) {
@@ -4937,11 +5085,12 @@
   const esc = (s) => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-  async function api(method, path, body) {
+  async function api(method, path, body, opts = {}) {
     const res = await fetch(API + path, {
       method,
       headers: { 'X-Astralis-Token': TOKEN, 'Content-Type': 'application/json' },
-      body: body !== undefined ? JSON.stringify(body) : undefined
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: opts.signal
     });
     let json = {};
     try { json = await res.json(); } catch {}
@@ -4983,17 +5132,76 @@
     btn.addEventListener('click', () => setSidebarView(btn.dataset.view));
   });
 
+  let provTestAbort = null;
+  let stageLoadAbort = null;
+  let workshopLoadAbort = null;
+  let discoveredModelIds = [];
+  window.__clearParityUiState__ = () => {
+    [provTestAbort, stageLoadAbort, workshopLoadAbort].forEach(c => {
+      if (c) { try { c.abort(); } catch (_) {} }
+    });
+    provTestAbort = null;
+    stageLoadAbort = null;
+    workshopLoadAbort = null;
+    discoveredModelIds = [];
+    const dBox = document.getElementById('provDiscoveredBox');
+    if (dBox) dBox.style.display = 'none';
+    const dList = document.getElementById('provDiscoveredModels');
+    if (dList) dList.innerHTML = '';
+    const dCnt = document.getElementById('provDiscoveredCount');
+    if (dCnt) dCnt.textContent = '';
+    ['liveProviderList', 'rpAssetList', 'stagePaneHud', 'stagePaneVars', 'stagePaneInspect', 'bakPreviewBox'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = '';
+    });
+    if (typeof activeStageSessionId !== 'undefined') activeStageSessionId = null;
+  };
+
+  async function refreshRpStartSelectors() {
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
+    const fill = (id, label, items) => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = '';
+      const def = document.createElement('option');
+      def.value = '';
+      def.textContent = label;
+      sel.appendChild(def);
+      items.forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = String(a.id);
+        opt.textContent = a.name;
+        sel.appendChild(opt);
+      });
+      if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+    };
+    try {
+      const res = await api('GET', '/api/rp/assets');
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
+      const all = res.assets || [];
+      fill('rpStartWbSel', '世界书：不绑定', all.filter(x => x.kind === 'worldbook'));
+      fill('rpStartPresetSel', '预设：默认', all.filter(x => x.kind === 'preset'));
+      fill('rpStartPersonaSel', '人设：默认', all.filter(x => x.kind === 'persona'));
+    } catch (_) {}
+  }
+
   async function loadWorkshopAssets(kind) {
     currentRpKind = kind;
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
+    if (workshopLoadAbort) { try { workshopLoadAbort.abort(); } catch (_) {} }
+    workshopLoadAbort = new AbortController();
     document.querySelectorAll('#rpCatTabs .parity-chip').forEach(c => c.classList.toggle('active', c.dataset.rpKind === kind));
     const box = document.getElementById('rpAssetList');
     if (!box) return;
     box.innerHTML = '<div class="parity-card-sub">加载中…</div>';
     try {
-      const data = await api('GET', '/api/rp/assets?kind=' + encodeURIComponent(kind));
+      const data = await api('GET', '/api/rp/assets?kind=' + encodeURIComponent(kind), undefined, { signal: workshopLoadAbort.signal });
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       const items = data.assets || [];
       if (items.length === 0) {
         box.innerHTML = '<div class="parity-card"><div class="parity-card-sub">暂无该分类素材。支持导入 SillyTavern V1/V2/V3 角色卡（PNG / JSON）。</div></div>';
+        refreshRpStartSelectors();
         return;
       }
       box.innerHTML = '';
@@ -5015,33 +5223,6 @@
             <button class="parity-danger-btn rp-del-btn">删除</button>
           </div>
         `;
-  async function refreshRpStartSelectors() {
-    const fill = (id, label, items) => {
-      const sel = document.getElementById(id);
-      if (!sel) return;
-      const prev = sel.value;
-      sel.innerHTML = '';
-      const def = document.createElement('option');
-      def.value = '';
-      def.textContent = label;
-      sel.appendChild(def);
-      items.forEach(a => {
-        const opt = document.createElement('option');
-        opt.value = String(a.id);
-        opt.textContent = a.name;
-        sel.appendChild(opt);
-      });
-      if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
-    };
-    try {
-      const res = await api('GET', '/api/rp/assets');
-      const all = res.assets || [];
-      fill('rpStartWbSel', '世界书：不绑定', all.filter(x => x.kind === 'worldbook'));
-      fill('rpStartPresetSel', '预设：默认', all.filter(x => x.kind === 'preset'));
-      fill('rpStartPersonaSel', '人设：默认', all.filter(x => x.kind === 'persona'));
-    } catch (_) {}
-  }
-
         const startBtn = card.querySelector('.rp-start-btn');
         if (startBtn) {
           startBtn.addEventListener('click', async () => {
@@ -5080,6 +5261,8 @@
         box.appendChild(card);
       });
     } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       box.innerHTML = '<div class="parity-card-sub">' + esc(e.message) + '</div>';
     }
     refreshRpStartSelectors();
@@ -5173,15 +5356,22 @@
   };
 
   async function loadStage(sid) {
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
+    if (stageLoadAbort) { try { stageLoadAbort.abort(); } catch (_) {} }
+    stageLoadAbort = new AbortController();
     try {
-      const data = await api('GET', '/api/rp/stage/' + sid);
+      const data = await api('GET', '/api/rp/stage/' + sid, undefined, { signal: stageLoadAbort.signal });
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0) || sid !== activeStageSessionId) return;
       const b = data.binding;
       const hudBox = document.getElementById('stagePaneHud');
       let allAssets = [];
       try {
-        const assetRes = await api('GET', '/api/rp/assets');
+        const assetRes = await api('GET', '/api/rp/assets', undefined, { signal: stageLoadAbort.signal });
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0) || sid !== activeStageSessionId) return;
         allAssets = assetRes.assets || [];
-      } catch (_) {}
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
       const optHtml = (kind, selectedId, emptyLabel) => {
         const items = allAssets.filter(a => a.kind === kind);
         return `<option value="">${emptyLabel}</option>` + items.map(a =>
@@ -5323,6 +5513,8 @@
         `;
       }
     } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       document.getElementById('stagePaneHud').innerHTML = '<div class="parity-card-sub">' + esc(e.message) + '</div>';
     }
   }
@@ -5575,13 +5767,16 @@
 
   // ---------------- 4. Live Model Provider CRUD ----------------
   async function renderLiveProviders() {
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
     const box = document.getElementById('liveProviderList');
     if (!box) return;
     try {
       const st = await api('GET', '/api/state');
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       const provs = st.providers || [];
       if (provs.length === 0) {
         box.innerHTML = '<div class="parity-card-sub">暂未接入模型供应商，请在下方填写并保存。</div>';
+        refreshRpStartSelectors();
         return;
       }
       box.innerHTML = '';
@@ -5613,7 +5808,6 @@
     refreshRpStartSelectors();
   }
   document.getElementById('provRefreshBtn')?.addEventListener('click', renderLiveProviders);
-  let discoveredModelIds = [];
   function renderDiscoveredModels() {
     const box = document.getElementById('provDiscoveredBox');
     const list = document.getElementById('provDiscoveredModels');
@@ -5661,12 +5855,20 @@
     const base = document.getElementById('provBaseInput').value.trim();
     const apiKey = document.getElementById('provKeyInput').value.trim();
     if (!base) { showToast('请先填写接口地址'); return; }
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
+    if (provTestAbort) { try { provTestAbort.abort(); } catch (_) {} }
+    provTestAbort = new AbortController();
     try {
-      const res = await api('POST', '/api/providers/test', { base, apiKey });
+      const res = await api('POST', '/api/providers/test', { base, apiKey }, { signal: provTestAbort.signal });
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       discoveredModelIds = (res.models || []).map(m => String(m.id || '')).filter(Boolean);
       renderDiscoveredModels();
       showToast('✓ 连接成功，共发现 ' + discoveredModelIds.length + ' 个模型，请在下方勾选');
-    } catch (e) { showToast('连接失败：' + e.message); }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
+      showToast('连接失败：' + e.message);
+    }
   });
   document.getElementById('provSaveBtn')?.addEventListener('click', async () => {
     const name = document.getElementById('provNameInput').value.trim();

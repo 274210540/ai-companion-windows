@@ -569,4 +569,113 @@ class P { static int Main() { return 1; } }
     expect(svc.currentState().phase, UpdatePhase.idle);
     expect(svc.currentState().manifest, isNull);
   });
+
+  test('Round 3: restoreSnapshot re-snapshots writes made after detection & launchInstaller re-verifies SHA-256', () async {
+    // 1. Red #2: fresh lock-held backup captures post-detection WAL writes
+    final tmp = Directory.systemTemp.createTempSync('astralis_r3_restore_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final globalDir = Directory(p.join(tmp.path, 'global'))..createSync();
+    final profDir = Directory(p.join(tmp.path, 'profile'))..createSync();
+    final globalRoot = DataRoot(globalDir);
+    final profRoot = DataRoot(profDir, secretNamespace: 'profile_r3_');
+    profRoot.backupsDir.createSync(recursive: true);
+
+    final snapFile = File(p.join(profRoot.backupsDir.path, 'pre-update-0.11.0-v14-1.sqlite3'));
+    final oldDb = sqlite3.open(snapFile.path);
+    oldDb.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT);');
+    oldDb.execute("INSERT INTO messages(body) VALUES('old');");
+    oldDb.execute('PRAGMA user_version = 14;');
+    oldDb.close();
+
+    final liveDb = sqlite3.open(profRoot.dbFile.path);
+    liveDb.execute('PRAGMA journal_mode = WAL;');
+    liveDb.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT);');
+    liveDb.execute("INSERT INTO messages(body) VALUES('initial_v15');");
+    liveDb.execute('PRAGMA user_version = 15;');
+
+    final conflict = detectRollbackDbConflict(profRoot, currentAppMaxSchema: 14)!;
+    // Simulate newer app writing another message AFTER conflict detection
+    liveDb.execute("INSERT INTO messages(body) VALUES('after_detect_msg');");
+    liveDb.close();
+
+    await restoreSnapshotPreservingNewCopyImpl(
+      profRoot,
+      conflict,
+      lockRoot: globalRoot,
+    );
+    final freshSnaps = profRoot.backupsDir
+        .listSync()
+        .whereType<File>()
+        .where((f) => p.basename(f.path).startsWith('preserved-newer-v15-restore-'))
+        .toList();
+    expect(freshSnaps, hasLength(1));
+    final checkFresh = sqlite3.open(freshSnaps.single.path, mode: OpenMode.readOnly);
+    final bodies = checkFresh.select('SELECT body FROM messages').map((r) => r['body']).toList();
+    checkFresh.close();
+    expect(bodies, contains('after_detect_msg'));
+
+    // 2. Red #4: tampered downloaded package is rejected by launchInstallerAndExit pre-install check
+    final payloadBytes = utf8.encode('fake-zip-content-for-hash-check');
+    final payloadHash = crypto.sha256.convert(payloadBytes).toString();
+    final kp = await Ed25519().newKeyPair();
+    final pubB64 = base64Encode((await kp.extractPublicKey()).bytes);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final m = <String, Object?>{
+      'channel': 'stable',
+      'version': '0.12.0',
+      'build': 40,
+      'published_at': '2026-12-19T12:00:00Z',
+      'min_app_version': '0.10.0',
+      'schema_version': 14,
+      'package_url': 'http://127.0.0.1:${server.port}/pkg.zip',
+      'sha256': payloadHash,
+      'size_bytes': payloadBytes.length,
+      'notes_md': 'stable update',
+    };
+    final sig = await Ed25519().sign(utf8.encode(canonicalManifestPayload(m)), keyPair: kp);
+    m['signature_ed25519'] = base64Encode(sig.bytes);
+    server.listen((req) async {
+      if (req.uri.path == '/manifest.json') {
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode(m));
+      } else {
+        req.response.add(payloadBytes);
+      }
+      await req.response.close();
+    });
+
+    final storeDir = Directory(p.join(tmp.path, 'store'))..createSync();
+    final store = Store.open(storeDir);
+    addTearDown(store.close);
+    final updSvc = LocalUpdateService(
+      store: store,
+      manifestUrl: Uri.parse('http://127.0.0.1:${server.port}/manifest.json'),
+      publicKeyBase64: pubB64,
+    );
+    expect((await updSvc.checkForUpdates()).phase, UpdatePhase.available);
+    expect((await updSvc.downloadAndVerify()).phase, UpdatePhase.readyToInstall);
+
+    // Tamper with the downloaded file in temp dir
+    final updDir = Directory(p.join(Directory.systemTemp.path, 'astralis_updates'));
+    final downloaded = updDir
+        .listSync()
+        .whereType<File>()
+        .where((f) => p.basename(f.path).startsWith('astralis-0.12.0-e'))
+        .toList()
+      ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+    expect(downloaded, isNotEmpty);
+    final tampered = downloaded.first;
+    final originalBytes = tampered.readAsBytesSync();
+    addTearDown(() {
+      try {
+        if (tampered.existsSync()) tampered.deleteSync();
+      } catch (_) {}
+    });
+    tampered.writeAsBytesSync([...originalBytes.take(originalBytes.length - 1), 0x00]);
+    await expectLater(
+      () => updSvc.launchInstallerAndExit(),
+      throwsA(isA<StateError>()),
+    );
+  });
 }

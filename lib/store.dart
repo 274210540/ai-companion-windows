@@ -680,6 +680,17 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
       'UPDATE shared_memories SET source_message_id=NULL WHERE source_message_id IN (?,?)',
       ids,
     );
+    if (isRpSession(sessionId)) {
+      final tRow = _db
+          .select('SELECT turn_id FROM messages WHERE id=?', [reply])
+          .firstOrNull;
+      final turnId = (tRow?['turn_id'] as int?) ?? reply;
+      _reapplyRpTurnVariablesInTx(
+        sessionId: sessionId,
+        turnId: turnId,
+        rawReply: newAssistantBody,
+      );
+    }
     invalidateInsights(partnerId);
   });
 

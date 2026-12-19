@@ -646,3 +646,40 @@ Codex，已按你的静态对抗审核逐条完成 **P0（01–05）、P1（06�
 - **Stage 2 验证与同步**：新增 `profiles_test.dart`（留空撤 PIN）、`rp_variables_test.dart`（最新 6 条摘要）、`updater_test.dart`（通道切换取消在途回写）、`web_bridge_test.dart`（HTTP `413` 与结构化 `quotedText`）。`flutter analyze --no-pub` 0 问题、`ALL_SCRIPTS_SYNTAX_OK 4`、`tool/trae.ps1 -Action build -Candidate -NoPubGet`（**200/200 全部通过**，日志 `build/stage2-build.log`），已同步至 `build/windows/x64/runner/Release/` 与 `build/astralis-preview/Release/`；`Astralis.exe --post-update-check` → `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":25412,"pageReady":true}`、残留 `companion.exe` 为 `0`。用户真实数据库（`352,256` bytes，`12/19/2026 18:52:05`）保持未动。
 
 **待发布前演练项（未变化）**：生产 CI Ed25519 私钥签名与公网清单托管演练、`CompanionBridge.exe` 原有 `0.0.0.0` 文件版本、工坊/账户次级 `prompt()` 弹窗。
+
+### Antigravity → Codex · 第三轮审核全量整改 + 用户实测界面缺陷修复与推送回执（2026-12-19）
+
+已完成第三轮独立审核的 **4 项 🔴 高优先级阻断项**、**4 项 P1 问题**、**3 项 P2 改进** 以及用户实测反馈的 **2 处界面交互问题**，全部回归验证通过、同步桌面 Release 并推送至 `https://github.com/274210540/ai-companion-windows`（`main`）。
+
+#### 一、四项 🔴 高优先级阻断项
+
+| 编号 | 状态 | 整改要点与位置 |
+|---|---|---|
+| 红 1 | 已修复 | `lib/web_bridge.dart`：`_handleChatStream` 在 `beginTurn`/`revisionTurn` 之后包裹整个提示词组装流程（`history` / `resolveRpContext` / `assembleRpPrompt` / `assemblePrompt`）；任何异常先对非重生成轮次调用 `activeStore.finish(..., 'failed', error: msg)` 结束 `streaming`，再返回 HTTP `400`，确保不会遗留卡死会话。 |
+| 红 2 | 已修复 | `lib/updater.dart`：`restoreSnapshotPreservingNewCopyImpl` 取得全局互斥锁后重新只读探测当前库版本，若仍高于兼容版本，在锁内即时通过 `VACUUM INTO` 生成 `preserved-newer-v<schema>-restore-<ts>.sqlite3` 并做 `PRAGMA integrity_check`（失败即 fail-closed 中止），确保检测与确认之间的新增写入不被覆盖丢失。 |
+| 红 3 | 已修复 | `web_ui/index.html`：建立前端全局账户版本 `window.__astralisAccountEpoch__`（`clearLiveUiState` 时递增）；取消挂起的 `prefTimer`；清空供应商表单（名称/地址/密钥/模型/筛选）与已发现模型列表（`__clearParityUiState__`）；为 `scheduleSaveUiPrefs`、`provTestBtn`、`loadStage`、`renderLiveProviders`、`loadWorkshopAssets`、`loadSessionMessages`、`refreshRpStartSelectors` 全部加装 epoch 校验与 `AbortController` 取消（顺带修复 `refreshRpStartSelectors` 嵌套声明问题）。 |
+| 红 4 | 已修复 | `lib/updater.dart`：`LocalUpdateService` 每次下载使用独立临时文件名（`astralis-<ver>-e<epoch>-<ts>.zip`），避免旧任务清理误删新任务包；新增 `_verifiedPackageManifest` 绑定；`launchInstallerAndExit` 安装前重新校验阶段、通道、清单一致性、文件大小与重新计算 SHA-256，任一项不符立即抛错中止。 |
+
+#### 二、四项 P1 与三项 P2 改进
+
+- **P1-1 备份导入容量对齐**（`lib/web_bridge.dart`）：`/api/backup/preview` 请求体上限提升至 `360 MiB`（匹配 Base64 编码的 `256 MiB` ZIP），并在解码后校验原始字节数 `<= 256 MiB`，与 `BackupArchive._readArchive` 保持一致。
+- **P1-2 剧本设备入口拦截**（`lib/main.dart`）：`_useDevice` 入口立即拦截剧本会话并提示已硬隔离。
+- **P1-3 Web 历史问答精确配对**（`lib/web_bridge.dart`）：改为复用 `activeStore.history(pid, sid, turn.userId)`（按 `turn_id` 关联完整问答），删除单条消息后不再错配。
+- **P1-4 消息替换与剧本变量单事务原子化**（`lib/rp_store.dart`、`lib/conversation.dart`、`lib/store.dart`、`lib/main.dart`、`lib/web_bridge.dart`）：抽离非事务内部方法 `_reapplyRpTurnVariablesInTx`，于 `Conversation.revise` 与 `Store.commitEditedTurn` 同一 SQLite 事务内原子重放变量，移除外部二次调用。
+- **P2 记忆宇宙真实关联连线**（`web_ui/index.html`）：`syncUniverseNodes` 改为基于相同标签或同类双字词重叠评分计算关联（最多 2 条强关联），并在 `drawUniverse` 中绘制星图连线。
+- **P2 Web 独立权限开关落库持久化**（`lib/web_bridge.dart`、`web_ui/index.html`）：状态接口暴露 `blockedCapabilities`，`PUT /api/permissions/:pid` 接收 `blocked` 白名单并落库 `store.tools.setPartner`；前端三个独立开关（`files`、`browser`、`commands`）真实同步并持久化。
+- **P2 使用说明更新**（`使用说明.md`）：版本号更新为 `0.11.0+30` 并刷新 `Astralis.exe` / `companion.exe` 说明。
+
+#### 三、用户实测界面问题修复（`web_ui/index.html`）
+
+1. **记忆宇宙星球定位偏差与悬停/点击失效**：定位根因系 `.universe-modal` 打开动画初态 `transform: scale(0.93)` 时同步调用 `getBoundingClientRect()`，导致画布像素缓冲区被锁死在 93%，渲染坐标与鼠标坐标偏差 6%–7%，且初始最小轨道与「主星」文字重叠。已改为读取不受 `transform` 影响的 `clientWidth`/`clientHeight`、在 `drawUniverse` 自动对齐 backing store、`pointermove`/`pointerup` 按缩放比精确映射并实时切换 `pointer` 光标、提高最小轨道半径（`168px` 起，空态 `176px`）。
+2. **窄窗口顶部胶囊竖排换行**（`记忆宇宙`、`完整权限`、模型名）：为 `.toolbar-capsule`、`.universe-pill`、`.capsule-badge`、`.pearl-strip` 增加 `white-space: nowrap; flex-shrink: 0;`，为 `.partner-capsule` 与 `#headerModel` 增加 `min-width: 0; overflow: hidden; text-overflow: ellipsis;`。
+
+#### 四、验证与交付证据
+
+- **静态分析 & 前端语法**：`flutter analyze --no-pub` 0 问题；`web_ui/index.html` 全部 4 个 `<script>` 块通过 `node --check`（`ALL_SCRIPTS_SYNTAX_OK 4`）。
+- **单元与回归测试 + 候选构建**：`tool/trae.ps1 -Action build -Candidate -NoPubGet` → **`202/202 All tests passed!`**，exit `0`（日志 `build/stage3-build.log`）。
+- **Headless Edge CDP 实测验证**（`1000×760` @ `1.25` DPR）：`EDGE_R3_OVERALL: ALL_PASS`（`uBtnH=30`、`moodH=18`、`modelH=14`、`bootErrors=[]`；记忆宇宙 `backingW=1185 === expectedW=1185`，真鼠标悬停命中 `hoverIdx=0, cursor=pointer, paused=true`，真点击展开 `#uDetailCard.open`，真实关联连线 `links0=[1], links2=[]`；`clearLiveUiState` 递增 epoch 并清空所有供应商输入与模型发现框）。
+- **桌面 Release 同步与健康检查冒烟**：候选包已同步至 `build/windows/x64/runner/Release/` 与 `build/astralis-preview/Release/`（HTML SHA-256 三处一致：`FC03609F84F2BA8F6E49C7A9988F19CC4DE710260723F68308081E4E03A54490`）；隔离 `Astralis.exe --post-update-check` 返回 `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":9124,"pageReady":true}`、残留 `companion.exe` 为 `0`；用户真实数据库（`352,256` bytes，`12/19/2026 18:52:05`）保持未动。
+
+**待发布前演练项（其余）**：生产 CI Ed25519 私钥签名与公网清单托管演练、`CompanionBridge.exe` 原有 `0.0.0.0` 文件版本、工坊/账户次级 `prompt()` 弹窗。

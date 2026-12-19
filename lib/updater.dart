@@ -339,13 +339,58 @@ Future<void> restoreSnapshotPreservingNewCopyImpl(
       throw StateError('检测到另一个实例正在读写该数据目录，已拒绝覆盖恢复。');
     }
     final backupsBase = p.canonicalize(root.backupsDir.path);
-    final preserved = File(conflict.preservedNewDbCopyPath);
-    if (!p.isWithin(backupsBase, p.canonicalize(preserved.path)) ||
-        !_verifyDbIntegrity(
-          preserved,
-          expectedExactSchema: conflict.detectedDbSchema,
-        )) {
+    root.backupsDir.createSync(recursive: true);
+    if (conflict.preservedNewDbCopyPath.isNotEmpty) {
+      final preserved = File(conflict.preservedNewDbCopyPath);
+      if (!p.isWithin(backupsBase, p.canonicalize(preserved.path)) ||
+          !_verifyDbIntegrity(
+            preserved,
+            expectedExactSchema: conflict.detectedDbSchema,
+          )) {
+        throw StateError('未找到完整且通过校验的新库副本，已拒绝执行快照恢复。');
+      }
+    } else {
       throw StateError('未找到完整且通过校验的新库副本，已拒绝执行快照恢复。');
+    }
+    // Re-check live DB under the exclusive global lock and capture a fresh
+    // WAL-consistent snapshot so writes made between detection and user
+    // confirmation are never lost.
+    if (root.dbFile.existsSync()) {
+      final ts = DateTime.now().microsecondsSinceEpoch;
+      File? freshCopy;
+      int liveSchema = 0;
+      final roDb = sqlite3.open(root.dbFile.path, mode: OpenMode.readOnly);
+      try {
+        liveSchema =
+            roDb.select('PRAGMA user_version').single.values.single as int;
+        if (liveSchema > conflict.currentAppMaxSchema) {
+          freshCopy = File(
+            p.join(
+              root.backupsDir.path,
+              'preserved-newer-v$liveSchema-restore-$ts.sqlite3',
+            ),
+          );
+          try {
+            roDb.execute(
+              "VACUUM INTO '${freshCopy.path.replaceAll("'", "''")}'",
+            );
+          } catch (e) {
+            try {
+              if (freshCopy.existsSync()) freshCopy.deleteSync();
+            } catch (_) {}
+            throw StateError('恢复锁内重新生成新库保护副本失败：$e。已中止快照恢复以保护最新数据。');
+          }
+        }
+      } finally {
+        roDb.close();
+      }
+      if (freshCopy != null &&
+          !_verifyDbIntegrity(freshCopy, expectedExactSchema: liveSchema)) {
+        try {
+          if (freshCopy.existsSync()) freshCopy.deleteSync();
+        } catch (_) {}
+        throw StateError('恢复锁内重新生成的新库保护副本未通过完整性校验，已中止快照恢复以保护最新数据。');
+      }
     }
     final snap = File(conflict.preUpdateSnapshotPath);
     if (conflict.preUpdateSnapshotPath.isEmpty ||
@@ -423,6 +468,7 @@ class LocalUpdateService implements M4UpdateService {
   UpdateChannel _channel;
   UpdatePhase _phase = UpdatePhase.idle;
   VerifiedUpdateManifest? _manifest;
+  VerifiedUpdateManifest? _verifiedPackageManifest;
   String? _packageUrl;
   File? _verifiedPackage;
   double _progress = 0;
@@ -444,6 +490,7 @@ class LocalUpdateService implements M4UpdateService {
     _opEpoch++;
     _channel = channel;
     _manifest = null;
+    _verifiedPackageManifest = null;
     _packageUrl = null;
     _verifiedPackage = null;
     _progress = 0;
@@ -460,6 +507,7 @@ class LocalUpdateService implements M4UpdateService {
     if (url == null) {
       _phase = UpdatePhase.idle;
       _manifest = null;
+      _verifiedPackageManifest = null;
       _packageUrl = null;
       _verifiedPackage = null;
       _error = '尚未配置签名更新源（请在构建时注入 ASTRALIS_UPDATE_MANIFEST_URL 与 Ed25519 公钥）。';
@@ -525,6 +573,7 @@ class LocalUpdateService implements M4UpdateService {
       if (epoch != _opEpoch) return currentState();
       _phase = UpdatePhase.failed;
       _manifest = null;
+      _verifiedPackageManifest = null;
       _error = '$e';
       return currentState();
     } finally {
@@ -549,7 +598,13 @@ class LocalUpdateService implements M4UpdateService {
       final dir = Directory(
         p.join(Directory.systemTemp.path, 'astralis_updates'),
       );
-      final file = File(p.join(dir.path, 'astralis-${manifest.version}.zip'));
+      dir.createSync(recursive: true);
+      final file = File(
+        p.join(
+          dir.path,
+          'astralis-${manifest.version}-e$epoch-${DateTime.now().microsecondsSinceEpoch}.zip',
+        ),
+      );
       final downloaded = await downloadAndVerifyPackage(
         url: Uri.parse(pkgUrl),
         targetFile: file,
@@ -565,7 +620,16 @@ class LocalUpdateService implements M4UpdateService {
         } catch (_) {}
         return currentState();
       }
+      final prevPkg = _verifiedPackage;
+      if (prevPkg != null &&
+          prevPkg.path != downloaded.path &&
+          prevPkg.existsSync()) {
+        try {
+          prevPkg.deleteSync();
+        } catch (_) {}
+      }
       _verifiedPackage = downloaded;
+      _verifiedPackageManifest = manifest;
       _progress = 1;
       _phase = UpdatePhase.readyToInstall;
       return currentState();
@@ -580,9 +644,35 @@ class LocalUpdateService implements M4UpdateService {
   @override
   Future<void> launchInstallerAndExit() async {
     final pkg = _verifiedPackage;
+    final manifest = _manifest;
+    final pkgManifest = _verifiedPackageManifest;
     final s = store;
-    if (pkg == null || !pkg.existsSync() || s == null) {
+    if (_phase != UpdatePhase.readyToInstall ||
+        pkg == null ||
+        !pkg.existsSync() ||
+        manifest == null ||
+        pkgManifest == null ||
+        !manifest.signatureVerified ||
+        s == null) {
       throw StateError('尚未准备好已校验的安装包。');
+    }
+    if ((_channel == UpdateChannel.stable &&
+            manifest.channel != UpdateChannel.stable) ||
+        pkgManifest.version != manifest.version ||
+        pkgManifest.buildNumber != manifest.buildNumber ||
+        pkgManifest.sha256 != manifest.sha256 ||
+        pkgManifest.sizeBytes != manifest.sizeBytes) {
+      throw StateError('安装包与当前更新清单不一致，请重新检查并下载更新。');
+    }
+    final actualSize = pkg.lengthSync();
+    if (actualSize != manifest.sizeBytes) {
+      throw StateError('安装包安装前完整性复核失败：文件大小不一致，已中止安装。');
+    }
+    final actualDigest = (await crypto.sha256.bind(pkg.openRead()).first)
+        .toString()
+        .toLowerCase();
+    if (actualDigest != manifest.sha256.toLowerCase()) {
+      throw StateError('安装包安装前完整性复核失败：SHA-256 不一致，已中止安装。');
     }
     final appDir = File(Platform.resolvedExecutable).parent;
     final appCanon = p.canonicalize(appDir.path);

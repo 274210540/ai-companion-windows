@@ -1086,6 +1086,10 @@ class _DesktopState extends State<_Desktop> {
       _notice('请等本轮回复完成。');
       return;
     }
+    if (_store.isRpSession(session)) {
+      _notice('剧本会话已硬隔离电脑与设备工具。');
+      return;
+    }
     final runtime = _store.tools;
     if (!runtime.enabledFor(partner, capability)) {
       _notice('请在系统和伙伴权限中开启${capability.title}。');
@@ -1795,21 +1799,6 @@ class _DesktopState extends State<_Desktop> {
               body: body,
               model: live.modelId,
             );
-          }
-          if (_store.isRpSession(live.turn.sessionId)) {
-            try {
-              final turnRow = _store
-                  .messages(live.partnerId, live.turn.sessionId, limit: 10)
-                  .where((m) => m['id'] == live.turn.assistantId)
-                  .firstOrNull;
-              final turnId =
-                  (turnRow?['turn_id'] as int?) ?? live.turn.assistantId;
-              _store.reapplyRpTurnVariables(
-                sessionId: live.turn.sessionId,
-                turnId: turnId,
-                rawReply: body,
-              );
-            } catch (_) {}
           }
           final sent = _sentMemories.putIfAbsent(live.turn.sessionId, () => {});
           sent[live.turn.assistantId] = live.revisedMemories ?? {};

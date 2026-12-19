@@ -292,6 +292,52 @@ void main() {
       expect(sys, isNot(contains('SUM_MARKER_2')));
       expect(sys, contains('SUM_MARKER_3'));
       expect(sys, contains('SUM_MARKER_8'));
+
+      // P1-4: store.revise() on an RP session atomically updates body AND variable state in one tx
+      final prov = store.saveProvider(
+        name: 'RPTest',
+        kind: 'openai_compatible',
+        base: 'https://example.com/v1',
+        reference: 'ref_rpt',
+        enabled: true,
+        models: [
+          CatalogModel(
+            'm',
+            name: 'm',
+            enabled: true,
+            source: 'manual',
+            fetchedAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ],
+        checkedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      final modelId = store.catalog(prov).first['id'] as int;
+      final sid2 = store.startRpSession(characterId: charId, partnerId: pid);
+      final tr = store.beginTurn(pid, sid2, '送礼物');
+      store.finish(
+        pid,
+        tr,
+        '谢谢你！<state_patch>[{"op":"inc","key":"affection","value":10}]</state_patch>',
+        'complete',
+        ordinaryModel: modelId,
+      );
+      final tRow = store.messages(pid, sid2).last;
+      final turnId = (tRow['turn_id'] as int?) ?? tr.assistantId;
+      store.applyRpTurnVariables(
+        sessionId: sid2,
+        turnId: turnId,
+        rawReply: '谢谢你！<state_patch>[{"op":"inc","key":"affection","value":10}]</state_patch>',
+      );
+      expect(store.rpVarState(sid2)['affection'], 60);
+      store.revise(
+        pid,
+        tr,
+        body: '太开心了！<state_patch>[{"op":"inc","key":"affection","value":3}]</state_patch>',
+        model: modelId,
+      );
+      expect(store.messages(pid, sid2).last['body'], '太开心了！');
+      // Atomically replayed against turn-0 baseline (50) + 3 = 53, NOT 70 or 63!
+      expect(store.rpVarState(sid2)['affection'], 53);
     } finally {
       store.close();
     }

@@ -919,10 +919,9 @@ extension RpStoreExtension on Store {
     return result;
   }
 
-  /// Atomically replays turn [turnId]'s variable patch against the snapshot
-  /// strictly prior to [turnId] (or schema defaults if none) in one transaction
-  /// so regenerate/edit never double-applies deltas or leaves half-reset state.
-  RpPatchResult reapplyRpTurnVariables({
+  /// Non-transactional helper for replaying turn [turnId]'s variable patch
+  /// inside an existing SQLite transaction (e.g. `revise` / `commitEditedTurn`).
+  RpPatchResult _reapplyRpTurnVariablesInTx({
     required int sessionId,
     required int turnId,
     required String rawReply,
@@ -935,28 +934,43 @@ extension RpStoreExtension on Store {
     if (schema.isEmpty) {
       return (nextState: rpVarState(sessionId), diff: {}, rejected: const []);
     }
+    final prevRow = _db
+        .select(
+          '''SELECT state_json FROM rp_var_snapshots
+             WHERE session_id = ? AND turn_id < ?
+             ORDER BY turn_id DESC, id DESC LIMIT 1''',
+          [sessionId, turnId],
+        )
+        .firstOrNull;
+    final baseline = prevRow != null
+        ? Map<String, Object?>.from(
+            jsonDecode(prevRow['state_json'] as String) as Map,
+          )
+        : <String, Object?>{
+            for (final def in schema) def.name: def.defaultValue,
+          };
+    return _applyRpTurnVariablesBody(
+      sessionId: sessionId,
+      turnId: turnId,
+      schema: schema,
+      current: baseline,
+      rawReply: rawReply,
+    );
+  }
+
+  /// Atomically replays turn [turnId]'s variable patch against the snapshot
+  /// strictly prior to [turnId] (or schema defaults if none) in one transaction
+  /// so regenerate/edit never double-applies deltas or leaves half-reset state.
+  RpPatchResult reapplyRpTurnVariables({
+    required int sessionId,
+    required int turnId,
+    required String rawReply,
+  }) {
     late final RpPatchResult result;
     _transaction(() {
-      final prevRow = _db
-          .select(
-            '''SELECT state_json FROM rp_var_snapshots
-               WHERE session_id = ? AND turn_id < ?
-               ORDER BY turn_id DESC, id DESC LIMIT 1''',
-            [sessionId, turnId],
-          )
-          .firstOrNull;
-      final baseline = prevRow != null
-          ? Map<String, Object?>.from(
-              jsonDecode(prevRow['state_json'] as String) as Map,
-            )
-          : <String, Object?>{
-              for (final def in schema) def.name: def.defaultValue,
-            };
-      result = _applyRpTurnVariablesBody(
+      result = _reapplyRpTurnVariablesInTx(
         sessionId: sessionId,
         turnId: turnId,
-        schema: schema,
-        current: baseline,
         rawReply: rawReply,
       );
     });

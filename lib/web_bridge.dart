@@ -617,7 +617,7 @@ class AstralisWebBridge {
           await _sendJson(req, {'error': 'backup_unavailable'}, status: 400);
           return;
         }
-        final bound = await _readBoundJson(req, maxBytes: 128 * 1024 * 1024);
+        final bound = await _readBoundJson(req, maxBytes: 360 * 1024 * 1024);
         if (bound == null) return;
         final binding = bound.binding;
         final body = bound.body;
@@ -628,6 +628,14 @@ class AstralisWebBridge {
         }
         final b64 = rawB64.contains(',') ? rawB64.split(',').last : rawB64;
         final bytes = base64Decode(b64);
+        if (bytes.length > 256 * 1024 * 1024) {
+          await _sendJson(
+            req,
+            {'error': '备份文件超过 256 MB 上限。'},
+            status: HttpStatus.requestEntityTooLarge,
+          );
+          return;
+        }
         final exportsDir = binding.store.dataRoot.exportsDir;
         exportsDir.createSync(recursive: true);
         final previewId =
@@ -1121,7 +1129,14 @@ class AstralisWebBridge {
           (m) => m.name == modeName,
           orElse: () => PermissionMode.ask,
         );
-        s.tools.setPartner(pid, mode, s.tools.blocked(pid));
+        final allowedCapNames = {for (final c in Capability.values) c.name};
+        final blockedSet = body['blocked'] is List
+            ? (body['blocked'] as List)
+                .whereType<String>()
+                .where(allowedCapNames.contains)
+                .toSet()
+            : s.tools.blocked(pid);
+        s.tools.setPartner(pid, mode, blockedSet);
         await _sendJson(req, {'ok': true, 'state': _buildState()});
         return;
       }
@@ -1933,66 +1948,74 @@ class AstralisWebBridge {
     final turn = regenerate
         ? activeStore.revisionTurn(pid, sid, assistantMsgId!)
         : activeStore.beginTurn(pid, sid, input);
-    final turnInput = regenerate
-        ? activeStore.userText(pid, sid, turn.userId)
-        : input;
-    final historyRows = activeStore
-        .messages(pid, sid, limit: 30)
-        .where((m) => m['id'] != turn.userId && m['id'] != turn.assistantId)
-        .toList();
-    final historyPairs = <({String user, String assistant})>[];
-    String? pendingUser;
-    for (final m in historyRows) {
-      if (m['role'] == 'user') {
-        pendingUser = m['body'] as String;
-      } else if (m['role'] == 'assistant' && pendingUser != null) {
-        historyPairs.add((user: pendingUser, assistant: m['body'] as String));
-        pendingUser = null;
-      }
-    }
-    final isRp = activeStore.isRpSession(sid);
-    final window = (model['window'] as int? ?? 8192).clamp(2048, 128000);
-    List<PromptMessage> messages;
+    late final bool isRp;
+    late final List<PromptMessage> messages;
     Map<String, Object?>? safeParams;
-    if (isRp) {
-      final ctx = activeStore.resolveRpContext(sid);
-      final b = activeStore.rpBinding(sid);
-      final schema = activeStore.rpVarSchemas(b?['character_id'] as int?);
-      final shared = ctx.allowSharedMemory
-          ? activeStore.sharedMemoriesForPartner(pid)
-          : const <Record>[];
-      final rpBuilt = assembleRpPrompt(
-        character: ctx.character,
-        worldbookEntries: ctx.entries,
-        scanDepth: (ctx.worldbook?['scan_depth'] as int?) ?? 6,
-        worldbookBudget: (ctx.worldbook?['token_budget'] as int?) ?? 1500,
-        preset: ctx.preset,
-        personaRow: ctx.persona,
-        input: safeQuote == null
-            ? turnInput
-            : '引用资料（JSON）\n${jsonEncode({'body': safeQuote})}\n本轮输入\n$turnInput',
-        history: historyPairs,
-        window: window,
-        varSchema: schema,
-        varState: activeStore.rpVarState(sid),
-        sharedMemories: shared,
-        storySummaries: activeStore.rpStorySummaries(sid),
-        allowSharedMemory: ctx.allowSharedMemory,
-      );
-      _rpInspectCache[sid] = rpBuilt.inspect;
-      messages = rpBuilt.messages;
-      safeParams = rpBuilt.safeParams;
-    } else {
-      final assembled = assemblePrompt(
-        profile: persona(partner),
-        input: turnInput,
-        history: historyPairs,
-        memories: activeStore.recallMemories(pid),
-        window: window,
-        quote: safeQuote == null ? null : jsonEncode({'body': safeQuote}),
-        now: DateTime.now(),
-      );
-      messages = assembled.messages;
+    try {
+      final turnInput = regenerate
+          ? activeStore.userText(pid, sid, turn.userId)
+          : input;
+      final historyPairs = activeStore.history(pid, sid, turn.userId);
+      isRp = activeStore.isRpSession(sid);
+      final window = (model['window'] as int? ?? 8192).clamp(2048, 128000);
+      if (isRp) {
+        final ctx = activeStore.resolveRpContext(sid);
+        final b = activeStore.rpBinding(sid);
+        final schema = activeStore.rpVarSchemas(b?['character_id'] as int?);
+        final shared = ctx.allowSharedMemory
+            ? activeStore.sharedMemoriesForPartner(pid)
+            : const <Record>[];
+        final rpBuilt = assembleRpPrompt(
+          character: ctx.character,
+          worldbookEntries: ctx.entries,
+          scanDepth: (ctx.worldbook?['scan_depth'] as int?) ?? 6,
+          worldbookBudget: (ctx.worldbook?['token_budget'] as int?) ?? 1500,
+          preset: ctx.preset,
+          personaRow: ctx.persona,
+          input: safeQuote == null
+              ? turnInput
+              : '引用资料（JSON）\n${jsonEncode({'body': safeQuote})}\n本轮输入\n$turnInput',
+          history: historyPairs,
+          window: window,
+          varSchema: schema,
+          varState: activeStore.rpVarState(sid),
+          sharedMemories: shared,
+          storySummaries: activeStore.rpStorySummaries(sid),
+          allowSharedMemory: ctx.allowSharedMemory,
+        );
+        _rpInspectCache[sid] = rpBuilt.inspect;
+        messages = rpBuilt.messages;
+        safeParams = rpBuilt.safeParams;
+      } else {
+        final assembled = assemblePrompt(
+          profile: persona(partner),
+          input: turnInput,
+          history: historyPairs,
+          memories: activeStore.recallMemories(pid),
+          window: window,
+          quote: safeQuote == null ? null : jsonEncode({'body': safeQuote}),
+          now: DateTime.now(),
+        );
+        messages = assembled.messages;
+      }
+    } catch (e) {
+      final msg = e is ChatProblem
+          ? e.message
+          : (e is StateError ? e.message : e.toString());
+      if (!regenerate) {
+        try {
+          activeStore.finish(
+            pid,
+            turn,
+            '',
+            'failed',
+            error: msg,
+            ordinaryModel: modelId,
+          );
+        } catch (_) {}
+      }
+      await _sendJson(req, {'error': msg}, status: HttpStatus.badRequest);
+      return;
     }
 
     final res = req.response;
@@ -2067,18 +2090,6 @@ class AstralisWebBridge {
                 body: rawText,
                 model: modelId,
               );
-              if (isRp) {
-                final turnRow = activeStore
-                    .messages(pid, sid, limit: 10)
-                    .where((m) => m['id'] == turn.assistantId)
-                    .firstOrNull;
-                final turnId = (turnRow?['turn_id'] as int?) ?? turn.assistantId;
-                activeStore.reapplyRpTurnVariables(
-                  sessionId: sid,
-                  turnId: turnId,
-                  rawReply: rawText,
-                );
-              }
             }
           } else {
             activeStore.finish(
@@ -2273,6 +2284,7 @@ class AstralisWebBridge {
             : "${modelRow['name']} · ${modelRow['model']}",
         'permissionMode': mode.name,
         'permissionTitle': mode.title,
+        'blockedCapabilities': store.tools.blocked(pid).toList(),
         'memoryIsolated': row['memory_isolated'] == 1,
         'recentText': row['recent_text'] ?? '暂无对话',
         'sessions': [

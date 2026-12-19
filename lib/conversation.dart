@@ -427,5 +427,16 @@ extension Conversation on Store {
       'UPDATE messages SET body=?,selected_version=?,reply_model=? WHERE id=?',
       [row['body'], selected, row['model_id'], id],
     );
+    if (isRpSession(turn.sessionId)) {
+      final tRow = _db
+          .select('SELECT turn_id FROM messages WHERE id=?', [id])
+          .firstOrNull;
+      final turnId = (tRow?['turn_id'] as int?) ?? id;
+      _reapplyRpTurnVariablesInTx(
+        sessionId: turn.sessionId,
+        turnId: turnId,
+        rawReply: row['body'] as String,
+      );
+    }
   });
 }
