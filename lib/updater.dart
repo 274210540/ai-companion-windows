@@ -380,12 +380,15 @@ Future<void> restoreSnapshotPreservingNewCopyImpl(
             } catch (_) {}
             throw StateError('恢复锁内重新生成新库保护副本失败：$e。已中止快照恢复以保护最新数据。');
           }
+        } else {
+          throw StateError(
+            '当前数据库版本（v$liveSchema）已兼容当前程序（<= v${conflict.currentAppMaxSchema}），已阻止快照覆盖，请重启程序重新核对。',
+          );
         }
       } finally {
         roDb.close();
       }
-      if (freshCopy != null &&
-          !_verifyDbIntegrity(freshCopy, expectedExactSchema: liveSchema)) {
+      if (!_verifyDbIntegrity(freshCopy, expectedExactSchema: liveSchema)) {
         try {
           if (freshCopy.existsSync()) freshCopy.deleteSync();
         } catch (_) {}
@@ -465,6 +468,7 @@ class LocalUpdateService implements M4UpdateService {
   final String? ownerId;
 
   int _opEpoch = 0;
+  bool _installing = false;
   UpdateChannel _channel;
   UpdatePhase _phase = UpdatePhase.idle;
   VerifiedUpdateManifest? _manifest;
@@ -487,6 +491,9 @@ class LocalUpdateService implements M4UpdateService {
 
   @override
   Future<UpdateUiState> setChannel(UpdateChannel channel) async {
+    if (_installing) {
+      throw StateError('正在准备安装更新，请勿切换通道。');
+    }
     _opEpoch++;
     _channel = channel;
     _manifest = null;
@@ -502,6 +509,9 @@ class LocalUpdateService implements M4UpdateService {
 
   @override
   Future<UpdateUiState> checkForUpdates() async {
+    if (_installing) {
+      throw StateError('正在准备安装更新，请勿重新检查版本。');
+    }
     final epoch = ++_opEpoch;
     final url = manifestUrl;
     if (url == null) {
@@ -583,6 +593,9 @@ class LocalUpdateService implements M4UpdateService {
 
   @override
   Future<UpdateUiState> downloadAndVerify() async {
+    if (_installing) {
+      throw StateError('正在准备安装更新，请勿重复下载。');
+    }
     final epoch = ++_opEpoch;
     final manifest = _manifest;
     final pkgUrl = _packageUrl;
@@ -643,10 +656,15 @@ class LocalUpdateService implements M4UpdateService {
 
   @override
   Future<void> launchInstallerAndExit() async {
+    if (_installing) {
+      throw StateError('更新安装器已在启动中，请勿重复操作。');
+    }
     final pkg = _verifiedPackage;
     final manifest = _manifest;
     final pkgManifest = _verifiedPackageManifest;
     final s = store;
+    final epoch = _opEpoch;
+    final expectedChannel = _channel;
     if (_phase != UpdatePhase.readyToInstall ||
         pkg == null ||
         !pkg.existsSync() ||
@@ -656,7 +674,7 @@ class LocalUpdateService implements M4UpdateService {
         s == null) {
       throw StateError('尚未准备好已校验的安装包。');
     }
-    if ((_channel == UpdateChannel.stable &&
+    if ((expectedChannel == UpdateChannel.stable &&
             manifest.channel != UpdateChannel.stable) ||
         pkgManifest.version != manifest.version ||
         pkgManifest.buildNumber != manifest.buildNumber ||
@@ -664,80 +682,96 @@ class LocalUpdateService implements M4UpdateService {
         pkgManifest.sizeBytes != manifest.sizeBytes) {
       throw StateError('安装包与当前更新清单不一致，请重新检查并下载更新。');
     }
-    final actualSize = pkg.lengthSync();
-    if (actualSize != manifest.sizeBytes) {
-      throw StateError('安装包安装前完整性复核失败：文件大小不一致，已中止安装。');
-    }
-    final actualDigest = (await crypto.sha256.bind(pkg.openRead()).first)
-        .toString()
-        .toLowerCase();
-    if (actualDigest != manifest.sha256.toLowerCase()) {
-      throw StateError('安装包安装前完整性复核失败：SHA-256 不一致，已中止安装。');
-    }
-    final appDir = File(Platform.resolvedExecutable).parent;
-    final appCanon = p.canonicalize(appDir.path);
-    final dataCanon = p.canonicalize(s.dataRoot.rootDir.path);
-    final portableDir = DataRoot.portableDirectory(
-      File(Platform.resolvedExecutable),
-    );
-    final sameLevelPortable =
-        File(p.join(appDir.path, 'portable.flag')).existsSync() ||
-        Directory(p.join(appDir.path, 'userdata')).existsSync() ||
-        p.equals(dataCanon, appCanon) ||
-        p.isWithin(appCanon, dataCanon) ||
-        (portableDir != null &&
-            p.isWithin(appCanon, p.canonicalize(portableDir.path)));
-    if (sameLevelPortable) {
-      throw StateError(
-        '检测到便携用户数据位于程序目录内部，已阻止整目录替换。请将 portable.flag 与 userdata/ 放在程序目录上一级或使用独立安装目录后再更新。',
+    _installing = true;
+    try {
+      final actualSize = pkg.lengthSync();
+      if (actualSize != manifest.sizeBytes) {
+        throw StateError('安装包安装前完整性复核失败：文件大小不一致，已中止安装。');
+      }
+      final actualDigest = (await crypto.sha256.bind(pkg.openRead()).first)
+          .toString()
+          .toLowerCase();
+      if (actualDigest != manifest.sha256.toLowerCase()) {
+        throw StateError('安装包安装前完整性复核失败：SHA-256 不一致，已中止安装。');
+      }
+      if (epoch != _opEpoch ||
+          _channel != expectedChannel ||
+          _phase != UpdatePhase.readyToInstall ||
+          !identical(_manifest, manifest) ||
+          !identical(_verifiedPackage, pkg)) {
+        throw StateError('校验期间更新状态已发生变化，已中止安装，请重新核对。');
+      }
+      final appDir = File(Platform.resolvedExecutable).parent;
+      final appCanon = p.canonicalize(appDir.path);
+      final dataCanon = p.canonicalize(s.dataRoot.rootDir.path);
+      final portableDir = DataRoot.portableDirectory(
+        File(Platform.resolvedExecutable),
       );
-    }
-    final updaterExe = File(p.join(appDir.path, 'updater.exe'));
-    if (!updaterExe.existsSync()) {
-      throw StateError('未找到独立安装器 updater.exe。');
-    }
-    // Create a consistent VACUUM INTO pre-update DB snapshot before handoff.
-    s.dataRoot.backupsDir.createSync(recursive: true);
-    final ts = DateTime.now().microsecondsSinceEpoch;
-    final snap = File(
-      p.join(
-        s.dataRoot.backupsDir.path,
-        'pre-update-$currentVersion-v${Store.schemaVersion}-$ts.sqlite3',
-      ),
-    );
-    s.snapshot(snap);
+      final sameLevelPortable =
+          File(p.join(appDir.path, 'portable.flag')).existsSync() ||
+          Directory(p.join(appDir.path, 'userdata')).existsSync() ||
+          p.equals(dataCanon, appCanon) ||
+          p.isWithin(appCanon, dataCanon) ||
+          (portableDir != null &&
+              p.isWithin(appCanon, p.canonicalize(portableDir.path)));
+      if (sameLevelPortable) {
+        throw StateError(
+          '检测到便携用户数据位于程序目录内部，已阻止整目录替换。请将 portable.flag 与 userdata/ 放在程序目录上一级或使用独立安装目录后再更新。',
+        );
+      }
+      final updaterExe = File(p.join(appDir.path, 'updater.exe'));
+      if (!updaterExe.existsSync()) {
+        throw StateError('未找到独立安装器 updater.exe。');
+      }
+      // Create a consistent VACUUM INTO pre-update DB snapshot before handoff.
+      s.dataRoot.backupsDir.createSync(recursive: true);
+      final ts = DateTime.now().microsecondsSinceEpoch;
+      final snap = File(
+        p.join(
+          s.dataRoot.backupsDir.path,
+          'pre-update-$currentVersion-v${Store.schemaVersion}-$ts.sqlite3',
+        ),
+      );
+      s.snapshot(snap);
 
-    final backupDir = Directory(p.join(appDir.parent.path, 'app_prev'));
-    final logFile = File(p.join(s.dataRoot.backupsDir.path, 'update.log'));
-    // Copy updater.exe to temp so running updater does not lock appDir against
-    // atomic Directory.Move on Windows.
-    final tempUpdater = File(
-      p.join(Directory.systemTemp.path, 'astralis_updater_$ts.exe'),
-    );
-    updaterExe.copySync(tempUpdater.path);
-    final pidList = [pid, if (shellPid != null && shellPid! > 0) shellPid!].join(',');
-    final launchArgs = <String>[
-      '--pids',
-      pidList,
-      '--app-dir',
-      appDir.path,
-      '--pkg',
-      pkg.path,
-      '--backup-dir',
-      backupDir.path,
-      '--launch-exe',
-      launchExe,
-      '--log',
-      logFile.path,
-      if (ownerId != null && ownerId!.isNotEmpty) ...['--owner-id', ownerId!],
-    ];
-    await Process.start(
-      tempUpdater.path,
-      launchArgs,
-      mode: ProcessStartMode.detached,
-      workingDirectory: Directory.systemTemp.path,
-    );
-    onExitRequested?.call();
+      final backupDir = Directory(p.join(appDir.parent.path, 'app_prev'));
+      final logFile = File(p.join(s.dataRoot.backupsDir.path, 'update.log'));
+      // Copy updater.exe to temp so running updater does not lock appDir against
+      // atomic Directory.Move on Windows.
+      final tempUpdater = File(
+        p.join(Directory.systemTemp.path, 'astralis_updater_$ts.exe'),
+      );
+      updaterExe.copySync(tempUpdater.path);
+      final pidList = [
+        pid,
+        if (shellPid != null && shellPid! > 0) shellPid!,
+      ].join(',');
+      final launchArgs = <String>[
+        '--pids',
+        pidList,
+        '--app-dir',
+        appDir.path,
+        '--pkg',
+        pkg.path,
+        '--backup-dir',
+        backupDir.path,
+        '--launch-exe',
+        launchExe,
+        '--log',
+        logFile.path,
+        if (ownerId != null && ownerId!.isNotEmpty) ...['--owner-id', ownerId!],
+      ];
+      await Process.start(
+        tempUpdater.path,
+        launchArgs,
+        mode: ProcessStartMode.detached,
+        workingDirectory: Directory.systemTemp.path,
+      );
+      onExitRequested?.call();
+    } catch (_) {
+      _installing = false;
+      rethrow;
+    }
   }
 
   @override

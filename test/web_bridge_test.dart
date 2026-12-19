@@ -1002,6 +1002,80 @@ void main() {
       final pJson = ((permRes.body['state'] as Map)['partners'] as List).single as Map;
       expect(pJson['blockedCapabilities'], containsAll(['commands', 'browser']));
       expect(store.tools.blocked(pid), containsAll(['commands', 'browser']));
+
+      // 4. Round 4 Red #2: explicit chatOnly blocks ALL capabilities & sets title '仅聊天';
+      //    leaving chatOnly re-enables capabilities for the chosen mode.
+      final chatOnlyRes = await req(
+        'PUT',
+        '/api/permissions/$pid',
+        json: {'mode': 'ask', 'chatOnly': true},
+      );
+      expect(chatOnlyRes.status, 200);
+      final coJson = ((chatOnlyRes.body['state'] as Map)['partners'] as List).single as Map;
+      expect(coJson['chatOnly'], isTrue);
+      expect(coJson['permissionTitle'], '仅聊天');
+      expect(
+        store.tools.blocked(pid),
+        containsAll(Capability.values.map((c) => c.name)),
+      );
+
+      final reviewRes = await req(
+        'PUT',
+        '/api/permissions/$pid',
+        json: {'mode': 'review', 'chatOnly': false},
+      );
+      expect(reviewRes.status, 200);
+      final rvJson = ((reviewRes.body['state'] as Map)['partners'] as List).single as Map;
+      expect(rvJson['chatOnly'], isFalse);
+      expect(rvJson['permissionMode'], 'review');
+      expect(rvJson['permissionTitle'], '自动审查');
+      expect(store.tools.blocked(pid), isEmpty);
+
+      // 5. Round 4 Red #4: ordinary chat completion runs shared learn() hook, while RP does NOT
+      final ordSid = store.newSession(pid);
+      final ordReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      ordReq.headers.set('X-Astralis-Token', token);
+      ordReq.headers.contentType = ContentType.json;
+      ordReq.write(jsonEncode({
+        'partnerId': pid,
+        'sessionId': ordSid,
+        'input': '我叫林风，喜欢在雨夜喝热拿铁，明天提醒我交周报。',
+      }));
+      final ordRes = await ordReq.close();
+      await ordRes.drain<void>();
+      expect(ordRes.statusCode, 200);
+      expect(store.memories(pid, confirmed: false), isNotEmpty);
+
+      final memCountBeforeRp = store.memories(pid, confirmed: false).length;
+      final rpImp = await req(
+        'POST',
+        '/api/rp/import',
+        json: {
+          'fileName': 'r4.json',
+          'dataBase64': base64Encode(utf8.encode(jsonEncode({
+            'spec': 'chara_card_v2',
+            'data': {'name': '隔离测试'},
+          }))),
+        },
+      );
+      final rpCharId = (rpImp.body['asset'] as Map)['id'] as int;
+      final rpSid = store.startRpSession(characterId: rpCharId, partnerId: pid);
+      final rpReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      rpReq.headers.set('X-Astralis-Token', token);
+      rpReq.headers.contentType = ContentType.json;
+      rpReq.write(jsonEncode({
+        'partnerId': pid,
+        'sessionId': rpSid,
+        'input': '我叫魔王，喜欢喝火山岩浆，明天提醒我征服星海。',
+      }));
+      final rpRes = await rpReq.close();
+      await rpRes.drain<void>();
+      expect(rpRes.statusCode, 200);
+      expect(store.memories(pid, confirmed: false).length, memCountBeforeRp);
     },
   );
 }

@@ -19,6 +19,7 @@ import 'rp_card_codec.dart';
 import 'rp_variables.dart';
 import 'store.dart';
 import 'theme_palette.dart';
+import 'turn_completion.dart';
 import 'updater.dart';
 
 /// Secure loopback HTTP + SSE bridge allowing the native WebView2 shell
@@ -1125,18 +1126,31 @@ class AstralisWebBridge {
         final pid = int.parse(parts[2]);
         final body = bound.body;
         final modeName = body['mode'] as String? ?? 'ask';
-        final mode = PermissionMode.values.firstWhere(
-          (m) => m.name == modeName,
-          orElse: () => PermissionMode.ask,
-        );
-        final allowedCapNames = {for (final c in Capability.values) c.name};
-        final blockedSet = body['blocked'] is List
-            ? (body['blocked'] as List)
+        final requestedChatOnly =
+            body['chatOnly'] == true || modeName == 'chat_only';
+        if (requestedChatOnly) {
+          s.chatOnly(pid);
+        } else {
+          final mode = PermissionMode.values.firstWhere(
+            (m) => m.name == modeName,
+            orElse: () => PermissionMode.ask,
+          );
+          final allowedCapNames = {for (final c in Capability.values) c.name};
+          final currentBlocked = s.tools.blocked(pid);
+          final Set<String> blockedSet;
+          if (body['blocked'] is List) {
+            blockedSet = (body['blocked'] as List)
                 .whereType<String>()
                 .where(allowedCapNames.contains)
-                .toSet()
-            : s.tools.blocked(pid);
-        s.tools.setPartner(pid, mode, blockedSet);
+                .toSet();
+          } else if (allowedCapNames.every(currentBlocked.contains)) {
+            // Leaving explicit chatOnly mode re-enables capabilities for the chosen mode.
+            blockedSet = <String>{};
+          } else {
+            blockedSet = currentBlocked;
+          }
+          s.tools.setPartner(pid, mode, blockedSet);
+        }
         await _sendJson(req, {'ok': true, 'state': _buildState()});
         return;
       }
@@ -1945,14 +1959,16 @@ class AstralisWebBridge {
       return;
     }
 
+    final analysisRev = activeStore.analysisRevision(pid);
     final turn = regenerate
         ? activeStore.revisionTurn(pid, sid, assistantMsgId!)
         : activeStore.beginTurn(pid, sid, input);
     late final bool isRp;
+    late final String turnInput;
     late final List<PromptMessage> messages;
     Map<String, Object?>? safeParams;
     try {
-      final turnInput = regenerate
+      turnInput = regenerate
           ? activeStore.userText(pid, sid, turn.userId)
           : input;
       final historyPairs = activeStore.history(pid, sid, turn.userId);
@@ -2074,6 +2090,9 @@ class AstralisWebBridge {
       }
       final rawText = rawBuf.toString();
       final visibleText = visibleBuf.toString();
+      var effectiveState = finalState;
+      var effectiveError = errorMsg;
+      String? contactNotice;
       final canWriteComplete = _isBindingValid(binding);
       final canWriteCancel =
           finalState != 'complete' &&
@@ -2100,29 +2119,60 @@ class AstralisWebBridge {
               error: errorMsg,
               ordinaryModel: modelId,
             );
-            if (canWriteComplete && isRp && finalState == 'complete') {
-              final turnRow = activeStore
-                  .messages(pid, sid, limit: 10)
-                  .where((m) => m['id'] == turn.assistantId)
-                  .firstOrNull;
-              final turnId = (turnRow?['turn_id'] as int?) ?? turn.assistantId;
-              activeStore.applyRpTurnVariables(
-                sessionId: sid,
-                turnId: turnId,
-                rawReply: rawText,
-              );
-              activeStore.maybeCompressRpSummary(sid);
+            if (canWriteComplete && finalState == 'complete') {
+              if (isRp) {
+                final turnRow = activeStore
+                    .messages(pid, sid, limit: 10)
+                    .where((m) => m['id'] == turn.assistantId)
+                    .firstOrNull;
+                final turnId = (turnRow?['turn_id'] as int?) ?? turn.assistantId;
+                activeStore.applyRpTurnVariables(
+                  sessionId: sid,
+                  turnId: turnId,
+                  rawReply: rawText,
+                );
+                activeStore.maybeCompressRpSummary(sid);
+              } else {
+                try {
+                  contactNotice = runOrdinaryTurnSyncHooks(
+                    store: activeStore,
+                    partnerId: pid,
+                    turn: turn,
+                    userInput: turnInput,
+                    allowProactiveSuggestion: true,
+                  );
+                } catch (_) {}
+                unawaited(
+                  runSemanticMemoryLearning(
+                    store: activeStore,
+                    partnerId: pid,
+                    turn: turn,
+                    userInput: turnInput,
+                    modelId: modelId,
+                    expectedRevision: analysisRev,
+                    vault: vault,
+                    client: client,
+                    isStillValid: () => _isBindingValid(binding),
+                  ),
+                );
+              }
             }
           }
-        } catch (_) {}
+        } catch (e) {
+          effectiveState = 'failed';
+          effectiveError = regenerate
+              ? '无法保存新版本，已保留原回复：$e'
+              : '本地保存失败：$e';
+        }
       }
-      if (finalState == 'failed') {
-        await emit('error', {'message': errorMsg ?? '模型返回错误'});
+      if (effectiveState == 'failed') {
+        await emit('error', {'message': effectiveError ?? '模型返回错误'});
       }
       await emit('done', {
-        'state': finalState,
+        'state': effectiveState,
         'body': visibleText,
         'assistantId': turn.assistantId,
+        'notice': ?contactNotice,
       });
       if (!completer.isCompleted) completer.complete();
     }
@@ -2269,6 +2319,9 @@ class AstralisWebBridge {
       final sessions = store.sessions(pid);
       final allMem = store.memories(pid, confirmed: false);
       final mode = store.tools.mode(pid);
+      final blocked = store.tools.blocked(pid);
+      final allCaps = Capability.values.map((c) => c.name).toSet();
+      final isChatOnly = allCaps.every(blocked.contains);
       partnersJson.add({
         'id': pid,
         'name': row['name'],
@@ -2282,9 +2335,10 @@ class AstralisWebBridge {
         'modelLabel': modelRow == null
             ? '选择模型'
             : "${modelRow['name']} · ${modelRow['model']}",
+        'chatOnly': isChatOnly,
         'permissionMode': mode.name,
-        'permissionTitle': mode.title,
-        'blockedCapabilities': store.tools.blocked(pid).toList(),
+        'permissionTitle': isChatOnly ? '仅聊天' : mode.title,
+        'blockedCapabilities': blocked.toList(),
         'memoryIsolated': row['memory_isolated'] == 1,
         'recentText': row['recent_text'] ?? '暂无对话',
         'sessions': [

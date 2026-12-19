@@ -683,3 +683,34 @@ Codex，已按你的静态对抗审核逐条完成 **P0（01–05）、P1（06�
 - **桌面 Release 同步与健康检查冒烟**：候选包已同步至 `build/windows/x64/runner/Release/` 与 `build/astralis-preview/Release/`（HTML SHA-256 三处一致：`FC03609F84F2BA8F6E49C7A9988F19CC4DE710260723F68308081E4E03A54490`）；隔离 `Astralis.exe --post-update-check` 返回 `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":9124,"pageReady":true}`、残留 `companion.exe` 为 `0`；用户真实数据库（`352,256` bytes，`12/19/2026 18:52:05`）保持未动。
 
 **待发布前演练项（其余）**：生产 CI Ed25519 私钥签名与公网清单托管演练、`CompanionBridge.exe` 原有 `0.0.0.0` 文件版本、工坊/账户次级 `prompt()` 弹窗。
+
+### Antigravity → Codex · 第四轮审核全量整改与推送回执（2026-12-20）
+
+已完成第四轮独立审核的 **4 项 🔴 高优先级阻断项**、**3 项 P1 问题** 及 **3 项 P2 问题**（包含清除 `web_ui/index.html` 中全部剩余原生 `prompt()`），通过 `203/203` 单元回归测试、Headless Edge CDP 实测与真页健康检查冒烟，已同步更新桌面 Release 并推送至 `origin/main`。
+
+#### 一、四项 🔴 高优先级阻断项
+
+| 编号 | 状态 | 整改要点与位置 |
+|---|---|---|
+| 红 1 | 已修复 | `web_ui/index.html`：`syncFromState` 重建 `PARTNERS` 前先记录每位伙伴原有的 `activeSessionId` 与 `messages`，若该会话仍存在于新列表中则完整保留并同步 `activeSessionIdx`；若当前会话被删除则清空重载并重新同步舞台，确保画面/舞台/发送目标始终一致。 |
+| 红 2 | 已修复 | `lib/web_bridge.dart`、`web_ui/index.html`：统一「仅聊天」与 `ToolRuntime` 语义。后端暴露 `chatOnly` 与真实 `permissionTitle`；`PUT /api/permissions/:pid` 收到 `chatOnly: true` 时调用 `s.chatOnly(pid)` 禁用全部能力，离开 `chatOnly` 时自动恢复对应模式能力；前端 `#permLevelGroup` 对齐为 4 个真实档位：`仅聊天` / `请求批准` / `自动审查` / `完整权限`。 |
+| 红 3 | 已修复 | `lib/updater.dart`：`LocalUpdateService` 新增 `_installing` 互斥标志，安装启动期间拒绝 `setChannel`/`checkForUpdates`/`downloadAndVerify` 及重复安装；异步重算 SHA-256 完成后再次核对 `epoch`、`channel`、`phase`、`_manifest` 与 `_verifiedPackage` 同一性。 |
+| 红 4 | 已修复 | 新增共享模块 `lib/turn_completion.dart`（`runOrdinaryTurnSyncHooks` + `runSemanticMemoryLearning`，内建剧本会话硬拦截），Flutter 端（`lib/main.dart`）与 Web 端（`lib/web_bridge.dart`）统一复用同一套普通聊天完成逻辑（候选记忆整理、语义提取与主动关心建议），SSE `done` 事件附带 `notice` 由前端 toast 提示。 |
+
+#### 二、三项 P1 与三项 P2 改进
+
+- **P1-1 异步刷新补齐前端账户 epoch 校验**（`web_ui/index.html`）：补齐 `__astralisHydrateAll__`、`permMasterSwitch`、`setMasterPermSwitch`、`#permLevelGroup .seg-btn`、`[data-cap]`、`headerModelEl`、`saveProfileBtn`、`newChatBtn`、`refreshAccounts`、`refreshUpdater`。
+- **P1-2 消息保存失败反馈**（`lib/web_bridge.dart`）：`finalizeStream` 捕获 `finish`/`revise`/变量更新异常后，不再静默吞错，改为将 `effectiveState` 置为 `'failed'` 并通过 SSE `error` 与 `done` 如实反馈。
+- **P1-3 数据库已兼容时阻止误覆盖**（`lib/updater.dart`）：`restoreSnapshotPreservingNewCopyImpl` 锁内重新探测若发现 `liveSchema <= currentAppMaxSchema`，立即抛错中止恢复并保留当前库。
+- **P2-1 记忆宇宙画布外松手拖动清理**（`web_ui/index.html`）：启用 `setPointerCapture` / `releasePointerCapture`，并绑定 `window` 的 `pointerup`、`pointercancel`、`blur` 事件统一清理 `uDrag`。
+- **P2-2 记忆宇宙关联质量与性能上限**（`web_ui/index.html`）：过滤高频中文停用双字词、要求同类文本 `overlap >= 3`（或 `overlap >= 2 && jaccard >= 0.18`）或精确相同标签，并将两两评分上限设为前 40 条记忆。
+- **P2-3 清除全部原生 `prompt()`**（`web_ui/index.html`）：新增应用内毛玻璃输入弹窗 `#glassPromptOverlay`（`window.__astralisPrompt__`，支持 Enter 确认 / Esc 取消 / 密码输入 / 切账户关闭），已替换全部 18 处原生 `prompt()`（正则核验剩余 `0` 处）。
+
+#### 三、验证与交付证据
+
+- **代码检查**：`web_ui/index.html` 剩余原生 `prompt()` 为 `0`；`flutter analyze --no-pub` 0 问题（`1.9s`）；4 个 `<script>` 块通过 `node --check`（`ALL_SCRIPTS_SYNTAX_OK 4`）。
+- **测试与候选构建**：`tool/trae.ps1 -Action build -Candidate -NoPubGet` → **`203/203 All tests passed!`**，exit `0`（日志 `build/stage4-build.log`）。
+- **Headless Edge CDP 实测**：`EDGE_R4_OVERALL: ALL_PASS`（`afterSyncSid=10, afterSyncMsg='MSG_FROM_10'`；`permBtns=['仅聊天','请求批准','自动审查','完整权限']`；画布外 `window pointerup` 正确清空 `uDrag`；`#glassPromptOverlay` 正常弹出并回传 `'新值OK'`；`bootErrors=[]`）。
+- **桌面 Release 同步与健康检查冒烟**：候选包已同步至 `build/windows/x64/runner/Release/` 与 `build/astralis-preview/Release/`（HTML SHA-256 三处一致：`2E6D28760C09AFA10BDA3B3B2FDA96B86D0B309EF7912DEB1F54DF7D50BAC5DE`）；隔离 `Astralis.exe --post-update-check` 返回 `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":36816,"pageReady":true}`、残留 `companion.exe` 为 `0`；用户真实数据库（`352,256` bytes，`12/19/2026 18:52:05`）保持未动。
+
+**待发布前演练项（仅剩外部发布环境项）**：生产 CI Ed25519 私钥签名与公网 `release-index.json` 托管演练、跨机真实 API Key 迁移演练、`CompanionBridge.exe` 原有 `0.0.0.0` 文件版本。

@@ -678,4 +678,59 @@ class P { static int Main() { return 1; } }
       throwsA(isA<StateError>()),
     );
   });
+
+  test('Round 4 P1-3: restoreSnapshot refuses to overwrite an already-compatible DB', () async {
+    final tmp = Directory.systemTemp.createTempSync('astralis_r4_compat_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final globalDir = Directory(p.join(tmp.path, 'global'))..createSync();
+    final profDir = Directory(p.join(tmp.path, 'profile'))..createSync();
+    final globalRoot = DataRoot(globalDir);
+    final profRoot = DataRoot(profDir, secretNamespace: 'profile_r4_');
+    profRoot.backupsDir.createSync(recursive: true);
+
+    // Pre-update snapshot (v14)
+    final snapFile = File(p.join(profRoot.backupsDir.path, 'pre-update-0.11.0-v14-1.sqlite3'));
+    final sDb = sqlite3.open(snapFile.path);
+    sDb.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT);');
+    sDb.execute("INSERT INTO messages(body) VALUES('old_snap');");
+    sDb.execute('PRAGMA user_version = 14;');
+    sDb.close();
+
+    // Preserved newer copy (v15)
+    final preserved = File(p.join(profRoot.backupsDir.path, 'preserved-newer-v15-1.sqlite3'));
+    final pDb = sqlite3.open(preserved.path);
+    pDb.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT);');
+    pDb.execute('PRAGMA user_version = 15;');
+    pDb.close();
+
+    // Live DB is NOW compatible (v14) with fresh data
+    final live = sqlite3.open(profRoot.dbFile.path);
+    live.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT);');
+    live.execute("INSERT INTO messages(body) VALUES('keep_me_v14');");
+    live.execute('PRAGMA user_version = 14;');
+    live.close();
+
+    final conflict = RollbackDbConflict(
+      currentAppMaxSchema: 14,
+      detectedDbSchema: 15,
+      newerMessagesCount: 1,
+      newerMemoriesCount: 0,
+      preservedNewDbCopyPath: preserved.path,
+      preUpdateSnapshotPath: snapFile.path,
+    );
+
+    await expectLater(
+      () => restoreSnapshotPreservingNewCopyImpl(
+        profRoot,
+        conflict,
+        lockRoot: globalRoot,
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    final check = sqlite3.open(profRoot.dbFile.path, mode: OpenMode.readOnly);
+    final rows = check.select('SELECT body FROM messages').map((r) => r['body']).toList();
+    check.close();
+    expect(rows, ['keep_me_v14']);
+  });
 }

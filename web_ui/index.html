@@ -1661,8 +1661,9 @@
           </div>
           <div class="seg-group" id="permLevelGroup">
             <button class="seg-btn active" data-lvl="仅聊天">仅聊天</button>
-            <button class="seg-btn" data-lvl="只读查看">只读查看</button>
-            <button class="seg-btn" data-lvl="完整协同">完整协同</button>
+            <button class="seg-btn" data-lvl="请求批准">请求批准</button>
+            <button class="seg-btn" data-lvl="自动审查">自动审查</button>
+            <button class="seg-btn" data-lvl="完整权限">完整权限</button>
           </div>
         </div>
       </div>
@@ -2214,6 +2215,19 @@
     </div>
   </div>
 
+  <!-- In-app Spatial Glass Input Modal (replaces native window.prompt) -->
+  <div class="overlay-backdrop" id="glassPromptOverlay" style="z-index:95;">
+    <div class="modal-card" style="width:400px;max-width:92vw;height:auto;gap:12px;">
+      <div class="studio-eyebrow">星澜 · 输入确认</div>
+      <div id="glassPromptTitle" class="studio-title" style="font-size:16.5px;line-height:1.35;">请输入</div>
+      <input class="parity-input-sm" id="glassPromptInput" autocomplete="off" />
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+        <button class="mini-pill-btn bouncy" id="glassPromptCancelBtn">取消</button>
+        <button class="mini-pill-btn on bouncy" id="glassPromptOkBtn">确认</button>
+      </div>
+    </div>
+  </div>
+
 <script>
   /* =========================================================
      1. 11 Project-Local Wallpapers (ZERO D: paths, 100% ZIP-ready!)
@@ -2542,6 +2556,47 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
   }
+  let _activePromptResolve = null;
+  window.__astralisPrompt__ = (title, defaultVal = '', opts = {}) => new Promise((resolve) => {
+    const ov = document.getElementById('glassPromptOverlay');
+    const titleEl = document.getElementById('glassPromptTitle');
+    const inputEl = document.getElementById('glassPromptInput');
+    const okBtn = document.getElementById('glassPromptOkBtn');
+    const cancelBtn = document.getElementById('glassPromptCancelBtn');
+    if (!ov || !inputEl || !okBtn || !cancelBtn) { resolve(null); return; }
+    if (_activePromptResolve) { const prev = _activePromptResolve; _activePromptResolve = null; prev(null); }
+    titleEl.textContent = String(title || '请输入');
+    inputEl.type = opts.password ? 'password' : 'text';
+    inputEl.placeholder = String(opts.placeholder || '');
+    inputEl.value = defaultVal == null ? '' : String(defaultVal);
+    ov.classList.add('open');
+    const done = (val) => {
+      if (_activePromptResolve !== done) return;
+      _activePromptResolve = null;
+      ov.classList.remove('open');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      inputEl.removeEventListener('keydown', onKey);
+      ov.removeEventListener('click', onBackdrop);
+      resolve(val);
+    };
+    const onOk = () => done(inputEl.value);
+    const onCancel = () => done(null);
+    const onKey = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); onOk(); }
+      else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+    };
+    const onBackdrop = (e) => { if (e.target === ov) onCancel(); };
+    _activePromptResolve = done;
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    inputEl.addEventListener('keydown', onKey);
+    ov.addEventListener('click', onBackdrop);
+    setTimeout(() => { inputEl.focus(); inputEl.select(); }, 30);
+  });
+  window.__cancelGlassPrompt__ = () => {
+    if (_activePromptResolve) _activePromptResolve(null);
+  };
   function escapeHtml(raw) {
     return String(raw == null ? '' : raw)
       .replace(/&/g, '&amp;')
@@ -2857,14 +2912,15 @@
       }
       return;
     }
-    const effective = masterPermEnabled ? p.permLevel : '仅聊天';
+    const effective = (!masterPermEnabled || p.chatOnly) ? '仅聊天' : p.permLevel;
     document.getElementById('sidebarPermTitle').textContent = `伙伴权限 · ${effective}`;
-    document.getElementById('sidebarPermSub').textContent = masterPermEnabled ? '电脑协同总开关已开 · 点此管理' : '总开关已关 · 点此管理';
+    document.getElementById('sidebarPermSub').textContent = masterPermEnabled ? (p.chatOnly ? '当前伙伴仅聊天 · 点此管理' : '电脑协同总开关已开 · 点此管理') : '总开关已关 · 点此管理';
     document.getElementById('ctxPermText').textContent = `${effective} · ${masterPermEnabled ? '总开关已开' : '总开关已关'}`;
     document.getElementById('permModalTitle').textContent = `${p.name} · 能力与权限`;
     document.getElementById('permMasterSwitch').classList.toggle('on', masterPermEnabled);
     document.getElementById('setMasterPermSwitch').classList.toggle('on', masterPermEnabled);
-    document.querySelectorAll('#permLevelGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.lvl === p.permLevel));
+    const activeLvl = p.chatOnly ? '仅聊天' : p.permLevel;
+    document.querySelectorAll('#permLevelGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.lvl === activeLvl));
     const blocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
     document.querySelectorAll('[data-cap]').forEach(sw => {
       sw.classList.toggle('on', !blocked.has(sw.dataset.cap));
@@ -4104,8 +4160,20 @@
     uCometBirth = { sx: w*0.08, sy: h*0.14, t: 0, node: { id: NODES.length, title: `新诞生的星辰记忆 #${NODES.length+1}`, cat: cats[NODES.length%5], temporal: '刚刚点亮', quote: '「带着星尘尾迹汇入星轨的新记忆。」', weight: 98, orbit: 176+(NODES.length%5)*34, tilt: 0.56, rot: (Math.random()-0.5)*0.25, speed: 0.14, phase: Math.random()*6.28, size: 13.5, links: [] } };
   });
   let uDrag = null;
+  function clearUniverseDrag() {
+    if (!uDrag) return;
+    const pid = uDrag.pointerId;
+    uDrag = null;
+    if (pid != null && uCanvas.releasePointerCapture) {
+      try { uCanvas.releasePointerCapture(pid); } catch (_) {}
+    }
+    uCanvas.style.cursor = uHoverIdx !== -1 ? 'pointer' : 'grab';
+  }
   uCanvas.addEventListener('pointerdown', (e) => {
-    uDrag = { sx: e.clientX, sy: e.clientY, px: uPanX, py: uPanY, moved: false };
+    uDrag = { sx: e.clientX, sy: e.clientY, px: uPanX, py: uPanY, moved: false, pointerId: e.pointerId };
+    if (uCanvas.setPointerCapture) {
+      try { uCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+    }
     uCanvas.style.cursor = 'grabbing';
   });
   uCanvas.addEventListener('pointermove', (e) => {
@@ -4129,9 +4197,13 @@
       if (hit !== -1) openUniverseDetail(hit);
       else closeUniverseDetail();
     }
-    uDrag = null;
+    clearUniverseDrag();
     uCanvas.style.cursor = hit !== -1 ? 'pointer' : 'grab';
   });
+  uCanvas.addEventListener('pointercancel', clearUniverseDrag);
+  window.addEventListener('pointerup', clearUniverseDrag);
+  window.addEventListener('pointercancel', clearUniverseDrag);
+  window.addEventListener('blur', clearUniverseDrag);
   uCanvas.addEventListener('wheel', (e) => { e.preventDefault(); uZoom = Math.max(0.72, Math.min(1.42, uZoom - e.deltaY*0.0008)); }, { passive: false });
 
   function drawMainStar(cx, cy, t) {
@@ -4328,9 +4400,10 @@
     if (stageVars) stageVars.innerHTML = '';
     const stageIns = document.getElementById('stagePaneInspect');
     if (stageIns) stageIns.innerHTML = '';
-    ['settingsOverlay','studioOverlay','permOverlay','profileOverlay','createPartnerOverlay','universeOverlay','accountModalOverlay'].forEach(id => {
+    ['settingsOverlay','studioOverlay','permOverlay','profileOverlay','createPartnerOverlay','universeOverlay','accountModalOverlay','glassPromptOverlay'].forEach(id => {
       document.getElementById(id)?.classList.remove('open');
     });
+    if (typeof window.__cancelGlassPrompt__ === 'function') window.__cancelGlassPrompt__();
     if (typeof syncUniverseNodes === 'function') syncUniverseNodes(null);
     renderHeaderAndContext();
     renderChat();
@@ -4356,7 +4429,7 @@
                 : isFurina ? 'media/chibi/furina_silky_chibi.png'
                 : 'media/chibi/stickers/10_08_Ganyu_Happy.png';
     const override = liveState?.uiPrefs?.partnerChibis?.[String(rp.id)];
-    const permLabel = rp.permissionTitle || (rp.permissionMode === 'full' ? '完整权限' : '仅聊天');
+    const permLabel = rp.chatOnly ? '仅聊天' : (rp.permissionTitle || (rp.permissionMode === 'full' ? '完整权限' : (rp.permissionMode === 'review' ? '自动审查' : '请求批准')));
     return {
       id: 'db-' + rp.id,
       dbId: rp.id,
@@ -4370,6 +4443,7 @@
       modelId: rp.modelId,
       mood: permLabel,
       permLevel: permLabel,
+      chatOnly: !!rp.chatOnly,
       permissionMode: rp.permissionMode || 'ask',
       blockedCapabilities: Array.isArray(rp.blockedCapabilities) ? rp.blockedCapabilities : [],
       desc: (rp.description || '').slice(0, 60) || '点击右侧档案卡片编辑人设',
@@ -4511,11 +4585,14 @@
   window.__astralisLoadSessionMessages__ = loadSessionMessages;
   window.__astralisGetLiveState__ = () => liveState;
   window.__astralisHydrateAll__ = async () => {
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
     const data = await api('GET', '/api/state');
+    if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return data;
     syncFromState(data);
     applyServerUiPrefs(data.uiPrefs);
     if (PARTNERS[activeIdx]) {
       await loadSessionMessages(PARTNERS[activeIdx]);
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return data;
       renderChat();
       const curS = (PARTNERS[activeIdx].sessions || []).find(s => s.id === PARTNERS[activeIdx].activeSessionId);
       if (typeof window.__syncStageForSession__ === 'function') window.__syncStageForSession__(curS || null);
@@ -4590,12 +4667,31 @@
     liveState = data;
     masterPermEnabled = !!(data && data.toolsEnabled);
     const prevDbId = keepDbId || (PARTNERS[activeIdx] && PARTNERS[activeIdx].dbId);
-    const mapped = ((data && data.partners) || []).map((rp, i) => mapPartner(rp, i));
+    const prevByDb = new Map(
+      PARTNERS.map(x => [x.dbId, { activeSessionId: x.activeSessionId, messages: Array.isArray(x.messages) ? x.messages : [] }])
+    );
+    const mapped = ((data && data.partners) || []).map((rp, i) => {
+      const mp = mapPartner(rp, i);
+      const prev = prevByDb.get(mp.dbId);
+      if (prev && prev.activeSessionId != null && mp.sessions.some(s => s.id === prev.activeSessionId)) {
+        mp.activeSessionId = prev.activeSessionId;
+        mp.messages = prev.messages;
+      }
+      return mp;
+    });
+    const prevActiveSid = prevDbId != null ? (prevByDb.get(prevDbId)?.activeSessionId ?? null) : null;
     PARTNERS.splice(0, PARTNERS.length, ...mapped);
+    let sessionDisappeared = false;
     if (mapped.length > 0) {
       let nextIdx = mapped.findIndex(p => p.dbId === prevDbId);
       if (nextIdx < 0) nextIdx = 0;
       activeIdx = nextIdx;
+      const cur = PARTNERS[activeIdx];
+      const si = (cur.sessions || []).findIndex(s => s.id === cur.activeSessionId);
+      activeSessionIdx = si >= 0 ? si : 0;
+      if (prevDbId === cur.dbId && prevActiveSid != null && cur.activeSessionId !== prevActiveSid) {
+        sessionDisappeared = true;
+      }
     } else {
       activeIdx = -1;
       activeSessionIdx = 0;
@@ -4607,7 +4703,17 @@
     if (typeof syncUniverseNodes === 'function') syncUniverseNodes(PARTNERS[activeIdx] || null);
     if (typeof renderStageAndPetVisuals === 'function') renderStageAndPetVisuals();
     if (typeof syncPermDisplay === 'function') syncPermDisplay();
-    if (mapped.length === 0) renderChat();
+    if (mapped.length === 0) {
+      renderChat();
+    } else if (sessionDisappeared) {
+      const cur = PARTNERS[activeIdx];
+      cur.messages = [];
+      loadSessionMessages(cur).then(() => {
+        renderChat();
+        const curS = (cur.sessions || []).find(s => s.id === cur.activeSessionId);
+        if (typeof window.__syncStageForSession__ === 'function') window.__syncStageForSession__(curS || null);
+      });
+    }
   }
 
   function mapMemoryCategory(rawCat, eventDay) {
@@ -4620,10 +4726,14 @@
     return '偏好';
   }
 
+  const _MEM_STOP_BIGRAMS = new Set(['我的','你的','我们','可以','喜欢','就是','这个','那个','因为','所以','还是','觉得','今天','明天','已经','没有','不是','一个','一下','什么','怎么','知道','比较','现在','以后','时候','这里','那里']);
   function memoryBigrams(text) {
     const out = new Set();
     const s = String(text || '').toLowerCase().replace(/[\s，。！？、,.!?;:；：“”"'‘’（）()\[\]]+/g, '');
-    for (let i = 0; i + 1 < s.length; i++) out.add(s.slice(i, i + 2));
+    for (let i = 0; i + 1 < s.length; i++) {
+      const g = s.slice(i, i + 2);
+      if (!_MEM_STOP_BIGRAMS.has(g)) out.add(g);
+    }
     return out;
   }
 
@@ -4671,18 +4781,23 @@
           links: []
         }];
     if (mems.length > 1) {
-      for (let i = 0; i < nextNodes.length; i++) {
+      const limit = Math.min(nextNodes.length, 40);
+      for (let i = 0; i < limit; i++) {
         const a = nextNodes[i];
         const scored = [];
-        for (let j = 0; j < nextNodes.length; j++) {
+        for (let j = 0; j < limit; j++) {
           if (i === j) continue;
           const b = nextNodes[j];
           let score = 0;
           if (a.rawLabel && b.rawLabel && a.rawLabel === b.rawLabel) score += 10;
-          if (a.cat === b.cat) {
+          if (a.cat === b.cat && a.bigrams.size > 0 && b.bigrams.size > 0) {
             let overlap = 0;
             a.bigrams.forEach(g => { if (b.bigrams.has(g)) overlap++; });
-            if (overlap >= 2) score += Math.min(8, overlap);
+            const union = a.bigrams.size + b.bigrams.size - overlap;
+            const jaccard = union > 0 ? overlap / union : 0;
+            if (overlap >= 3 || (overlap >= 2 && jaccard >= 0.18)) {
+              score += Math.min(8, overlap);
+            }
           }
           if (score > 0) scored.push({ idx: j, score });
         }
@@ -4788,6 +4903,7 @@
             if (payload.body) aiMsg.text = payload.body;
             if (bubble) bubble.innerHTML = formatRichText(aiMsg.text);
             if (aiMsg.state === 'complete' && aiMsg.text.trim()) attachMemoryAction(aiRow,aiMsg,p);
+            if (payload.notice) showToast(payload.notice);
             p.messages.push(aiMsg);
             renderChat();
             showPetBubble(generateContextPetLine('chat'), 'notify');
@@ -4896,12 +5012,15 @@
     nc.addEventListener('click', async () => {
       const p = PARTNERS[activeIdx];
       if (!p || !p.dbId) return;
+      const reqEpoch = window.__astralisAccountEpoch__ || 0;
       try {
         const res = await api('POST', '/api/partners/' + p.dbId + '/sessions');
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         if (typeof window.__setComposerQuote__ === 'function') window.__setComposerQuote__(null);
         syncFromState(res.state, p.dbId);
         PARTNERS[activeIdx].activeSessionId = res.sessionId;
         await loadSessionMessages(PARTNERS[activeIdx]);
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         renderLiveSidebarAndSessions();
         renderChat();
         showToast('已新建会话');
@@ -4930,10 +5049,13 @@
       if (!p || !p.dbId) return;
       const newName = (document.getElementById('profNameInput')?.value || p.name).trim();
       const newBio = (document.getElementById('profPersonaInput')?.value || document.getElementById('profDescInput')?.value || p.persona).trim();
+      const reqEpoch = window.__astralisAccountEpoch__ || 0;
       try {
         const res = await api('PUT', '/api/partners/' + p.dbId, { name: newName, description: newBio });
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         syncFromState(res.state, p.dbId);
         await loadSessionMessages(PARTNERS[activeIdx]);
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         renderChat();
         showToast('已保存到本地数据库：' + newName);
       } catch (e) { showToast('保存失败：' + e.message); }
@@ -4944,9 +5066,12 @@
   const masterSw = document.getElementById('permMasterSwitch');
   if (masterSw) {
     masterSw.addEventListener('click', () => {
+      const reqEpoch = window.__astralisAccountEpoch__ || 0;
       setTimeout(async () => {
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         try {
           const res = await api('PUT', '/api/permissions/global', { enabled: !!masterPermEnabled });
+          if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
           syncFromState(res.state);
         } catch {}
       }, 60);
@@ -4955,31 +5080,37 @@
   const setMasterSw = document.getElementById('setMasterPermSwitch');
   if (setMasterSw) {
     setMasterSw.addEventListener('click', () => {
+      const reqEpoch = window.__astralisAccountEpoch__ || 0;
       setTimeout(async () => {
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         try {
           const res = await api('PUT', '/api/permissions/global', { enabled: !!masterPermEnabled });
+          if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
           syncFromState(res.state);
         } catch {}
       }, 60);
     });
   }
 
-  // Persist per-partner permission level
+  // Persist per-partner permission level (aligned 1:1 with backend ToolRuntime)
   const permModeMap = {
-    '仅聊天': 'ask',
-    '先询问': 'ask',
-    '只读查看': 'review',
-    '操作前审批': 'review',
-    '完整协同': 'full',
-    '完整权限': 'full'
+    '仅聊天': { mode: 'ask', chatOnly: true },
+    '请求批准': { mode: 'ask', chatOnly: false },
+    '先询问': { mode: 'ask', chatOnly: false },
+    '自动审查': { mode: 'review', chatOnly: false },
+    '只读查看': { mode: 'review', chatOnly: false },
+    '完整权限': { mode: 'full', chatOnly: false },
+    '完整协同': { mode: 'full', chatOnly: false }
   };
   document.querySelectorAll('#permLevelGroup .seg-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const p = PARTNERS[activeIdx];
       if (!p || !p.dbId) return;
-      const mode = permModeMap[btn.dataset.lvl] || 'ask';
+      const reqEpoch = window.__astralisAccountEpoch__ || 0;
+      const mapped = permModeMap[btn.dataset.lvl] || { mode: 'ask', chatOnly: true };
       try {
-        const res = await api('PUT', '/api/permissions/' + p.dbId, { mode });
+        const res = await api('PUT', '/api/permissions/' + p.dbId, mapped);
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         syncFromState(res.state, p.dbId);
       } catch (e) { showToast('权限保存失败：' + e.message); }
     });
@@ -4990,16 +5121,19 @@
     sw.addEventListener('click', async () => {
       const p = PARTNERS[activeIdx];
       if (!p || !p.dbId) return;
+      const reqEpoch = window.__astralisAccountEpoch__ || 0;
       const cap = sw.dataset.cap;
       const nextBlocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
       if (nextBlocked.has(cap)) nextBlocked.delete(cap);
       else nextBlocked.add(cap);
-      const mode = p.permissionMode || permModeMap[p.permLevel] || 'ask';
+      const mode = p.permissionMode || (permModeMap[p.permLevel]?.mode) || 'ask';
       try {
         const res = await api('PUT', '/api/permissions/' + p.dbId, {
           mode,
+          chatOnly: false,
           blocked: Array.from(nextBlocked)
         });
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         syncFromState(res.state, p.dbId);
       } catch (e) { showToast('能力开关保存失败：' + e.message); }
     });
@@ -5023,8 +5157,10 @@
       }
       const curIdx = models.findIndex(m => m.id === p.modelId);
       const next = models[(curIdx + 1) % models.length];
+      const reqEpoch = window.__astralisAccountEpoch__ || 0;
       try {
         const res = await api('PUT', '/api/partners/' + p.dbId, { modelId: next.id });
+        if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
         syncFromState(res.state, p.dbId);
         showToast('已切换模型：' + next.label);
       } catch (err) {
@@ -5288,22 +5424,22 @@
   document.getElementById('rpNewAssetBtn')?.addEventListener('click', async () => {
     try {
       if (currentRpKind === 'worldbook') {
-        const name = prompt('新建世界书名称：');
+        const name = await window.__astralisPrompt__('新建世界书名称：');
         if (!name || !name.trim()) return;
-        const key = prompt('示例触发关键词（可留空）：', '') || '';
-        const content = prompt('设定内容：', '') || '';
+        const key = await window.__astralisPrompt__('示例触发关键词（可留空）：', '') || '';
+        const content = await window.__astralisPrompt__('设定内容：', '') || '';
         await api('POST', '/api/rp/worldbooks', {
           name: name.trim(),
           entries: content.trim() ? [{ title: key || '基础设定', keys: key ? [key] : [], constant: !key, content }] : []
         });
       } else if (currentRpKind === 'preset') {
-        const name = prompt('新建写作预设名称：');
+        const name = await window.__astralisPrompt__('新建写作预设名称：');
         if (!name || !name.trim()) return;
         await api('POST', '/api/rp/presets', { name: name.trim(), params: { temperature: 0.85, top_p: 0.92 }, prompts: [] });
       } else if (currentRpKind === 'persona') {
-        const name = prompt('新建玩家人设名称：');
+        const name = await window.__astralisPrompt__('新建玩家人设名称：');
         if (!name || !name.trim()) return;
-        const description = prompt('玩家人设描述：', '') || '';
+        const description = await window.__astralisPrompt__('玩家人设描述：', '') || '';
         await api('POST', '/api/rp/personas', { name: name.trim(), description });
       } else {
         document.getElementById('rpCardFileInput')?.click();
@@ -5460,11 +5596,11 @@
         `).join(''));
       varsBox.querySelector('#stAddVarBtn')?.addEventListener('click', async () => {
         if (!b.characterId) { showToast('当前剧本未关联角色卡'); return; }
-        const vName = prompt('变量英文键名（例如：trust）：');
+        const vName = await window.__astralisPrompt__('变量英文键名（例如：trust）：');
         if (!vName || !vName.trim()) return;
-        const vLabel = prompt('HUD 显示名称（例如：信任度）：', vName.trim()) || vName.trim();
-        const vType = prompt('类型（int / double / bool / string）：', 'int') || 'int';
-        const vDef = prompt('初始默认值：', vType === 'bool' ? 'false' : (vType === 'string' ? '' : '50')) || '';
+        const vLabel = await window.__astralisPrompt__('HUD 显示名称（例如：信任度）：', vName.trim()) || vName.trim();
+        const vType = await window.__astralisPrompt__('类型（int / double / bool / string）：', 'int') || 'int';
+        const vDef = await window.__astralisPrompt__('初始默认值：', vType === 'bool' ? 'false' : (vType === 'string' ? '' : '50')) || '';
         const parsedDef = vType === 'int' ? (parseInt(vDef, 10) || 0) : vType === 'double' ? (parseFloat(vDef) || 0) : vType === 'bool' ? (vDef === 'true') : vDef;
         await api('POST', '/api/rp/characters/' + b.characterId + '/vars', {
           name: vName.trim(), label: vLabel.trim(), type: vType, defaultValue: parsedDef,
@@ -5475,15 +5611,15 @@
         loadStage(sid);
       });
       varsBox.querySelector('#stMarkCpBtn')?.addEventListener('click', async () => {
-        const label = prompt('检查点名称：', '关键剧情节点');
+        const label = await window.__astralisPrompt__('检查点名称：', '关键剧情节点');
         if (!label) return;
         await api('POST', '/api/rp/stage/' + sid + '/checkpoint', { label });
         showToast('已标记检查点'); loadStage(sid);
       });
       varsBox.querySelector('#stForkBtn')?.addEventListener('click', async () => {
-        const title = prompt('新分支标题：', '平行分支线');
+        const title = await window.__astralisPrompt__('新分支标题：', '平行分支线');
         if (!title) return;
-        const forkTurnId = Number(prompt('从第几轮分叉：', '1') || '1');
+        const forkTurnId = Number(await window.__astralisPrompt__('从第几轮分叉：', '1') || '1');
         const res = await api('POST', '/api/rp/stage/' + sid + '/branch', { forkTurnId, title });
         if (window.__astralisSyncFromState__) window.__astralisSyncFromState__(res.state);
         showToast('已创建独立分支会话：' + title);
@@ -5523,8 +5659,10 @@
   let pendingBackupPreviewId = null;
 
   async function refreshAccounts() {
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
     try {
       const data = await api('GET', '/api/accounts');
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       const profiles = data.profiles || [];
       const active = profiles.find(p => p.isActive);
       const pillName = document.getElementById('acctPillName');
@@ -5596,14 +5734,14 @@
           `;
           card.querySelector('.ac-sw')?.addEventListener('click', () => switchAccountFlow(pr));
           card.querySelector('.ac-ren')?.addEventListener('click', async () => {
-            const nn = prompt('新账户名称：', pr.displayName);
+            const nn = await window.__astralisPrompt__('新账户名称：', pr.displayName);
             if (!nn || !nn.trim()) return;
             await api('POST', '/api/accounts/rename', { profileId: pr.id, displayName: nn.trim() });
             showToast('已重命名'); refreshAccounts();
           });
           card.querySelector('.ac-pin')?.addEventListener('click', async () => {
-            const prev = pr.hasPin ? (prompt('当前 PIN 码：') || '') : '';
-            const np = prompt('新 PIN 码（留空取消 PIN）：', '');
+            const prev = pr.hasPin ? (await window.__astralisPrompt__('当前 PIN 码：', '', { password: true }) || '') : '';
+            const np = await window.__astralisPrompt__('新 PIN 码（留空取消 PIN）：', '', { password: true });
             if (np === null) return;
             try {
               await api('POST', '/api/accounts/pin', { newPin: np, previousPin: prev });
@@ -5625,7 +5763,7 @@
   async function switchAccountFlow(profile) {
     let pin = null;
     if (profile.hasPin) {
-      pin = prompt('输入「' + profile.displayName + '」的 PIN 码：');
+      pin = await window.__astralisPrompt__('输入「' + profile.displayName + '」的 PIN 码：', '', { password: true });
       if (pin === null) return;
     }
     try {
@@ -5669,9 +5807,9 @@
   document.getElementById('quickAcctLockBtn')?.addEventListener('click', doLock);
   document.getElementById('acctLockBtn')?.addEventListener('click', doLock);
   document.getElementById('acctCreateBtn')?.addEventListener('click', async () => {
-    const name = prompt('新建独立账户名称：');
+    const name = await window.__astralisPrompt__('新建独立账户名称：');
     if (!name || !name.trim()) return;
-    const pin = prompt('可选：设置 PIN 锁（留空不设）：', '') || '';
+    const pin = await window.__astralisPrompt__('可选：设置 PIN 锁（留空不设）：', '', { password: true }) || '';
     try {
       await api('POST', '/api/accounts', { displayName: name.trim(), pin: pin || null });
       showToast('已创建账户：' + name.trim());
@@ -5886,8 +6024,10 @@
 
   // ---------------- 5. M4 Signed Auto-Updater ----------------
   async function refreshUpdater() {
+    const reqEpoch = window.__astralisAccountEpoch__ || 0;
     try {
       const u = await api('GET', '/api/updater/status');
+      if (reqEpoch !== (window.__astralisAccountEpoch__ || 0)) return;
       const ver = document.getElementById('updCurrentVersion');
       if (ver) ver.textContent = '当前版本：v' + u.currentVersion;
       document.querySelectorAll('#updChannelGroup .parity-chip').forEach(c => c.classList.toggle('active', c.dataset.updCh === u.channel));
