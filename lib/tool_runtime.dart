@@ -107,6 +107,10 @@ class ToolRuntime {
   Set<String> blocked(int partner) => Set<String>.from(
     jsonDecode(_policy(partner)?['blocked'] as String? ?? '[]') as List,
   );
+  bool isChatOnly(int partner) {
+    final current = blocked(partner);
+    return Capability.values.every((c) => current.contains(c.name));
+  }
   List<Record> runs({int? partner}) => _db.select(
     'SELECT r.*,p.name FROM tool_runs r JOIN partners p ON p.id=r.partner_id WHERE (? IS NULL OR r.partner_id=?) ORDER BY r.id DESC LIMIT 50',
     [partner, partner],

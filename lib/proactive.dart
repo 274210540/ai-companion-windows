@@ -491,6 +491,13 @@ extension Contacts on Store {
       [now],
     );
     for (final row in rows) {
+      final sid = row['session_id'] as int;
+      if (isRpSession(sid)) {
+        _db.execute("UPDATE contact_rules SET state='skipped' WHERE id=?", [
+          row['id'],
+        ]);
+        continue;
+      }
       final kind = row['kind'];
       if (cfg[kind] != 1) continue;
       if (kind == 'follow') {

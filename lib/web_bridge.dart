@@ -13,6 +13,7 @@ import 'contracts/m2_accounts_contract.dart';
 import 'contracts/m3_workshop_contract.dart';
 import 'contracts/m4_updater_contract.dart';
 import 'legacy_importer.dart';
+import 'proactive_scheduler.dart';
 import 'profiles.dart';
 import 'reply_text.dart';
 import 'rp_card_codec.dart';
@@ -38,11 +39,20 @@ class AstralisWebBridge {
     this.vault = const FlutterSecureStorage(),
     this.client = const OpenAiClient(),
     this.catalog = const OpenAiCatalog(),
+    this.proactiveTickInterval = const Duration(seconds: 15),
+    this.nowProvider = DateTime.now,
     this.onShutdown,
   }) : _fixedStore = store,
        // ignore: prefer_initializing_formals
        _themeController = themeController,
        assert(store != null || accounts != null) {
+    _proactiveScheduler = ProactiveScheduler(
+      storeProvider: () => _maybeStore,
+      vault: vault,
+      client: client,
+      tickInterval: proactiveTickInterval,
+      nowProvider: nowProvider,
+    );
     if (accounts != null) {
       final prevDetached = accounts!.detached;
       accounts!.detached = () async {
@@ -63,7 +73,12 @@ class AstralisWebBridge {
   final FlutterSecureStorage vault;
   final ChatClient client;
   final OpenAiCatalog catalog;
+  final Duration proactiveTickInterval;
+  final DateTime Function() nowProvider;
   final Future<void> Function()? onShutdown;
+  late final ProactiveScheduler _proactiveScheduler;
+
+  Future<ProactiveDelivery?> tickProactive() => _proactiveScheduler.tick();
 
   Store? get _maybeStore => accounts != null ? accounts!.store : _fixedStore;
   Store get store {
@@ -127,6 +142,7 @@ class AstralisWebBridge {
         onExitRequested: prev.onExitRequested,
       );
     }
+    _proactiveScheduler.sync();
   }
 
   int _sessionEpoch = 0;
@@ -189,6 +205,7 @@ class AstralisWebBridge {
     bool allowDetachingStoreCancel = false,
   }) async {
     _sessionEpoch++;
+    _proactiveScheduler.stop();
     final handles = _activeStreams.values.toList();
     _activeStreams.clear();
     for (final h in handles) {
@@ -216,6 +233,7 @@ class AstralisWebBridge {
       const Duration(minutes: 1),
       (_) => _purgeExpiredArtifacts(),
     );
+    _proactiveScheduler.sync();
     unawaited(_serve());
     return _server!.port;
   }
@@ -223,6 +241,7 @@ class AstralisWebBridge {
   Future<void> close() async {
     _cleanupTimer?.cancel();
     _cleanupTimer = null;
+    _proactiveScheduler.dispose();
     await _resetRuntimeForAccountChange();
     try {
       if (_exportsRoot.existsSync()) _exportsRoot.deleteSync(recursive: true);
@@ -833,6 +852,91 @@ class AstralisWebBridge {
         return;
       }
 
+      // GET /api/proactive/poll?sinceId=...
+      if (req.method == 'GET' && path == '/api/proactive/poll') {
+        final binding = _captureBinding();
+        final s = binding.store;
+        final sinceId = int.tryParse(req.uri.queryParameters['sinceId'] ?? '');
+        final inbox = s.inbox;
+        var latestId = 0;
+        for (final row in inbox) {
+          final mid = row['message_id'] as int;
+          if (mid > latestId) latestId = mid;
+        }
+        final deliveries = sinceId == null
+            ? const <Record>[]
+            : inbox
+                .where((row) => (row['message_id'] as int) > sinceId)
+                .toList()
+                .reversed
+                .toList();
+        await _sendJson(req, {
+          'ok': true,
+          'latestMessageId': latestId,
+          'unread': s.unread,
+          'options': s.contactOptions,
+          'privacyMode': s.preference('privacy_mode'),
+          'deliveries': [
+            for (final d in deliveries)
+              {
+                'messageId': d['message_id'],
+                'partnerId': d['partner_id'],
+                'sessionId': d['session_id'],
+                'partnerName': d['name'],
+                'body': d['body'],
+                'kind': d['kind'],
+                'reason': d['reason'],
+                'delivered': d['delivered'],
+              },
+          ],
+        });
+        return;
+      }
+
+      // PUT /api/proactive/options
+      if (req.method == 'PUT' && path == '/api/proactive/options') {
+        final bound = await _readBoundJson(req);
+        if (bound == null) return;
+        final s = bound.binding.store;
+        final body = bound.body;
+        if (body['privacyMode'] is bool) {
+          s.setPreference('privacy_mode', body['privacyMode'] as bool);
+        }
+        final opts = body['options'] is Map
+            ? Map<String, dynamic>.from(body['options'] as Map)
+            : body;
+        for (final entry in opts.entries) {
+          if (!contactDefaults.containsKey(entry.key)) continue;
+          final raw = entry.value;
+          final val = raw is bool ? (raw ? 1 : 0) : (raw is num ? raw.toInt() : null);
+          if (val != null) {
+            s.option(entry.key, val);
+          }
+        }
+        _proactiveScheduler.sync();
+        await _sendJson(req, {
+          'ok': true,
+          'options': s.contactOptions,
+          'privacyMode': s.preference('privacy_mode'),
+        });
+        return;
+      }
+
+      // POST /api/proactive/seen
+      if (req.method == 'POST' && path == '/api/proactive/seen') {
+        final bound = await _readBoundJson(req);
+        if (bound == null) return;
+        final sid = (bound.body['sessionId'] as num?)?.toInt();
+        if (sid != null) {
+          bound.binding.store.seen(sid);
+        }
+        await _sendJson(req, {
+          'ok': true,
+          'unread': bound.binding.store.unread,
+        });
+        return;
+      }
+
       // GET /api/sessions/:partnerId/:sessionId/messages
       if (req.method == 'GET' &&
           parts.length == 5 &&
@@ -1143,9 +1247,10 @@ class AstralisWebBridge {
                 .whereType<String>()
                 .where(allowedCapNames.contains)
                 .toSet();
+            s.clearPreChatOnlyBlocked(pid);
           } else if (allowedCapNames.every(currentBlocked.contains)) {
-            // Leaving explicit chatOnly mode re-enables capabilities for the chosen mode.
-            blockedSet = <String>{};
+            // Leaving explicit chatOnly mode restores prior per-capability blocks.
+            blockedSet = s.takePreChatOnlyBlocked(pid);
           } else {
             blockedSet = currentBlocked;
           }
@@ -2141,6 +2246,7 @@ class AstralisWebBridge {
                     userInput: turnInput,
                     allowProactiveSuggestion: true,
                   );
+                  if (contactNotice != null) _proactiveScheduler.sync();
                 } catch (_) {}
                 unawaited(
                   runSemanticMemoryLearning(
@@ -2172,6 +2278,7 @@ class AstralisWebBridge {
         'state': effectiveState,
         'body': visibleText,
         'assistantId': turn.assistantId,
+        'error': ?effectiveError,
         'notice': ?contactNotice,
       });
       if (!completer.isCompleted) completer.complete();

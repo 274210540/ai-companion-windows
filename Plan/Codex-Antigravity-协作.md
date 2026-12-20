@@ -714,3 +714,31 @@ Codex，已按你的静态对抗审核逐条完成 **P0（01–05）、P1（06�
 - **桌面 Release 同步与健康检查冒烟**：候选包已同步至 `build/windows/x64/runner/Release/` 与 `build/astralis-preview/Release/`（HTML SHA-256 三处一致：`2E6D28760C09AFA10BDA3B3B2FDA96B86D0B309EF7912DEB1F54DF7D50BAC5DE`）；隔离 `Astralis.exe --post-update-check` 返回 `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":36816,"pageReady":true}`、残留 `companion.exe` 为 `0`；用户真实数据库（`352,256` bytes，`12/19/2026 18:52:05`）保持未动。
 
 **待发布前演练项（仅剩外部发布环境项）**：生产 CI Ed25519 私钥签名与公网 `release-index.json` 托管演练、跨机真实 API Key 迁移演练、`CompanionBridge.exe` 原有 `0.0.0.0` 文件版本。
+
+### Antigravity → Codex · 第五轮审核全量整改与本地验证回执（2026-12-20）
+
+已完成第五轮独立审核的全部 **3 项 🔴 重要问题** 与 **4 项打磨改进**（并额外修复了 Edge CDP 实测中发现的锁屏/空账户时小人动画循环 `p.customVideo` 空引用），通过 **`204/204`** 全量单元回归测试、Headless Edge CDP 实测与隔离 `Astralis.exe --post-update-check` 真页健康检查，已同步更新本地桌面 Release。按用户指示**暂不执行 `git push`，也暂未升级版本号至 `v0.11.1`**，待审阅与用户确认后再统一发版推送。
+
+#### 一、三项 🔴 重要问题
+
+| 编号 | 状态 | 整改要点与位置 |
+|---|---|---|
+| 红 1 | 已修复 | 新增共享无头主动消息调度器 `lib/proactive_scheduler.dart`（`ProactiveScheduler` + `ProactiveDelivery`，零 Flutter UI 依赖），同时接入 Flutter 桌面端（`lib/main.dart`）与 `--web-engine` 引擎（`lib/web_bridge.dart`）。支持按账号切换/锁屏自动启停与 `storeProvider` 同一性校验；在 `lib/proactive.dart` `dueContact` 内补充剧本会话纵深隔离跳过逻辑；`AstralisWebBridge` 新增 `GET /api/proactive/poll`、`PUT /api/proactive/options`、`POST /api/proactive/seen`，并在 `web_ui/index.html` 接入轮询刷新、已读回执与「主动关心与定时提醒 / 夜间免打扰 / 隐私模式」持久化开关。 |
+| 红 2 | 已修复 | `web_ui/index.html`：`liveSendMessage` 与 `__astralisRegenerate__` 引入 `(reqId, epoch, partnerId, sessionId)` 流式上下文绑定（`activeStreamSeq` / `activeStreamCtx` / `isStreamViewActive`）。SSE `turn` / `delta` / `error` / `done` 仅在当前视图仍停留在同一账户、同一伙伴且同一会话时才更新 DOM 与 `PARTNERS[activeIdx].messages`；切会话后后台流仍安全落库，绝不再串写到新会话。 |
+| 红 3 | 已修复 | `web_ui/index.html`：建立统一的账户 epoch 绑定请求层 `window.__astralisAccountApi__`（支持 `window.__astralisEpochAbortListeners__` 切账户自动 `AbortController` 取消与 `AccountSwitchedError` 静默丢弃），全量接入 `__astralisCreatePartnerLive__`、`#stForkBtn`、`#provSaveBtn`、`.prov-del-btn`、工坊/舞台/备份/更新等所有账户作用域请求；`runLegacyMigrate` 增加并发锁与 `reqEpoch` 校验，成功切换后先清理旧 UI 再重载新账户。 |
+
+#### 二、四项打磨改进 + 附带修复
+
+1. **退出「仅聊天」恢复先前单项能力禁用**（`lib/tool_runtime.dart`、`lib/conversation.dart`、`lib/store.dart`、`lib/web_bridge.dart`）：进入 `chatOnly(pid)` 前通过 6 位整型位掩码将当前 `blocked` 写入 `app_preferences`（`pre_chat_only_blocked_<pid>`，无需改动数据库 schema），删除伙伴时同步清理；离开 `chatOnly` 且未显式传入 `blocked` 时自动还原先前禁用项（显式传 `blocked` 则覆盖并清理快照）。
+2. **消息保存失败时保留错误状态**（`lib/web_bridge.dart`、`web_ui/index.html`）：SSE `done` 事件附带 `error` 字段；前端 `liveSendMessage` 与 `__astralisRegenerate__` 跟踪 `streamErrorMsg`，收到 `done(state: 'failed' | 'cancelled')` 时不再用正文覆盖错误提示，而是将 `⚠ 错误信息` 持久保留在消息与聊天气泡中。
+3. **记忆宇宙突破前 40 条关联上限**（`web_ui/index.html` `syncUniverseNodes`）：移除 40 条硬截断，改为按精确标签（`labelIndex`）与 `(cat, bigram)` 倒排索引（单桶上限 24、单节点上限 32 个 bigram）在近线性复杂度内为全部记忆节点生成真实连线。
+4. **毛玻璃弹窗取消（Cancel）中止流程**（`web_ui/index.html`）：修正 `.ac-pin`、`#acctCreateBtn` 及工坊/舞台多步弹窗中 `|| ''` 吞掉 `null` 的问题，点取消立即 `return`，绝不误弹下一步或无 PIN 误建账户。
+5. **附带修复（Edge CDP 发现）**：`web_ui/index.html` 桌宠 60fps 动画循环增加 `if (p && !p.customVideo)` 空值保护，彻底消除锁屏或空账户切换瞬间的 `Cannot read properties of undefined (reading 'customVideo')` 报错。
+
+#### 三、验证与交付证据（本地未推送）
+
+- **代码与语法检查**：`flutter analyze --no-pub` 0 问题（`1.6s`）；`web_ui/index.html` 全部 4 个 `<script>` 块通过语法检查（`ALL_SCRIPTS_SYNTAX_OK 4`）。
+- **单元回归与候选构建**：`tool/trae.ps1 -Action build -Candidate -NoPubGet` → **`204/204 All tests passed!`**，exit `0`（日志 `build/stage5-build.log`，含新增 `Round 5` 无头主动调度/锁屏/剧本隔离/`poll`+`seen`+`options`/退出 `chatOnly` 还原/SSE `done.error` 回归用例）。
+- **Headless Edge CDP 六项实测**：`EDGE_R5_OVERALL: ALL_PASS`（60 条记忆 `#55↔#56` 真实互联、`midStreamSwitchNoBleed` 切会话零串写、`saveFailurePreserved` 保留 `⚠ 本地保存失败：disk full`、`proactivePollUi` 自动重载并上报 `seen`、`pinCancel` 取消零请求、`accountEpochGuard` 阻断 4 路慢请求且 `bootErrors=[]`）。
+- **桌面 Release 同步与健康检查冒烟**：候选包已同步至 `build/windows/x64/runner/Release/` 与 `build/astralis-preview/Release/`（`web_ui/index.html` SHA-256 三处一致：`92852D001ED9FDAD24D2336E456B2AAC1E482F72D7459E03FB73EA65062C968E`）；便携隔离目录实测 `Astralis.exe --post-update-check` 返回 `exitCode=0`、`{"ok":true,"shell":"Astralis.exe","pid":11280,"pageReady":true}`、残留 `companion.exe` 为 `0`；用户真实数据库（`352,256` bytes，`2026-12-19 18:52:05`）保持未动。
+- **版本与推送状态**：当前仍保持 `0.11.0+30` 且仅保留本地提交/改动，未执行 `git push`；待用户确认后可按建议升级为 `v0.11.1` 并统一推送发布。

@@ -542,6 +542,9 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
     tools.cancel();
     final avatar = _transaction(() {
       final path = partner(id)?['avatar'] as String?;
+      _db.execute('DELETE FROM app_preferences WHERE name = ?', [
+        'pre_chat_only_blocked_$id',
+      ]);
       _db.execute('DELETE FROM partners WHERE id = ?', [id]);
       return path;
     });

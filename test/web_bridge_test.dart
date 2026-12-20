@@ -1003,8 +1003,8 @@ void main() {
       expect(pJson['blockedCapabilities'], containsAll(['commands', 'browser']));
       expect(store.tools.blocked(pid), containsAll(['commands', 'browser']));
 
-      // 4. Round 4 Red #2: explicit chatOnly blocks ALL capabilities & sets title '仅聊天';
-      //    leaving chatOnly re-enables capabilities for the chosen mode.
+      // 4. Round 4 Red #2 + Round 5 Polish #1: explicit chatOnly blocks ALL capabilities & sets title '仅聊天';
+      //    leaving chatOnly restores prior per-capability blocks instead of enabling everything.
       final chatOnlyRes = await req(
         'PUT',
         '/api/permissions/$pid',
@@ -1029,6 +1029,15 @@ void main() {
       expect(rvJson['chatOnly'], isFalse);
       expect(rvJson['permissionMode'], 'review');
       expect(rvJson['permissionTitle'], '自动审查');
+      expect(store.tools.blocked(pid), equals({'commands', 'browser'}));
+
+      // Providing an explicit blocked list overrides & clears saved snapshot.
+      final explicitRes = await req(
+        'PUT',
+        '/api/permissions/$pid',
+        json: {'mode': 'full', 'chatOnly': false, 'blocked': <String>[]},
+      );
+      expect(explicitRes.status, 200);
       expect(store.tools.blocked(pid), isEmpty);
 
       // 5. Round 4 Red #4: ordinary chat completion runs shared learn() hook, while RP does NOT
@@ -1078,6 +1087,200 @@ void main() {
       expect(store.memories(pid, confirmed: false).length, memCountBeforeRp);
     },
   );
+
+  test(
+    'Round 5: headless Web-engine ProactiveScheduler delivers due plans, respects account lock & RP isolation, and exposes poll/seen/options APIs',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('astralis_r5_proactive_');
+      final accounts = ProfileManager(DataRoot(dir));
+      await accounts.initialize();
+      const vault = FlutterSecureStorage();
+      var fakeNow = DateTime(2026, 12, 20, 14, 0);
+      final bridge = AstralisWebBridge(
+        accounts: accounts,
+        themeController: ThemeController(),
+        token: 'r5-proactive-token-123456',
+        vault: vault,
+        client: _FailingChatClient(),
+        proactiveTickInterval: const Duration(hours: 1),
+        nowProvider: () => fakeNow,
+      );
+      final port = await bridge.start();
+      final http = HttpClient();
+      addTearDown(() async {
+        http.close(force: true);
+        await bridge.close();
+        accounts.dispose();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      Future<({int status, Map<String, dynamic> body})> req(
+        String method,
+        String path, {
+        Map<String, dynamic>? json,
+      }) async {
+        final r = await http.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        r.headers.set('X-Astralis-Token', 'r5-proactive-token-123456');
+        if (json != null) {
+          r.headers.contentType = ContentType.json;
+          r.write(jsonEncode(json));
+        }
+        final resp = await r.close();
+        final text = await utf8.decodeStream(resp);
+        return (
+          status: resp.statusCode,
+          body: text.isEmpty
+              ? <String, dynamic>{}
+              : jsonDecode(text) as Map<String, dynamic>,
+        );
+      }
+
+      final store = accounts.store!;
+      final pid = store.savePartner(null, {'name': '星澜', 'description': '测试伙伴'});
+      final sid = store.newSession(pid);
+
+      // Enable proactive reminders via Web API (no quiet hours blocking 14:00)
+      final optRes = await req(
+        'PUT',
+        '/api/proactive/options',
+        json: {
+          'options': {'enabled': 1, 'remind': 1, 'quiet': 0},
+          'privacyMode': false,
+        },
+      );
+      expect(optRes.status, 200);
+      expect((optRes.body['options'] as Map)['enabled'], 1);
+
+      // Schedule a reminder due 5 minutes ago
+      store.schedule(
+        pid,
+        sid,
+        'remind',
+        '记得喝温水',
+        fakeNow.subtract(const Duration(minutes: 5)),
+        origin: '测试提醒',
+      );
+
+      // Also verify defense-in-depth RP isolation: an RP session rule must be skipped
+      final rpImp = await req(
+        'POST',
+        '/api/rp/import',
+        json: {
+          'fileName': 'rp_iso.json',
+          'dataBase64': base64Encode(utf8.encode(jsonEncode({
+            'spec': 'chara_card_v2',
+            'data': {'name': '剧本角色'},
+          }))),
+        },
+      );
+      final rpCharId = (rpImp.body['asset'] as Map)['id'] as int;
+      final rpSid = store.startRpSession(characterId: rpCharId, partnerId: pid);
+      store.schedule(
+        pid,
+        rpSid,
+        'remind',
+        '不该触发的剧本提醒',
+        fakeNow.subtract(const Duration(minutes: 10)),
+        origin: '越界测试',
+      );
+
+      // Initial poll before tick
+      final poll0 = await req('GET', '/api/proactive/poll');
+      expect(poll0.status, 200);
+      final baseId = poll0.body['latestMessageId'] as int;
+
+      // Run headless proactive tick (no Flutter UI mounted!)
+      final delivery = await bridge.tickProactive();
+      expect(delivery, isNotNull);
+      expect(delivery!.row['session_id'], sid);
+      expect(delivery.text, contains('记得喝温水'));
+      // RP session must NOT receive any proactive message
+      expect(
+        store.messages(pid, rpSid).where((m) => (m['body'] as String).contains('不该触发')),
+        isEmpty,
+      );
+
+      // Poll with sinceId returns the newly delivered message
+      final poll1 = await req('GET', '/api/proactive/poll?sinceId=$baseId');
+      expect(poll1.status, 200);
+      final deliveries = poll1.body['deliveries'] as List;
+      expect(deliveries.length, 1);
+      expect((deliveries.first as Map)['sessionId'], sid);
+      expect((deliveries.first as Map)['body'], contains('记得喝温水'));
+      expect(poll1.body['unread'], 1);
+
+      // Mark session seen
+      final seenRes = await req('POST', '/api/proactive/seen', json: {'sessionId': sid});
+      expect(seenRes.status, 200);
+      expect(seenRes.body['unread'], 0);
+
+      // Lock account: scheduler must not deliver while locked (store == null)
+      await accounts.setActivePin('1234');
+      store.schedule(
+        pid,
+        sid,
+        'remind',
+        '锁定期间不应投递',
+        fakeNow.subtract(const Duration(minutes: 1)),
+        origin: '锁屏测试',
+      );
+      await accounts.lockActiveProfile();
+      expect(await bridge.tickProactive(), isNull);
+
+      // Unlock and verify SSE done event carries 'error' on stream failure
+      final activeId = accounts.listProfiles().firstWhere((p) => p.isActive).id;
+      await accounts.switchProfile(activeId, pin: '1234');
+      final unlockedStore = accounts.store!;
+      final provId = unlockedStore.saveProvider(
+        name: 'FailProv',
+        kind: 'openai_compatible',
+        base: 'http://127.0.0.1:9999/v1',
+        reference: 'fail_ref',
+        enabled: true,
+        models: [
+          CatalogModel(
+            'fail-model',
+            name: 'FailModel',
+            enabled: true,
+            source: 'manual',
+            fetchedAt: 1,
+          ),
+        ],
+        checkedAt: 1,
+      );
+      final mid = unlockedStore.catalog(provId).first['id'] as int;
+      unlockedStore.assignModel(pid, mid);
+
+      final failReq = await http.postUrl(
+        Uri.parse('http://127.0.0.1:$port/api/chat/stream'),
+      );
+      failReq.headers.set('X-Astralis-Token', 'r5-proactive-token-123456');
+      failReq.headers.contentType = ContentType.json;
+      failReq.write(jsonEncode({'partnerId': pid, 'sessionId': sid, 'input': '触发流错误'}));
+      final failRes = await failReq.close();
+      final sseBody = await utf8.decodeStream(failRes);
+      expect(failRes.statusCode, 200);
+      expect(sseBody, contains('event: error'));
+      expect(sseBody, contains('event: done'));
+      expect(sseBody, contains('"state":"failed"'));
+      expect(sseBody, contains('"error":"模拟上游中断"'));
+    },
+  );
+}
+
+class _FailingChatClient implements ChatClient {
+  @override
+  Stream<String> stream({
+    required String base,
+    required String model,
+    required String secret,
+    required List<PromptMessage> messages,
+    void Function()? onAccepted,
+  }) => Stream<String>.error(const ChatProblem('upstream', '模拟上游中断'));
 }
 
 class _CapturingChatClient implements ChatClient {

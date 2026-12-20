@@ -71,11 +71,57 @@ extension Conversation on Store {
         : 3;
   }
 
-  void chatOnly(int partner) => tools.setPartner(
-    partner,
-    tools.mode(partner),
-    Capability.values.map((c) => c.name).toSet(),
-  );
+  String _preChatOnlyKey(int partner) => 'pre_chat_only_blocked_$partner';
+
+  int _encodeBlockedCaps(Set<String> caps) {
+    var mask = 0;
+    for (var i = 0; i < Capability.values.length; i++) {
+      if (caps.contains(Capability.values[i].name)) mask |= 1 << i;
+    }
+    return mask;
+  }
+
+  Set<String> _decodeBlockedCaps(int mask) {
+    final out = <String>{};
+    for (var i = 0; i < Capability.values.length; i++) {
+      if ((mask & (1 << i)) != 0) out.add(Capability.values[i].name);
+    }
+    return out;
+  }
+
+  void chatOnly(int partner) {
+    if (!tools.isChatOnly(partner)) {
+      _db.execute(
+        'INSERT OR REPLACE INTO app_preferences(name,value) VALUES(?,?)',
+        [_preChatOnlyKey(partner), _encodeBlockedCaps(tools.blocked(partner))],
+      );
+    }
+    tools.setPartner(
+      partner,
+      tools.mode(partner),
+      Capability.values.map((c) => c.name).toSet(),
+    );
+  }
+
+  Set<String> takePreChatOnlyBlocked(int partner) {
+    final key = _preChatOnlyKey(partner);
+    final row = _db.select('SELECT value FROM app_preferences WHERE name=?', [
+      key,
+    ]).firstOrNull;
+    if (row == null) return <String>{};
+    _db.execute('DELETE FROM app_preferences WHERE name=?', [key]);
+    final decoded = _decodeBlockedCaps(row['value'] as int);
+    if (Capability.values.every((c) => decoded.contains(c.name))) {
+      return <String>{};
+    }
+    return decoded;
+  }
+
+  void clearPreChatOnlyBlocked(int partner) {
+    _db.execute('DELETE FROM app_preferences WHERE name=?', [
+      _preChatOnlyKey(partner),
+    ]);
+  }
 
   List<Record> turnMemories(int partner, int user) {
     final writes = _db.select(
