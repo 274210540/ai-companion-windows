@@ -1204,6 +1204,195 @@
     background: var(--glass-strong); color: var(--ink); font-size: 12px; outline: none;
   }
   .parity-input-sm:focus { border-color: var(--rim-strong); }
+  .glass-confirm-body {
+    font-size: 12.5px; line-height: 1.55; color: var(--ink-soft);
+    white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow-y: auto;
+    padding: 10px 12px; border-radius: 12px; border: 1px solid var(--rim); background: var(--glass);
+  }
+  .mini-pill-btn.danger {
+    background: rgba(255, 92, 114, 0.22); border-color: rgba(255, 118, 134, 0.55); color: #ffb3be;
+  }
+  .mini-pill-btn.danger:hover { background: rgba(255, 92, 114, 0.34); color: #fff; }
+  [data-palette="daylight"] .mini-pill-btn.danger,
+  [data-palette="warm"] .mini-pill-btn.danger,
+  [data-palette="sakura"] .mini-pill-btn.danger {
+    background: rgba(214, 54, 78, 0.14); border-color: rgba(214, 54, 78, 0.45); color: #a81e36;
+  }
+  .u-action-btn:disabled { opacity: 0.38; cursor: not-allowed; transform: none !important; }
+  .u-action-btn.danger {
+    border-color: rgba(255, 118, 134, 0.40); background: rgba(255, 92, 114, 0.14); color: #ffadb8;
+  }
+  .u-action-btn.danger:hover:not(:disabled) { background: rgba(255, 92, 114, 0.26); color: #fff; }
+  .u-action-btn.primary {
+    border-color: rgba(130, 184, 255, 0.55); background: rgba(96, 152, 255, 0.28); color: #f2f7ff;
+  }
+  .u-action-btn.primary:hover:not(:disabled) { background: rgba(96, 152, 255, 0.42); }
+  .u-edit-form { display: none; flex-direction: column; gap: 9px; overflow-y: auto; flex: 1; min-height: 0; padding-right: 2px; }
+  .u-edit-form.open { display: flex; }
+  .u-edit-label { font-size: 11px; color: rgba(206, 222, 252, 0.72); margin-bottom: 3px; display: block; }
+  .u-edit-input, .u-edit-select, .u-edit-textarea {
+    width: 100%; padding: 8px 10px; border-radius: 10px;
+    border: 1px solid rgba(176, 206, 255, 0.22); background: rgba(10, 16, 36, 0.72);
+    color: #eef4ff; font-size: 12.5px; outline: none; font-family: inherit;
+  }
+  .u-edit-select option { background: #101730; color: #eef4ff; }
+  .u-edit-input:focus, .u-edit-select:focus, .u-edit-textarea:focus { border-color: rgba(132, 186, 255, 0.62); }
+  .u-edit-textarea { resize: vertical; min-height: 92px; line-height: 1.5; }
+  .u-edit-check {
+    display: flex; align-items: center; gap: 7px; font-size: 12px; color: rgba(220, 234, 255, 0.88);
+    cursor: pointer; user-select: none;
+  }
+  @keyframes msgLocatePulse {
+    0%   { box-shadow: 0 0 0 0 rgba(126, 186, 255, 0.82); transform: scale(1); }
+    22%  { box-shadow: 0 0 0 8px rgba(126, 186, 255, 0.34), 0 0 28px rgba(138, 178, 255, 0.45); transform: scale(1.012); }
+    70%  { box-shadow: 0 0 0 4px rgba(126, 186, 255, 0.22); transform: scale(1); }
+    100% { box-shadow: 0 0 0 0 rgba(126, 186, 255, 0); transform: scale(1); }
+  }
+  .msg-row.msg-locate-flash .msg-bubble {
+    animation: msgLocatePulse 2.4s ease-out 1;
+    border-color: rgba(146, 198, 255, 0.85) !important;
+  }
+  .msg-tool-trace {
+    max-width: 100%;
+    margin-bottom: 6px;
+    border-radius: 14px;
+    border: 1px solid rgba(154, 196, 255, 0.24);
+    background: rgba(16, 26, 48, 0.56);
+    backdrop-filter: blur(16px);
+    padding: 6px 10px;
+    font-size: 11.5px;
+    color: var(--ink-soft);
+  }
+  .msg-tool-trace > summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+    color: #d6e8ff;
+    user-select: none;
+  }
+  .msg-tool-trace > summary::-webkit-details-marker { display: none; }
+  .msg-tool-trace-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .msg-tool-step {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .msg-tool-step-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: #eef5ff;
+  }
+  .msg-tool-step-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(114, 180, 255, 0.18);
+    color: #b8dcff;
+  }
+  .msg-tool-step-badge.done { background: rgba(74, 212, 152, 0.18); color: #9af0c8; }
+  .msg-tool-step-badge.failed { background: rgba(244, 102, 128, 0.2); color: #ffb4c2; }
+  .msg-tool-step-badge.waiting { background: rgba(246, 196, 102, 0.22); color: #ffe0a3; }
+  .msg-tool-step-pre {
+    margin: 2px 0 0;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: rgba(6, 10, 20, 0.55);
+    color: rgba(226, 238, 255, 0.86);
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+  .tool-risk-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+  }
+  .tool-risk-badge.low { background: rgba(88, 178, 255, 0.2); color: #c4e4ff; border-color: rgba(118, 192, 255, 0.4); }
+  .tool-risk-badge.medium { background: rgba(246, 186, 86, 0.22); color: #ffe2a8; border-color: rgba(246, 194, 104, 0.45); }
+  .tool-risk-badge.high { background: rgba(232, 74, 98, 0.24); color: #ffc2cc; border-color: rgba(244, 114, 134, 0.5); }
+  .tool-approval-code {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(6, 11, 22, 0.72);
+    border: 1px solid rgba(160, 198, 255, 0.2);
+    color: #e4f0ff;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 190px;
+    overflow-y: auto;
+  }
+  .perm-mode-hint {
+    margin-top: 6px;
+    padding: 8px 11px;
+    border-radius: 10px;
+    background: rgba(126, 176, 255, 0.09);
+    border: 1px solid rgba(146, 194, 255, 0.18);
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--ink-soft);
+  }
+  .perm-runs-details {
+    margin-top: 2px;
+    border-radius: 12px;
+    border: 1px solid var(--rim);
+    background: rgba(255, 255, 255, 0.03);
+    padding: 8px 12px;
+  }
+  .perm-runs-details > summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .perm-runs-list {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 150px;
+    overflow-y: auto;
+  }
+  .perm-run-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 11px;
+    line-height: 1.4;
+  }
 </style>
 </head>
 <body data-palette="starlight">
@@ -1558,7 +1747,7 @@
       <div>
         <div class="section-label" style="padding:0 2px 7px;"><span class="num">04</span>记忆宇宙</div>
         <div class="universe-preview bouncy" id="ctxUniverseCard">
-          <div style="font-size:14px;font-weight:650;">9 颗星辰记忆</div>
+          <div style="font-size:14px;font-weight:650;" id="ctxUniverseCount">0 颗星辰记忆</div>
           <div style="font-size:11px;opacity:.82;">点击展开 3D 沉浸星图 ↗</div>
         </div>
       </div>
@@ -1679,31 +1868,42 @@
             <button class="seg-btn" data-lvl="完整权限">完整权限</button>
           </div>
         </div>
+        <div class="perm-mode-hint" id="permModeHint">当前伙伴处于仅聊天模式，已禁用全部本机工具。</div>
       </div>
 
       <div class="set-card">
         <div class="set-row">
           <div>
-            <div class="set-row-title">本地工作区文件读取</div>
-            <div class="set-row-desc">仅允许读取你明确授权的文件夹，自动过滤敏感路径与凭据。</div>
+            <div class="set-row-title">本地文件读写与检索</div>
+            <div class="set-row-desc">支持列出目录、读取文本、按名查找、全文检索与安全写入，自动屏蔽系统与凭据目录。</div>
           </div>
           <div class="switch" id="permFileSwitch" data-cap="files"></div>
         </div>
         <div class="set-row">
           <div>
-            <div class="set-row-title">独立受控浏览器与网页查看</div>
-            <div class="set-row-desc">仅在你主动发起时打开受控浏览器并读取目标网页内容。</div>
-          </div>
-          <div class="switch" id="permReminderSwitch" data-cap="browser"></div>
-        </div>
-        <div class="set-row">
-          <div>
-            <div class="set-row-title">系统命令执行（高危需每次弹窗确认）</div>
-            <div class="set-row-desc">默认关闭；开启后仍须逐条预览影响并由你手动点击批准。</div>
+            <div class="set-row-title">Git 与 PowerShell 命令行</div>
+            <div class="set-row-desc">支持 Git 状态/差异及非交互式 PowerShell；完整权限下免确认直接执行，保留防提权与凭据脱敏。</div>
           </div>
           <div class="switch" id="permCmdSwitch" data-cap="commands"></div>
         </div>
+        <div class="set-row">
+          <div>
+            <div class="set-row-title">独立受控浏览器（桌面扩展能力）</div>
+            <div class="set-row-desc">预留桌面端受控浏览权限标记，不影响基础时间、文件与命令工具。</div>
+          </div>
+          <div class="switch" id="permReminderSwitch" data-cap="browser"></div>
+        </div>
       </div>
+
+      <details class="perm-runs-details" id="permRunsDetails">
+        <summary>
+          <span>近期工具执行审计记录</span>
+          <span style="font-size:11px;opacity:.72;" id="permRunsCount">点击展开</span>
+        </summary>
+        <div class="perm-runs-list" id="permRunsList">
+          <div style="font-size:11.5px;color:var(--ink-muted);">暂无工具执行记录</div>
+        </div>
+      </details>
 
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--ink-muted);">
         <span>所有权限更改即时生效并持久化至本地 SQLite</span>
@@ -2162,7 +2362,7 @@
           <button class="u-filter-pill" data-cat="限时"><span class="u-dot" style="background:#f496c4"></span>限时</button>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <button class="u-birth-btn bouncy" id="uBirthBtn">✦ 模拟星辰诞生</button>
+          <button class="u-birth-btn bouncy" id="uBirthBtn">＋ 新建记忆</button>
           <button class="icon-btn bouncy" id="closeUniverseBtn" style="color:#fff;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);">✕</button>
         </div>
       </div>
@@ -2171,19 +2371,56 @@
           <span class="u-cat-chip" id="uDetailCat"><span class="u-dot" style="background:#6cc8ff"></span>偏好</span>
           <button class="icon-btn bouncy" id="uDetailClose" style="width:26px;height:26px;color:#dce8ff;">✕</button>
         </div>
-        <div>
-          <div style="font-size:16px;font-weight:650;line-height:1.4;" id="uDetailTitle">偏爱窗外流星与静谧夜空</div>
-          <div style="font-size:11.5px;color:rgba(196,214,248,0.62);margin-top:4px;" id="uDetailTemporal">长期记忆 · 已确认</div>
+        <div id="uDetailView" style="display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;">
+          <div>
+            <div style="font-size:16px;font-weight:650;line-height:1.4;" id="uDetailTitle">偏爱窗外流星与静谧夜空</div>
+            <div style="font-size:11.5px;color:rgba(196,214,248,0.62);margin-top:4px;" id="uDetailTemporal">长期记忆 · 已确认</div>
+          </div>
+          <div class="u-meta-box" style="overflow-y:auto;max-height:150px;"><div style="font-size:10.5px;opacity:.65;margin-bottom:4px;">记忆内容</div><div id="uDetailQuote" style="white-space:pre-wrap;word-break:break-word;"></div></div>
+          <div class="u-meta-box">
+            <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px;"><span>星辰共振强度</span><span id="uDetailWeight">94%</span></div>
+            <div style="height:5px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;"><div id="uDetailBar" style="width:94%;height:100%;border-radius:999px;background:linear-gradient(90deg,#6cc8ff,#b99cff);"></div></div>
+          </div>
+          <div class="u-action-row" style="margin-top:auto;">
+            <button type="button" class="u-action-btn bouncy" id="uLocateBtn">定位原文</button>
+            <button type="button" class="u-action-btn bouncy" id="uEditBtn">修正星辰</button>
+          </div>
+          <div class="u-action-row" style="margin-top:-4px;">
+            <button type="button" class="u-action-btn danger bouncy" id="uDeleteBtn">删除星辰</button>
+          </div>
         </div>
-        <div class="u-meta-box"><div style="font-size:10.5px;opacity:.65;margin-bottom:4px;">来源对话摘录</div><div id="uDetailQuote"></div></div>
-        <div class="u-meta-box">
-          <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:6px;"><span>星辰共振强度</span><span id="uDetailWeight">94%</span></div>
-          <div style="height:5px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;"><div id="uDetailBar" style="width:94%;height:100%;border-radius:999px;background:linear-gradient(90deg,#6cc8ff,#b99cff);"></div></div>
-        </div>
-        <div class="u-action-row">
-          <button class="u-action-btn bouncy" onclick="showToast('已定位至记忆来源消息')">定位原文</button>
-          <button class="u-action-btn bouncy" onclick="showToast('打开记忆修正微调')">修正星辰</button>
-        </div>
+        <form class="u-edit-form" id="uDetailEditForm">
+          <div>
+            <label class="u-edit-label" for="uEditType">记忆类型</label>
+            <select class="u-edit-select" id="uEditType">
+              <option value="喜好／雷点">喜好／雷点</option>
+              <option value="基本信息">基本信息</option>
+              <option value="共同经历">共同经历</option>
+              <option value="关系里程碑">关系里程碑</option>
+              <option value="重要语句">重要语句</option>
+            </select>
+          </div>
+          <div>
+            <label class="u-edit-label" for="uEditLabel">星辰标题 / 标签（可选，最多 80 字）</label>
+            <input class="u-edit-input" id="uEditLabel" maxlength="80" placeholder="例如：喜欢手冲浅烘咖啡" autocomplete="off" />
+          </div>
+          <div>
+            <label class="u-edit-label" for="uEditBody">记忆正文（必填）</label>
+            <textarea class="u-edit-textarea" id="uEditBody" maxlength="4000" placeholder="输入清晰、准确的记忆内容…"></textarea>
+          </div>
+          <div>
+            <label class="u-edit-label" for="uEditEventDay">限时 / 纪念日期（可选，如 2026-12-25）</label>
+            <input class="u-edit-input" id="uEditEventDay" maxlength="20" placeholder="YYYY-MM-DD（留空为长期记忆）" autocomplete="off" />
+          </div>
+          <label class="u-edit-check">
+            <input type="checkbox" id="uEditConfirmed" checked />
+            <span>标记为已确认记忆（立即参与日常对话回忆）</span>
+          </label>
+          <div class="u-action-row" style="margin-top:auto;padding-top:4px;">
+            <button type="button" class="u-action-btn bouncy" id="uEditCancelBtn">取消</button>
+            <button type="submit" class="u-action-btn primary bouncy" id="uEditSaveBtn">保存修改</button>
+          </div>
+        </form>
       </div>
       <div class="universe-tip" id="universeTip">悬停星球暂停轨道 · 点击展开详情卡 · 滚轮缩放 / 拖拽视角</div>
     </div>
@@ -2244,6 +2481,39 @@
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
         <button class="mini-pill-btn bouncy" id="glassPromptCancelBtn">取消</button>
         <button class="mini-pill-btn on bouncy" id="glassPromptOkBtn">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-app Spatial Glass Confirm Modal (replaces native window.confirm) -->
+  <div class="overlay-backdrop" id="glassConfirmOverlay" style="z-index:96;">
+    <div class="modal-card" style="width:430px;max-width:92vw;height:auto;gap:12px;">
+      <div class="studio-eyebrow" id="glassConfirmEyebrow">星澜 · 操作确认</div>
+      <div id="glassConfirmTitle" class="studio-title" style="font-size:16.5px;line-height:1.4;">请确认</div>
+      <div id="glassConfirmBody" class="glass-confirm-body" style="display:none;"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+        <button type="button" class="mini-pill-btn bouncy" id="glassConfirmCancelBtn">取消</button>
+        <button type="button" class="mini-pill-btn on bouncy" id="glassConfirmOkBtn">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-app Agent Tool Execution Approval Modal -->
+  <div class="overlay-backdrop" id="toolApprovalOverlay" style="z-index:97;">
+    <div class="modal-card" style="width:480px;max-width:93vw;height:auto;gap:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div class="studio-eyebrow" id="toolApprovalEyebrow">本机工具 · 请求批准</div>
+        <span class="tool-risk-badge medium" id="toolApprovalRisk">中风险</span>
+      </div>
+      <div id="toolApprovalTitle" class="studio-title" style="font-size:16.5px;line-height:1.4;">伙伴请求执行本机工具</div>
+      <div id="toolApprovalSummary" class="glass-confirm-body"></div>
+      <pre id="toolApprovalDetail" class="tool-approval-code"></pre>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:2px;">
+        <span id="toolApprovalTimer" style="font-size:11.5px;color:var(--ink-muted);">剩余 60s</span>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="mini-pill-btn bouncy" id="toolApprovalDenyBtn">拒绝本次</button>
+          <button type="button" class="mini-pill-btn on bouncy" id="toolApprovalApproveBtn">允许执行</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2617,6 +2887,56 @@
   window.__cancelGlassPrompt__ = () => {
     if (_activePromptResolve) _activePromptResolve(null);
   };
+  let _activeConfirmResolve = null;
+  window.__astralisConfirm__ = (opts = {}) => new Promise((resolve) => {
+    const ov = document.getElementById('glassConfirmOverlay');
+    const eyebrowEl = document.getElementById('glassConfirmEyebrow');
+    const titleEl = document.getElementById('glassConfirmTitle');
+    const bodyEl = document.getElementById('glassConfirmBody');
+    const okBtn = document.getElementById('glassConfirmOkBtn');
+    const cancelBtn = document.getElementById('glassConfirmCancelBtn');
+    if (!ov || !titleEl || !okBtn || !cancelBtn) { resolve(false); return; }
+    if (_activeConfirmResolve) { const prev = _activeConfirmResolve; _activeConfirmResolve = null; prev(false); }
+    const cfg = typeof opts === 'string' ? { title: opts } : (opts || {});
+    if (eyebrowEl) eyebrowEl.textContent = String(cfg.eyebrow || '星澜 · 操作确认');
+    titleEl.textContent = String(cfg.title || '请确认是否继续？');
+    if (bodyEl) {
+      const text = cfg.body == null ? '' : String(cfg.body).trim();
+      bodyEl.textContent = text;
+      bodyEl.style.display = text ? 'block' : 'none';
+    }
+    okBtn.textContent = String(cfg.confirmText || '确认');
+    cancelBtn.textContent = String(cfg.cancelText || '取消');
+    okBtn.classList.toggle('danger', !!cfg.danger);
+    okBtn.classList.toggle('on', !cfg.danger);
+    ov.classList.add('open');
+    const done = (val) => {
+      if (_activeConfirmResolve !== done) return;
+      _activeConfirmResolve = null;
+      ov.classList.remove('open');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      document.removeEventListener('keydown', onKey, true);
+      ov.removeEventListener('click', onBackdrop);
+      resolve(val);
+    };
+    const onOk = () => done(true);
+    const onCancel = () => done(false);
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); onOk(); }
+    };
+    const onBackdrop = (e) => { if (e.target === ov) onCancel(); };
+    _activeConfirmResolve = done;
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    document.addEventListener('keydown', onKey, true);
+    ov.addEventListener('click', onBackdrop);
+    setTimeout(() => okBtn.focus(), 30);
+  });
+  window.__cancelGlassConfirm__ = () => {
+    if (_activeConfirmResolve) _activeConfirmResolve(false);
+  };
   function escapeHtml(raw) {
     return String(raw == null ? '' : raw)
       .replace(/&/g, '&amp;')
@@ -2941,9 +3261,26 @@
     document.getElementById('setMasterPermSwitch').classList.toggle('on', masterPermEnabled);
     const activeLvl = p.chatOnly ? '仅聊天' : p.permLevel;
     document.querySelectorAll('#permLevelGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.lvl === activeLvl));
+    const hintEl = document.getElementById('permModeHint');
+    if (hintEl) {
+      if (!masterPermEnabled) {
+        hintEl.textContent = '全局电脑协同总开关已关闭：所有伙伴均无法调用本机时间、文件或命令工具。';
+      } else if (activeLvl === '仅聊天') {
+        hintEl.textContent = '仅聊天模式：已完全禁用该伙伴的全部本机工具，仅进行纯文本陪伴对话。';
+      } else if (activeLvl === '请求批准') {
+        hintEl.textContent = '请求批准模式：读取本机时间/系统信息免确认；文件读写、Git 与 PowerShell 命令执行前都会弹窗请求批准。';
+      } else if (activeLvl === '自动审查') {
+        hintEl.textContent = '自动审查模式：时间、目录、读文件与搜索自动执行；写入文件、Git 与 PowerShell 命令执行前请求批准。';
+      } else {
+        hintEl.textContent = '完整权限模式（免确认）：直接安全执行所有已开启的本机文件与命令行工具，仍保留系统敏感目录拦截、防提权与审计记录。';
+      }
+    }
     const blocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
+    const sysCaps = window.__astralisToolCapabilities__ || null;
     document.querySelectorAll('[data-cap]').forEach(sw => {
-      sw.classList.toggle('on', !blocked.has(sw.dataset.cap));
+      const cap = sw.dataset.cap;
+      const sysOn = sysCaps ? (sysCaps[cap] !== false) : true;
+      sw.classList.toggle('on', sysOn && !blocked.has(cap));
     });
     if (window.__ASTRALIS_LIVE__ && typeof window.__renderLiveSidebar__ === 'function') {
       window.__renderLiveSidebar__();
@@ -2964,6 +3301,10 @@
       document.getElementById('ctxMoments').innerHTML = '';
       document.getElementById('studioTitle').textContent = '星澜';
       document.getElementById('universeTitle').textContent = '记忆宇宙';
+      const ctxUCnt = document.getElementById('ctxUniverseCount');
+      if (ctxUCnt) ctxUCnt.textContent = '0 颗星辰记忆';
+      const topUCnt = document.getElementById('universeCountLabel');
+      if (topUCnt) topUCnt.textContent = '0';
       renderStageAndPetVisuals();
       return;
     }
@@ -2978,13 +3319,60 @@
     `).join('');
     document.getElementById('studioTitle').textContent = p.name;
     document.getElementById('universeTitle').textContent = `${p.name}的记忆宇宙`;
+    const realMemCount = Array.isArray(p.memories) ? p.memories.length : 0;
+    const ctxUCnt = document.getElementById('ctxUniverseCount');
+    if (ctxUCnt) ctxUCnt.textContent = `${realMemCount} 颗星辰记忆`;
+    const topUCnt = document.getElementById('universeCountLabel');
+    if (topUCnt) topUCnt.textContent = String(realMemCount);
     renderStageAndPetVisuals();
     syncPermDisplay();
   }
 
+  function renderToolTraceInto(wrap, events) {
+    if (!wrap) return;
+    let details = wrap.querySelector('.msg-tool-trace');
+    if (!Array.isArray(events) || events.length === 0) {
+      if (details) details.remove();
+      return;
+    }
+    const wasOpen = details ? details.open : false;
+    if (!details) {
+      details = document.createElement('details');
+      details.className = 'msg-tool-trace';
+      const bubble = wrap.querySelector('.msg-bubble');
+      if (bubble) wrap.insertBefore(details, bubble);
+      else wrap.appendChild(details);
+    }
+    const runningCount = events.filter(ev => ev.status === 'running' || ev.status === 'waiting').length;
+    const failedCount = events.filter(ev => ev.status === 'failed').length;
+    const summaryIcon = runningCount > 0 ? '⚡' : (failedCount > 0 ? '⚠' : '✓');
+    const summaryText = runningCount > 0
+      ? `正在执行本机工具（${events.map(e => e.title || e.name).slice(-1)[0]}…）`
+      : `已调用 ${events.length} 项本机工具 · 点击查看执行记录`;
+    const stepsHtml = events.map(ev => {
+      const stLabel = ev.status === 'waiting' ? '等待批准'
+        : ev.status === 'running' ? '执行中'
+        : ev.status === 'failed' ? '已拦截/失败'
+        : '已完成';
+      const cls = ev.status === 'waiting' ? 'waiting'
+        : ev.status === 'failed' ? 'failed'
+        : ev.status === 'done' ? 'done' : '';
+      const argHint = ev.args && Object.keys(ev.args).length > 0
+        ? JSON.stringify(ev.args)
+        : '';
+      const preview = ev.preview ? `<pre class="msg-tool-step-pre">${escapeHtml(ev.preview)}</pre>` : '';
+      const argLine = argHint ? `<div style="font-size:10.5px;color:var(--ink-muted);word-break:break-all;">参数：${escapeHtml(argHint.slice(0, 180))}</div>` : '';
+      return `<div class="msg-tool-step"><div class="msg-tool-step-head"><span>${escapeHtml(ev.title || ev.name)}</span><span class="msg-tool-step-badge ${cls}">${stLabel}</span></div>${argLine}${preview}</div>`;
+    }).join('');
+    details.innerHTML = `<summary><span>${summaryIcon}</span><span>${escapeHtml(summaryText)}</span></summary><div class="msg-tool-trace-list">${stepsHtml}</div>`;
+    if (runningCount > 0 || wasOpen) details.open = true;
+  }
+  window.__astralisRenderToolTrace__ = renderToolTraceInto;
+
   function createMsgNode(m, p, isLatestAi = false) {
     const row = document.createElement('div');
     row.className = `msg-row ${m.role === 'ai' ? 'ai' : 'user'}`;
+    if (m.id != null) row.dataset.messageId = String(m.id);
     if (m.role === 'ai') {
       const av = document.createElement('div');
       av.className = 'avatar-orb';
@@ -3034,6 +3422,9 @@
       }
 
       wrap.appendChild(speaker);
+      if (Array.isArray(m.toolEvents) && m.toolEvents.length > 0) {
+        renderToolTraceInto(wrap, m.toolEvents);
+      }
       wrap.appendChild(bubble);
       wrap.appendChild(actions);
       row.appendChild(av);
@@ -3068,11 +3459,23 @@
     save.className = 'micro-chip bouncy';
     save.textContent = '保存为记忆';
     save.onclick = async () => {
-      if (!confirm('将这句话保存到「' + partner.name + '」的专属记忆？\n\n' + message.text.slice(0,160) + (message.text.length > 160 ? '…' : ''))) return;
+      const preview = message.text.slice(0, 180) + (message.text.length > 180 ? '…' : '');
+      const ok = await window.__astralisConfirm__({
+        eyebrow: '记忆宇宙 · 保存摘录',
+        title: `将这句话保存到「${partner.name}」的专属记忆？`,
+        body: preview,
+        confirmText: '保存为记忆',
+        cancelText: '取消',
+      });
+      if (!ok) return;
       save.disabled = true;
       try {
-        await window.saveAstralisMessage(partner.dbId, sessionId, message.id);
-        save.textContent = '已保存';
+        const savedOk = await window.saveAstralisMessage(partner.dbId, sessionId, message.id);
+        if (savedOk) {
+          save.textContent = '已保存';
+        } else {
+          save.disabled = false;
+        }
       } catch (_) {
         save.disabled = false;
         showToast('保存失败，请检查原消息是否还在。');
@@ -3688,7 +4091,13 @@
 
   // Permissions Modal
   const permOverlay = document.getElementById('permOverlay');
-  function openPermModal() { syncPermDisplay(); permOverlay.classList.add('open'); }
+  function openPermModal() {
+    syncPermDisplay();
+    permOverlay.classList.add('open');
+    if (typeof window.__astralisLoadToolRuns__ === 'function') {
+      window.__astralisLoadToolRuns__();
+    }
+  }
   function closePermModal() { permOverlay.classList.remove('open'); }
   document.getElementById('sidebarPermCard').addEventListener('click', openPermModal);
   document.getElementById('openPermTopBtn').addEventListener('click', openPermModal);
@@ -4168,23 +4577,187 @@
     });
     return found;
   }
+  let uEditMode = false, uEditingDbId = null;
+  function setUniverseCardMode(isEdit) {
+    uEditMode = !!isEdit;
+    const viewEl = document.getElementById('uDetailView');
+    const formEl = document.getElementById('uDetailEditForm');
+    if (viewEl) viewEl.style.display = uEditMode ? 'none' : 'flex';
+    if (formEl) formEl.classList.toggle('open', uEditMode);
+  }
   function openUniverseDetail(idx) {
-    uSelectedIdx = idx; const n = NODES[idx], st = CAT_STYLES[n.cat] || CAT_STYLES['偏好'];
+    const n = NODES[idx];
+    if (!n) return;
+    uSelectedIdx = idx;
+    uEditingDbId = null;
+    setUniverseCardMode(false);
+    const st = CAT_STYLES[n.cat] || CAT_STYLES['偏好'];
     document.getElementById('uDetailCat').innerHTML = `<span class="u-dot" style="background:${st.mid}"></span>${escapeHtml(n.cat)}`;
     document.getElementById('uDetailTitle').textContent = n.title;
     document.getElementById('uDetailTemporal').textContent = n.temporal;
-    document.getElementById('uDetailQuote').textContent = n.quote;
+    document.getElementById('uDetailQuote').textContent = n.rawBody != null ? n.rawBody : n.quote;
     document.getElementById('uDetailWeight').textContent = n.weight + '%';
     document.getElementById('uDetailBar').style.width = n.weight + '%';
+    const isLive = !!window.__ASTRALIS_LIVE__;
+    const isReal = !n.isPlaceholder && (!isLive || n.dbId != null);
+    const canLocate = !n.isPlaceholder && (!isLive || (n.sourceMessageId != null && n.sourceSessionId != null));
+    const locBtn = document.getElementById('uLocateBtn');
+    const editBtn = document.getElementById('uEditBtn');
+    const delBtn = document.getElementById('uDeleteBtn');
+    if (locBtn) {
+      locBtn.disabled = !canLocate;
+      locBtn.title = canLocate ? '跳转到来源对话并高亮定位原文' : '手动新建记忆或原消息已移除，暂无可定位原文';
+    }
+    if (editBtn) {
+      editBtn.disabled = !isReal;
+      editBtn.title = isReal ? '修正这条记忆的类型、标签或正文' : '当前为引导占位星辰';
+    }
+    if (delBtn) {
+      delBtn.disabled = !isReal;
+      delBtn.title = isReal ? '从伙伴记忆库中永久删除' : '当前为引导占位星辰';
+    }
     document.getElementById('uDetailCard').classList.add('open');
     uTargetShiftX = -115;
   }
-  function closeUniverseDetail() { uSelectedIdx = -1; document.getElementById('uDetailCard').classList.remove('open'); uTargetShiftX = 0; }
+  function openUniverseEditForm(nodeOrNull) {
+    const isEdit = !!(nodeOrNull && !nodeOrNull.isPlaceholder);
+    uEditingDbId = isEdit ? (nodeOrNull.dbId ?? null) : null;
+    setUniverseCardMode(true);
+    document.getElementById('uDetailCat').innerHTML = `<span class="u-dot" style="background:#6cc8ff"></span>${isEdit ? '修正记忆星辰' : '新建记忆星辰'}`;
+    const typeEl = document.getElementById('uEditType');
+    const labelEl = document.getElementById('uEditLabel');
+    const bodyEl = document.getElementById('uEditBody');
+    const dayEl = document.getElementById('uEditEventDay');
+    const confEl = document.getElementById('uEditConfirmed');
+    const saveEl = document.getElementById('uEditSaveBtn');
+    if (typeEl) {
+      const targetType = (isEdit && nodeOrNull.rawType) ? nodeOrNull.rawType : '喜好／雷点';
+      const hasOpt = Array.from(typeEl.options).some(o => o.value === targetType);
+      typeEl.value = hasOpt ? targetType : '喜好／雷点';
+    }
+    if (labelEl) labelEl.value = isEdit ? (nodeOrNull.rawLabel || '') : '';
+    if (bodyEl) bodyEl.value = isEdit ? (nodeOrNull.rawBody != null ? nodeOrNull.rawBody : String(nodeOrNull.quote || '').replace(/^「|」$/g, '')) : '';
+    if (dayEl) dayEl.value = isEdit ? (nodeOrNull.eventDay || '') : '';
+    if (confEl) confEl.checked = isEdit ? !!nodeOrNull.confirmed : true;
+    if (saveEl) saveEl.textContent = isEdit ? '保存修改' : '点亮星辰';
+    document.getElementById('uDetailCard').classList.add('open');
+    uTargetShiftX = -115;
+    setTimeout(() => { (isEdit ? bodyEl : labelEl)?.focus(); }, 30);
+  }
+  function closeUniverseDetail() {
+    uSelectedIdx = -1;
+    uEditingDbId = null;
+    setUniverseCardMode(false);
+    document.getElementById('uDetailCard').classList.remove('open');
+    uTargetShiftX = 0;
+  }
+  window.__astralisOpenUniverseDetail__ = openUniverseDetail;
+  window.__astralisCloseUniverseDetail__ = closeUniverseDetail;
+  window.__astralisTriggerCometBirth__ = (existingIdx) => {
+    const w = uCanvas.clientWidth || 960, h = uCanvas.clientHeight || 580;
+    if (existingIdx != null && NODES[existingIdx]) {
+      uCometBirth = { sx: w * 0.08, sy: h * 0.14, t: 0, existingIdx, node: NODES[existingIdx] };
+    }
+  };
   document.getElementById('uDetailClose').addEventListener('click', closeUniverseDetail);
   document.querySelectorAll('.u-filter-pill').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('.u-filter-pill').forEach(x => x.classList.remove('active')); b.classList.add('active'); uFilterCat = b.dataset.cat; }));
   document.getElementById('uBirthBtn').addEventListener('click', () => {
-    const w = uCanvas.clientWidth || 960, h = uCanvas.clientHeight || 580, cats = ['偏好','约定','事件','习惯','限时'];
-    uCometBirth = { sx: w*0.08, sy: h*0.14, t: 0, node: { id: NODES.length, title: `新诞生的星辰记忆 #${NODES.length+1}`, cat: cats[NODES.length%5], temporal: '刚刚点亮', quote: '「带着星尘尾迹汇入星轨的新记忆。」', weight: 98, orbit: 176+(NODES.length%5)*34, tilt: 0.56, rot: (Math.random()-0.5)*0.25, speed: 0.14, phase: Math.random()*6.28, size: 13.5, links: [] } };
+    openUniverseEditForm(null);
+  });
+  document.getElementById('uEditBtn')?.addEventListener('click', () => {
+    const n = NODES[uSelectedIdx];
+    if (!n || n.isPlaceholder) return;
+    openUniverseEditForm(n);
+  });
+  document.getElementById('uEditCancelBtn')?.addEventListener('click', () => {
+    if (uSelectedIdx >= 0 && NODES[uSelectedIdx] && uEditingDbId != null) {
+      openUniverseDetail(uSelectedIdx);
+    } else {
+      closeUniverseDetail();
+    }
+  });
+  document.getElementById('uDetailEditForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const type = document.getElementById('uEditType')?.value || '喜好／雷点';
+    const label = (document.getElementById('uEditLabel')?.value || '').trim();
+    const body = (document.getElementById('uEditBody')?.value || '').trim();
+    const eventDay = (document.getElementById('uEditEventDay')?.value || '').trim();
+    const confirmed = !!document.getElementById('uEditConfirmed')?.checked;
+    if (!body) {
+      showToast('请输入记忆正文');
+      document.getElementById('uEditBody')?.focus();
+      return;
+    }
+    if (eventDay && !/^\d{4}-\d{2}-\d{2}$/.test(eventDay)) {
+      showToast('日期格式应为 YYYY-MM-DD（或留空）');
+      document.getElementById('uEditEventDay')?.focus();
+      return;
+    }
+    if (window.__ASTRALIS_LIVE__ && typeof window.__astralisSaveMemoryForm__ === 'function') {
+      const saveBtn = document.getElementById('uEditSaveBtn');
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        await window.__astralisSaveMemoryForm__({ id: uEditingDbId, type, label, body, eventDay, confirmed });
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+      return;
+    }
+    // Offline prototype fallback
+    const cat = eventDay ? '限时' : (type === '共同经历' || type === '关系里程碑' ? '事件' : '偏好');
+    if (uSelectedIdx >= 0 && uEditingDbId != null && NODES[uSelectedIdx]) {
+      Object.assign(NODES[uSelectedIdx], {
+        rawType: type, rawLabel: label, rawBody: body, eventDay, confirmed,
+        title: (label || body).slice(0, 28), cat,
+        temporal: eventDay ? ('限时 · ' + eventDay) : (confirmed ? '长期记忆 · 已确认' : '候选记忆 · 待确认'),
+        quote: '「' + body + '」', weight: confirmed ? 92 : 76
+      });
+      openUniverseDetail(uSelectedIdx);
+      showToast('已更新记忆星辰');
+    } else {
+      const w = uCanvas.clientWidth || 960, h = uCanvas.clientHeight || 580;
+      uCometBirth = {
+        sx: w * 0.08, sy: h * 0.14, t: 0,
+        node: {
+          id: NODES.length, rawType: type, rawLabel: label, rawBody: body, eventDay, confirmed,
+          title: (label || body).slice(0, 28), cat,
+          temporal: eventDay ? ('限时 · ' + eventDay) : (confirmed ? '长期记忆 · 已确认' : '候选记忆 · 待确认'),
+          quote: '「' + body + '」', weight: confirmed ? 94 : 78,
+          orbit: 176 + (NODES.length % 5) * 34, tilt: 0.56, rot: (Math.random() - 0.5) * 0.25,
+          speed: 0.14, phase: Math.random() * 6.28, size: 13.5, links: []
+        }
+      };
+      closeUniverseDetail();
+    }
+  });
+  document.getElementById('uDeleteBtn')?.addEventListener('click', async () => {
+    const n = NODES[uSelectedIdx];
+    if (!n || n.isPlaceholder) return;
+    if (window.__ASTRALIS_LIVE__ && typeof window.__astralisDeleteMemoryNode__ === 'function') {
+      await window.__astralisDeleteMemoryNode__(n);
+      return;
+    }
+    const ok = await window.__astralisConfirm__({
+      eyebrow: '记忆宇宙 · 删除确认',
+      title: '确定删除这颗记忆星辰？',
+      body: n.rawBody || n.quote || n.title,
+      confirmText: '确认删除',
+      danger: true
+    });
+    if (!ok) return;
+    NODES.splice(uSelectedIdx, 1);
+    closeUniverseDetail();
+    showToast('已删除记忆星辰');
+  });
+  document.getElementById('uLocateBtn')?.addEventListener('click', async () => {
+    const n = NODES[uSelectedIdx];
+    if (!n || n.isPlaceholder) return;
+    if (window.__ASTRALIS_LIVE__ && typeof window.__astralisLocateMemoryNode__ === 'function') {
+      await window.__astralisLocateMemoryNode__(n);
+      return;
+    }
+    closeUniverse();
+    showToast('当前为离线演示模式，已返回对话视图');
   });
   let uDrag = null;
   function clearUniverseDrag() {
@@ -4306,7 +4879,37 @@
       const queue = NODES.map((n, idx) => ({ kind:'p', n, idx, pos: pos[idx], depth: pos[idx].depth }));
       queue.push({ kind:'m', depth: 0 }); queue.sort((a,b) => a.depth - b.depth);
       for (const q of queue) { if (q.kind==='m') drawMainStar(cx, cy, t); else drawPlanet(q.n, q.pos, q.idx===uHoverIdx, q.idx===uSelectedIdx, uFilterCat!=='all'&&q.n.cat!==uFilterCat, t); }
-      if (uCometBirth) { uCometBirth.t += 0.04; const tg = getPlanetPos(uCometBirth.node, cx, cy); const k = Math.min(1, uCometBirth.t); const x = uCometBirth.sx+(tg.x-uCometBirth.sx)*k, y = uCometBirth.sy+(tg.y-uCometBirth.sy)*k; uctx.fillStyle='#fff'; uctx.beginPath(); uctx.arc(x, y, 4.5, 0, Math.PI*2); uctx.fill(); if (k>=1) { NODES.push(uCometBirth.node); openUniverseDetail(NODES.length-1); uCometBirth=null; } }
+      if (uCometBirth) {
+        const targetNode = (uCometBirth.existingIdx != null && NODES[uCometBirth.existingIdx])
+          ? NODES[uCometBirth.existingIdx]
+          : uCometBirth.node;
+        if (!targetNode) {
+          uCometBirth = null;
+        } else {
+          uCometBirth.t += 0.045;
+          const tg = getPlanetPos(targetNode, cx, cy);
+          const k = Math.min(1, uCometBirth.t);
+          const x = uCometBirth.sx + (tg.x - uCometBirth.sx) * k;
+          const y = uCometBirth.sy + (tg.y - uCometBirth.sy) * k;
+          uctx.save();
+          uctx.fillStyle = '#fff';
+          uctx.shadowColor = 'rgba(130, 204, 255, 0.9)';
+          uctx.shadowBlur = 12;
+          uctx.beginPath();
+          uctx.arc(x, y, 4.5, 0, Math.PI * 2);
+          uctx.fill();
+          uctx.restore();
+          if (k >= 1) {
+            if (uCometBirth.existingIdx != null && NODES[uCometBirth.existingIdx]) {
+              openUniverseDetail(uCometBirth.existingIdx);
+            } else {
+              NODES.push(targetNode);
+              openUniverseDetail(NODES.length - 1);
+            }
+            uCometBirth = null;
+          }
+        }
+      }
     }
     requestAnimationFrame(drawUniverse);
   }
@@ -4460,7 +5063,7 @@
     const reqEpoch = window.__astralisCurrentEpoch__();
     try {
       const data = await accountApi('POST', '/api/memories/from-message', { partnerId, sessionId, messageId }, { epoch: reqEpoch });
-      if (!window.__astralisIsEpoch__(reqEpoch)) return;
+      if (!window.__astralisIsEpoch__(reqEpoch)) return false;
       const p = PARTNERS.find(x => x.dbId === partnerId);
       const fresh = data.state.partners.find(x => x.id === partnerId);
       if (p && fresh) {
@@ -4468,9 +5071,11 @@
         if (p === PARTNERS[activeIdx]) { renderHeaderAndContext(); syncUniverseNodes(p); }
       }
       showToast('已保存到伙伴记忆');
+      return true;
     } catch (e) {
-      if (isStaleAccountError(e)) return;
+      if (isStaleAccountError(e)) return false;
       showToast('保存记忆失败：' + e.message);
+      return false;
     }
   };
 
@@ -4501,6 +5106,8 @@
     if (countEl) countEl.textContent = '0 位在线';
     const memCountEl = document.getElementById('universeCountLabel');
     if (memCountEl) memCountEl.textContent = '0';
+    const ctxMemCountEl = document.getElementById('ctxUniverseCount');
+    if (ctxMemCountEl) ctxMemCountEl.textContent = '0 颗星辰记忆';
     const comp = document.getElementById('composerInput');
     if (comp) { comp.value = ''; comp.style.height = 'auto'; }
     if (typeof window.__setComposerQuote__ === 'function') window.__setComposerQuote__(null);
@@ -4520,10 +5127,12 @@
     if (stageVars) stageVars.innerHTML = '';
     const stageIns = document.getElementById('stagePaneInspect');
     if (stageIns) stageIns.innerHTML = '';
-    ['settingsOverlay','studioOverlay','permOverlay','profileOverlay','createPartnerOverlay','universeOverlay','accountModalOverlay','glassPromptOverlay'].forEach(id => {
+    ['settingsOverlay','studioOverlay','permOverlay','profileOverlay','createPartnerOverlay','universeOverlay','accountModalOverlay','glassPromptOverlay','glassConfirmOverlay','toolApprovalOverlay'].forEach(id => {
       document.getElementById(id)?.classList.remove('open');
     });
     if (typeof window.__cancelGlassPrompt__ === 'function') window.__cancelGlassPrompt__();
+    if (typeof window.__cancelGlassConfirm__ === 'function') window.__cancelGlassConfirm__();
+    if (typeof window.__astralisCloseToolApproval__ === 'function') window.__astralisCloseToolApproval__();
     if (typeof syncUniverseNodes === 'function') syncUniverseNodes(null);
     renderHeaderAndContext();
     renderChat();
@@ -4582,11 +5191,15 @@
       memories: (rp.memories || []).map(m => ({
         id: m.id,
         cat: m.type || '喜好／雷点',
+        rawType: m.type || '喜好／雷点',
         label: m.label || '',
         text: m.body || '',
         time: m.confirmed ? '已确认' : '待确认',
         confirmed: !!m.confirmed,
-        eventDay: m.eventDay || ''
+        pinned: !!m.pinned,
+        eventDay: m.eventDay || '',
+        sourceMessageId: m.sourceMessageId ?? null,
+        sourceSessionId: m.sourceSessionId ?? null
       })),
       moments: (rp.memories || []).filter(m => m.eventDay).slice(0, 3).map(m => m.eventDay + ' · ' + m.body),
       personaLines: {
@@ -4890,6 +5503,7 @@
   function syncFromState(data, keepDbId = null) {
     liveState = data;
     masterPermEnabled = !!(data && data.toolsEnabled);
+    window.__astralisToolCapabilities__ = (data && data.toolCapabilities) ? data.toolCapabilities : null;
     const prevDbId = keepDbId || (PARTNERS[activeIdx] && PARTNERS[activeIdx].dbId);
     const prevByDb = new Map(
       PARTNERS.map(x => [x.dbId, { activeSessionId: x.activeSessionId, messages: Array.isArray(x.messages) ? x.messages : [] }])
@@ -4973,7 +5587,15 @@
           return {
             id: idx,
             dbId: m.id,
+            rawType: String(m.rawType || m.cat || m.type || '喜好／雷点'),
             rawLabel: String(m.label || '').trim(),
+            rawBody: String(m.text || m.body || ''),
+            confirmed: !!m.confirmed,
+            pinned: !!m.pinned,
+            eventDay: String(m.eventDay || ''),
+            sourceMessageId: m.sourceMessageId ?? null,
+            sourceSessionId: m.sourceSessionId ?? null,
+            isPlaceholder: false,
             bigrams: memoryBigrams((m.label || '') + ' ' + (m.text || m.body || '')),
             title: String(m.label || m.text || '星辰记忆').slice(0, 28),
             cat,
@@ -4991,10 +5613,13 @@
         })
       : [{
           id: 0,
+          dbId: null,
+          isPlaceholder: true,
           title: '等待点亮的第一颗记忆星辰',
           cat: '偏好',
           temporal: '星轨已就绪',
           quote: '「继续和「' + (p ? p.name : '伙伴') + '」聊天，确认后的长期记忆会化作星辰留在这里。」',
+          rawBody: '继续和「' + (p ? p.name : '伙伴') + '」聊天，或点击右上角「＋ 新建记忆」手动点亮第一颗星辰。',
           weight: 80,
           orbit: 176,
           tilt: 0.56,
@@ -5073,6 +5698,253 @@
     if (typeof closeUniverseDetail === 'function') closeUniverseDetail();
   }
 
+  function refreshPartnerMemoriesFromState(state, partnerId) {
+    const p = PARTNERS.find(x => x.dbId === partnerId);
+    const fresh = state && Array.isArray(state.partners)
+      ? state.partners.find(x => x.id === partnerId)
+      : null;
+    if (p && fresh) {
+      p.memories = mapPartner(fresh, PARTNERS.indexOf(p)).memories;
+      p.moments = mapPartner(fresh, PARTNERS.indexOf(p)).moments;
+      if (p === PARTNERS[activeIdx]) {
+        renderHeaderAndContext();
+        syncUniverseNodes(p);
+      }
+    }
+    return p;
+  }
+
+  window.__astralisSaveMemoryForm__ = async (form) => {
+    const p = PARTNERS[activeIdx];
+    if (!p || !p.dbId) { showToast('请先选择一位伙伴'); return false; }
+    const reqEpoch = window.__astralisCurrentEpoch__();
+    const isEdit = form && form.id != null;
+    const basePayload = {
+      partnerId: p.dbId,
+      type: form.type,
+      label: form.label,
+      body: form.body,
+      eventDay: form.eventDay || '',
+      confirmed: !!form.confirmed
+    };
+    const submitOnce = async (extra = {}) => {
+      if (isEdit) {
+        return accountApi('PUT', '/api/memories/' + p.dbId + '/' + form.id, Object.assign({}, basePayload, extra), { epoch: reqEpoch });
+      }
+      return accountApi('POST', '/api/memories', Object.assign({}, basePayload, extra), { epoch: reqEpoch });
+    };
+    try {
+      let res;
+      try {
+        res = await submitOnce();
+      } catch (err) {
+        if (err && err.status === 409 && err.payload && err.payload.code === 'memory_conflict' && err.payload.conflict) {
+          const conflict = err.payload.conflict;
+          const overwrite = await window.__astralisConfirm__({
+            eyebrow: '记忆宇宙 · 标签冲突',
+            title: '已存在同标签记忆，是否覆盖更新？',
+            body: '现有记忆「' + (conflict.label || '') + '」：\n' + String(conflict.body || '').slice(0, 160),
+            confirmText: '覆盖原有记忆',
+            cancelText: '返回修改'
+          });
+          if (!overwrite || !window.__astralisIsEpoch__(reqEpoch)) return false;
+          res = await submitOnce({ replaceId: conflict.id });
+        } else {
+          throw err;
+        }
+      }
+      if (!window.__astralisIsEpoch__(reqEpoch)) return false;
+      refreshPartnerMemoriesFromState(res.state, p.dbId);
+      const savedId = res.id ?? form.id;
+      const nodeIdx = NODES.findIndex(n => !n.isPlaceholder && n.dbId === savedId);
+      if (nodeIdx >= 0) {
+        if (!isEdit && typeof window.__astralisTriggerCometBirth__ === 'function') {
+          window.__astralisTriggerCometBirth__(nodeIdx);
+        } else if (typeof window.__astralisOpenUniverseDetail__ === 'function') {
+          window.__astralisOpenUniverseDetail__(nodeIdx);
+        }
+      }
+      showToast(isEdit ? '记忆星辰已修正' : '已点亮新的记忆星辰');
+      return true;
+    } catch (e) {
+      if (isStaleAccountError(e)) return false;
+      showToast((isEdit ? '修正记忆失败：' : '创建记忆失败：') + e.message);
+      return false;
+    }
+  };
+
+  window.__astralisDeleteMemoryNode__ = async (node) => {
+    const p = PARTNERS[activeIdx];
+    if (!p || !p.dbId || !node || node.dbId == null) return false;
+    const reqEpoch = window.__astralisCurrentEpoch__();
+    const preview = String(node.rawBody || node.quote || node.title || '').slice(0, 140);
+    const ok = await window.__astralisConfirm__({
+      eyebrow: '记忆宇宙 · 删除确认',
+      title: '确定删除这颗记忆星辰？',
+      body: preview,
+      confirmText: '确认删除',
+      danger: true
+    });
+    if (!ok || !window.__astralisIsEpoch__(reqEpoch)) return false;
+    try {
+      const res = await accountApi('DELETE', '/api/memories/' + p.dbId + '/' + node.dbId, undefined, { epoch: reqEpoch });
+      if (!window.__astralisIsEpoch__(reqEpoch)) return false;
+      refreshPartnerMemoriesFromState(res.state, p.dbId);
+      if (typeof window.__astralisCloseUniverseDetail__ === 'function') {
+        window.__astralisCloseUniverseDetail__();
+      }
+      showToast('已删除记忆星辰');
+      return true;
+    } catch (e) {
+      if (isStaleAccountError(e)) return false;
+      showToast('删除记忆失败：' + e.message);
+      return false;
+    }
+  };
+
+  window.__astralisLocateMemoryNode__ = async (node) => {
+    const p = PARTNERS[activeIdx];
+    if (!p || !p.dbId || !node) return false;
+    if (node.sourceMessageId == null || node.sourceSessionId == null) {
+      showToast('该记忆未关联到具体聊天消息，暂无可定位原文');
+      return false;
+    }
+    const reqEpoch = window.__astralisCurrentEpoch__();
+    const targetDbId = p.dbId;
+    const targetSessionId = node.sourceSessionId;
+    const targetMessageId = node.sourceMessageId;
+    document.getElementById('universeOverlay')?.classList.remove('open');
+    if (typeof window.__astralisCloseUniverseDetail__ === 'function') {
+      window.__astralisCloseUniverseDetail__();
+    }
+    if (p.activeSessionId !== targetSessionId) {
+      const sIdx = (p.sessions || []).findIndex(s => s.id === targetSessionId);
+      if (sIdx < 0) {
+        showToast('来源会话已不存在，无法定位原文');
+        return false;
+      }
+      p.activeSessionId = targetSessionId;
+      activeSessionIdx = sIdx;
+      if (typeof window.__setComposerQuote__ === 'function') window.__setComposerQuote__(null);
+      await loadSessionMessages(p);
+      if (!window.__astralisIsEpoch__(reqEpoch) || PARTNERS[activeIdx]?.dbId !== targetDbId || PARTNERS[activeIdx]?.activeSessionId !== targetSessionId) {
+        return false;
+      }
+      renderLiveSidebarAndSessions();
+      renderChat();
+      const targetS = p.sessions[sIdx];
+      if (typeof window.__syncStageForSession__ === 'function') window.__syncStageForSession__(targetS || null);
+    }
+    const sc = document.getElementById('chatScroll');
+    const row = sc ? sc.querySelector(`.msg-row[data-message-id="${String(targetMessageId)}"]`) : null;
+    if (!row) {
+      showToast('未在当前会话中找到对应原文（消息可能已被清理）');
+      return false;
+    }
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.remove('msg-locate-flash');
+    void row.offsetWidth;
+    row.classList.add('msg-locate-flash');
+    setTimeout(() => { row.classList.remove('msg-locate-flash'); }, 2500);
+    showToast('已定位到记忆来源原文');
+    return true;
+  };
+
+  let activeToolApproval = null;
+  function closeToolApprovalModal() {
+    if (activeToolApproval) {
+      if (activeToolApproval.timer) clearInterval(activeToolApproval.timer);
+      activeToolApproval = null;
+    }
+    document.getElementById('toolApprovalOverlay')?.classList.remove('open');
+  }
+  window.__astralisCloseToolApproval__ = closeToolApprovalModal;
+
+  function showToolApprovalModal(payload, reqEpoch) {
+    closeToolApprovalModal();
+    const ov = document.getElementById('toolApprovalOverlay');
+    const eyebrowEl = document.getElementById('toolApprovalEyebrow');
+    const riskEl = document.getElementById('toolApprovalRisk');
+    const titleEl = document.getElementById('toolApprovalTitle');
+    const summaryEl = document.getElementById('toolApprovalSummary');
+    const detailEl = document.getElementById('toolApprovalDetail');
+    const timerEl = document.getElementById('toolApprovalTimer');
+    const approveBtn = document.getElementById('toolApprovalApproveBtn');
+    const denyBtn = document.getElementById('toolApprovalDenyBtn');
+    if (!ov || !approveBtn || !denyBtn) return;
+
+    const approvalId = payload.approvalId;
+    const risk = payload.riskLevel || 'medium';
+    const riskText = risk === 'high' ? '高风险' : (risk === 'low' ? '低风险' : '中风险');
+    if (eyebrowEl) eyebrowEl.textContent = (payload.partnerName || '伙伴') + ' · 本机工具授权';
+    if (riskEl) {
+      riskEl.textContent = riskText;
+      riskEl.className = 'tool-risk-badge ' + risk;
+    }
+    if (titleEl) titleEl.textContent = payload.toolTitle || payload.toolName || '执行本机工具';
+    if (summaryEl) summaryEl.textContent = payload.summary || '';
+    if (detailEl) {
+      const det = String(payload.detail || '').trim();
+      detailEl.textContent = det;
+      detailEl.style.display = det ? 'block' : 'none';
+    }
+    approveBtn.disabled = false;
+    denyBtn.disabled = false;
+
+    const expiresAt = Number(payload.expiresAt) || (Date.now() + 60000);
+    const updateTimer = () => {
+      const left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      if (timerEl) timerEl.textContent = left > 0 ? (`剩余 ${left}s 自动取消`) : '已超时';
+      if (left <= 0) closeToolApprovalModal();
+    };
+    updateTimer();
+    const timer = setInterval(updateTimer, 500);
+    activeToolApproval = { approvalId, timer, epoch: reqEpoch };
+
+    const decide = async (approved) => {
+      if (!activeToolApproval || activeToolApproval.approvalId !== approvalId) return;
+      approveBtn.disabled = true;
+      denyBtn.disabled = true;
+      closeToolApprovalModal();
+      try {
+        await accountApi('POST', '/api/tools/approvals/' + encodeURIComponent(approvalId), { approved: !!approved }, { epoch: reqEpoch });
+      } catch (e) {
+        if (!isStaleAccountError(e)) showToast('提交授权决定失败：' + e.message);
+      }
+    };
+    approveBtn.onclick = () => decide(true);
+    denyBtn.onclick = () => decide(false);
+    ov.classList.add('open');
+  }
+
+  window.__astralisLoadToolRuns__ = async () => {
+    const listEl = document.getElementById('permRunsList');
+    const cntEl = document.getElementById('permRunsCount');
+    if (!listEl) return;
+    const p = PARTNERS[activeIdx];
+    const reqEpoch = window.__astralisCurrentEpoch__();
+    try {
+      const q = (p && p.dbId) ? ('?partnerId=' + encodeURIComponent(String(p.dbId))) : '';
+      const res = await accountApi('GET', '/api/tools/runs' + q, undefined, { epoch: reqEpoch });
+      if (!window.__astralisIsEpoch__(reqEpoch)) return;
+      const runs = Array.isArray(res.runs) ? res.runs : [];
+      if (cntEl) cntEl.textContent = runs.length > 0 ? (`最近 ${runs.length} 条`) : '暂无记录';
+      if (runs.length === 0) {
+        listEl.innerHTML = '<div style="font-size:11.5px;color:var(--ink-muted);">暂无工具执行记录</div>';
+        return;
+      }
+      listEl.innerHTML = runs.slice(0, 20).map(r => {
+        const dt = r.started ? new Date(r.started).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+        const okCls = r.decision === '已完成' ? 'done' : ((r.decision === '运行中' || r.decision === '检查中') ? 'waiting' : 'failed');
+        return `<div class="perm-run-item"><div style="min-width:0;flex:1;"><div style="font-weight:600;color:var(--ink);">${escapeHtml(r.action || '工具')} <span style="opacity:.65;font-weight:400;">${escapeHtml(dt)}</span></div><div style="color:var(--ink-muted);word-break:break-word;">${escapeHtml(r.reason || '')}</div></div><span class="msg-tool-step-badge ${okCls}">${escapeHtml(r.decision || '')}</span></div>`;
+      }).join('');
+    } catch (e) {
+      if (!isStaleAccountError(e)) {
+        listEl.innerHTML = '<div style="font-size:11.5px;color:#ff9ba8;">读取审计记录失败</div>';
+      }
+    }
+  };
+
   function isStreamViewActive(ctx) {
     if (!ctx || !window.__astralisIsEpoch__(ctx.epoch)) return false;
     const curP = PARTNERS[activeIdx];
@@ -5126,8 +5998,9 @@
     sc.appendChild(userRow);
     setPetMotion('working');
 
-    const aiMsg = { role: 'ai', dir: '', text: '' };
+    const aiMsg = { role: 'ai', dir: '', text: '', toolEvents: [] };
     const aiRow = createMsgNode(aiMsg, p);
+    const aiWrap = aiRow.querySelector('.msg-bubble-wrap');
     const bubble = aiRow.querySelector('.msg-bubble');
     if (bubble) bubble.innerHTML = '<div class="typing-dots"><span></span><span></span><span></span></div>';
     sc.appendChild(aiRow);
@@ -5184,8 +6057,42 @@
           if (type === 'turn') {
             userMsg.id = payload.userId;
             userMsg.state = 'complete';
+            userRow.dataset.messageId = String(payload.userId);
             if (isStreamViewActive(streamCtx)) {
               attachMemoryAction(userRow, userMsg, PARTNERS[activeIdx]);
+            }
+          } else if (type === 'tool_start') {
+            const evItem = {
+              callId: payload.callId || ('call_' + aiMsg.toolEvents.length),
+              name: payload.name || '',
+              title: payload.title || payload.name || '本机工具',
+              args: payload.args || {},
+              status: 'running',
+              preview: ''
+            };
+            aiMsg.toolEvents.push(evItem);
+            if (isStreamViewActive(streamCtx)) {
+              renderToolTraceInto(aiWrap, aiMsg.toolEvents);
+              sc.scrollTo({ top: sc.scrollHeight });
+            }
+          } else if (type === 'tool_approval') {
+            const last = aiMsg.toolEvents[aiMsg.toolEvents.length - 1];
+            if (last && last.status === 'running') last.status = 'waiting';
+            if (isStreamViewActive(streamCtx)) {
+              renderToolTraceInto(aiWrap, aiMsg.toolEvents);
+              showToolApprovalModal(payload, streamCtx.epoch);
+            }
+          } else if (type === 'tool_result') {
+            closeToolApprovalModal();
+            const target = aiMsg.toolEvents.find(x => x.callId === payload.callId)
+              || aiMsg.toolEvents[aiMsg.toolEvents.length - 1];
+            if (target) {
+              target.status = payload.ok ? 'done' : 'failed';
+              target.preview = payload.preview || '';
+            }
+            if (isStreamViewActive(streamCtx)) {
+              renderToolTraceInto(aiWrap, aiMsg.toolEvents);
+              sc.scrollTo({ top: sc.scrollHeight });
             }
           } else if (type === 'delta') {
             if (!started) { started = true; aiMsg.text = ''; }
@@ -5244,6 +6151,7 @@
       }
     } finally {
       cleanup();
+      closeToolApprovalModal();
       if (activeStreamCtx && activeStreamCtx.reqId === streamCtx.reqId) {
         if (liveAbort === localAbort) liveAbort = null;
         activeStreamCtx = null;
@@ -5341,6 +6249,7 @@
       }
     } finally {
       cleanup();
+      closeToolApprovalModal();
       if (activeStreamCtx && activeStreamCtx.reqId === streamCtx.reqId) {
         if (liveAbort === localAbort) liveAbort = null;
         activeStreamCtx = null;
@@ -5484,18 +6393,27 @@
     });
   });
 
-  // Persist individual capability switches to SQLite
+  // Persist individual capability switches to SQLite (syncs BOTH system tool_permissions and partner blocked set)
   document.querySelectorAll('[data-cap]').forEach(sw => {
     sw.addEventListener('click', async () => {
       const p = PARTNERS[activeIdx];
       if (!p || !p.dbId) return;
       const reqEpoch = window.__astralisCurrentEpoch__();
       const cap = sw.dataset.cap;
+      const currentlyOn = sw.classList.contains('on');
+      const nextOn = !currentlyOn;
       const nextBlocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
-      if (nextBlocked.has(cap)) nextBlocked.delete(cap);
+      if (nextOn) nextBlocked.delete(cap);
       else nextBlocked.add(cap);
       const mode = p.permissionMode || (permModeMap[p.permLevel]?.mode) || 'ask';
       try {
+        if (nextOn) {
+          await accountApi('PUT', '/api/permissions/capabilities', {
+            capability: cap,
+            enabled: true
+          }, { epoch: reqEpoch });
+          if (!window.__astralisIsEpoch__(reqEpoch)) return;
+        }
         const res = await accountApi('PUT', '/api/permissions/' + p.dbId, {
           mode,
           chatOnly: false,
@@ -6400,7 +7318,14 @@
         `;
         card.querySelector('.prov-del-btn').addEventListener('click', async () => {
           const delEpoch = window.__astralisCurrentEpoch__();
-          if (!confirm('确认删除供应商「' + p.name + '」？')) return;
+          const confirmed = await window.__astralisConfirm__({
+            eyebrow: '模型供应商 · 删除确认',
+            title: '确认删除供应商「' + p.name + '」？',
+            body: '删除后依赖该供应商的伙伴将需要重新选择可用模型。',
+            confirmText: '删除供应商',
+            danger: true
+          });
+          if (!confirmed) return;
           if (!window.__astralisIsEpoch__(delEpoch)) return;
           try {
             const res = await api('DELETE', '/api/providers/' + p.id, undefined, { epoch: delEpoch });

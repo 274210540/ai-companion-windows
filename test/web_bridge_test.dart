@@ -1270,6 +1270,170 @@ void main() {
       expect(sseBody, contains('"error":"模拟上游中断"'));
     },
   );
+
+  test(
+    'Batch 1: Memory CRUD (create, edit, conflict replace, delete) and source message/session provenance',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('astralis_b1_mem_');
+      final store = Store.open(dir);
+      final theme = ThemeController(storageDirectory: dir);
+      const token = 'b1-mem-token-1234567890';
+      final bridge = AstralisWebBridge(
+        store: store,
+        themeController: theme,
+        token: token,
+      );
+      final port = await bridge.start(port: 0);
+      final http = HttpClient();
+      addTearDown(() async {
+        http.close(force: true);
+        await bridge.close();
+        theme.dispose();
+        store.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      Future<({int status, Map<String, dynamic> body})> req(
+        String method,
+        String path, {
+        Map<String, dynamic>? json,
+      }) async {
+        final r = await http.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        r.headers.set('X-Astralis-Token', token);
+        if (json != null) {
+          r.headers.contentType = ContentType.json;
+          r.write(jsonEncode(json));
+        }
+        final resp = await r.close();
+        final txt = await utf8.decodeStream(resp);
+        return (
+          status: resp.statusCode,
+          body: txt.isEmpty
+              ? <String, dynamic>{}
+              : jsonDecode(txt) as Map<String, dynamic>,
+        );
+      }
+
+      final pid = store.savePartner(null, {'name': '绫华', 'description': '测试'});
+      final sid1 = store.newSession(pid);
+      final turn = store.beginTurn(pid, sid1, '我喜欢喝冰美式');
+      store.finish(pid, turn, '记住了，你偏爱冰美式。', 'complete');
+
+      // 1. Save memory from message -> state exposes sourceMessageId & sourceSessionId
+      final fromMsg = await req(
+        'POST',
+        '/api/memories/from-message',
+        json: {
+          'partnerId': pid,
+          'sessionId': sid1,
+          'messageId': turn.assistantId,
+        },
+      );
+      expect(fromMsg.status, 200);
+      final fromMsgId = fromMsg.body['id'] as int;
+      final partners1 = ((fromMsg.body['state'] as Map)['partners'] as List);
+      final mems1 = ((partners1.single as Map)['memories'] as List)
+          .cast<Map<String, dynamic>>();
+      final savedFromMsg = mems1.singleWhere((m) => m['id'] == fromMsgId);
+      expect(savedFromMsg['sourceMessageId'], turn.assistantId);
+      expect(savedFromMsg['sourceSessionId'], sid1);
+
+      // 2. Edit memory via PUT /api/memories/:pid/:id
+      final editRes = await req(
+        'PUT',
+        '/api/memories/$pid/$fromMsgId',
+        json: {
+          'type': '喜好／雷点',
+          'label': '咖啡偏好',
+          'body': '偏爱不加糖的冰美式咖啡',
+          'eventDay': '2026-12-25',
+          'confirmed': true,
+        },
+      );
+      expect(editRes.status, 200);
+      final mems2 = ((((editRes.body['state'] as Map)['partners'] as List)
+              .single as Map)['memories'] as List)
+          .cast<Map<String, dynamic>>();
+      final edited = mems2.singleWhere((m) => m['id'] == fromMsgId);
+      expect(edited['type'], '喜好／雷点');
+      expect(edited['label'], '咖啡偏好');
+      expect(edited['body'], '偏爱不加糖的冰美式咖啡');
+      expect(edited['eventDay'], '2026-12-25');
+      expect(edited['confirmed'], isTrue);
+      // Provenance survives edit
+      expect(edited['sourceMessageId'], turn.assistantId);
+      expect(edited['sourceSessionId'], sid1);
+
+      // 3. Validation errors: empty body (400), invalid type (400), unknown id (404)
+      final badBody = await req(
+        'PUT',
+        '/api/memories/$pid/$fromMsgId',
+        json: {'type': '喜好／雷点', 'body': '   '},
+      );
+      expect(badBody.status, 400);
+      final badType = await req(
+        'PUT',
+        '/api/memories/$pid/$fromMsgId',
+        json: {'type': '不存在类型', 'body': '正文'},
+      );
+      expect(badType.status, 400);
+      final notFound = await req(
+        'PUT',
+        '/api/memories/$pid/999999',
+        json: {'type': '喜好／雷点', 'body': '正文'},
+      );
+      expect(notFound.status, 404);
+
+      // 4. Create manual memory & conflict detection (409) + replaceId resolution
+      final conflict = await req(
+        'POST',
+        '/api/memories',
+        json: {
+          'partnerId': pid,
+          'type': '喜好／雷点',
+          'label': '咖啡偏好',
+          'body': '现在改喝热拿铁了',
+          'confirmed': true,
+        },
+      );
+      expect(conflict.status, 409);
+      expect(conflict.body['code'], 'memory_conflict');
+      expect((conflict.body['conflict'] as Map)['id'], fromMsgId);
+
+      final replaced = await req(
+        'POST',
+        '/api/memories',
+        json: {
+          'partnerId': pid,
+          'type': '喜好／雷点',
+          'label': '咖啡偏好',
+          'body': '现在改喝热拿铁了',
+          'confirmed': true,
+          'replaceId': fromMsgId,
+        },
+      );
+      expect(replaced.status, 200);
+      final newId = replaced.body['id'] as int;
+      final mems3 = ((((replaced.body['state'] as Map)['partners'] as List)
+              .single as Map)['memories'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(mems3.where((m) => m['id'] == fromMsgId), isEmpty);
+      final newMem = mems3.singleWhere((m) => m['id'] == newId);
+      expect(newMem['body'], '现在改喝热拿铁了');
+      expect(newMem['sourceMessageId'], isNull);
+
+      // 5. Delete memory via DELETE /api/memories/:pid/:id
+      final delRes = await req('DELETE', '/api/memories/$pid/$newId');
+      expect(delRes.status, 200);
+      final mems4 = ((((delRes.body['state'] as Map)['partners'] as List)
+              .single as Map)['memories'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(mems4.where((m) => m['id'] == newId), isEmpty);
+    },
+  );
 }
 
 class _FailingChatClient implements ChatClient {

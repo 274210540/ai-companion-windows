@@ -417,3 +417,125 @@ Future<String> gitQuery(
     done = true;
   }
 }
+
+/// Redacts lines containing suspected credentials/secrets before returning
+/// tool output to the model.
+String redactSensitiveLines(String text) {
+  if (text.isEmpty) return text;
+  return const LineSplitter()
+      .convert(text)
+      .map((line) => _private.hasMatch(line) ? '[已隐去疑似凭据]' : line)
+      .join('\n');
+}
+
+/// Resolves common user directory aliases (e.g. "桌面", "Desktop", "文档", "下载", "~")
+/// or normalizes a Windows path for safe agent file tools.
+String resolveAgentPath(String rawPath) {
+  var trimmed = rawPath.trim();
+  if (trimmed.isEmpty) {
+    final desktop = knownFolder('Desktop');
+    if (desktop != null && desktop.isNotEmpty) return p.normalize(desktop);
+    final home = Platform.environment['USERPROFILE'] ?? '';
+    if (home.isNotEmpty) return p.normalize(home);
+    _deny();
+  }
+  final normalizedSlash = trimmed.replaceAll('/', '\\');
+  final lower = normalizedSlash.toLowerCase();
+  final home = Platform.environment['USERPROFILE'] ?? '';
+  String? aliasBase;
+  String rest = '';
+  void matchAlias(List<String> keys, String? resolved) {
+    if (aliasBase != null || resolved == null || resolved.isEmpty) return;
+    for (final k in keys) {
+      if (lower == k) {
+        aliasBase = resolved;
+        rest = '';
+        return;
+      }
+      if (lower.startsWith('$k\\')) {
+        aliasBase = resolved;
+        rest = normalizedSlash.substring(k.length + 1);
+        return;
+      }
+    }
+  }
+
+  matchAlias(['桌面', 'desktop'], knownFolder('Desktop'));
+  matchAlias(['文档', 'documents', '我的文档'], knownFolder('Personal'));
+  matchAlias(['下载', 'downloads'], knownFolder('{374DE290-123F-4565-9164-39C4925E467B}'));
+  matchAlias(['图片', 'pictures'], knownFolder('My Pictures'));
+  matchAlias(['~', '用户目录', 'home'], home);
+  if (aliasBase != null) {
+    return p.normalize(rest.isEmpty ? aliasBase! : p.join(aliasBase!, rest));
+  }
+  return p.normalize(normalizedSlash);
+}
+
+/// Safely writes or appends UTF-8 text to a local file while enforcing the same
+/// Win32 reparse-point, symlink, hard-link, and protected-directory guards as
+/// [fileQuery].
+String writeTextFile(
+  String rawPath,
+  String content, {
+  bool append = false,
+}) {
+  if (content.contains('\x00')) {
+    throw const LocalFailure('文件内容包含非法空字节，已拒绝写入。');
+  }
+  final encoded = utf8.encode(content);
+  if (encoded.length > _maxBytes) {
+    throw const LocalFailure('单次写入内容超过 256 KB 上限，已拒绝写入。');
+  }
+  final target = resolveAgentPath(rawPath);
+  if (!Platform.isWindows ||
+      !RegExp(r'^[A-Za-z]:\\').hasMatch(target) ||
+      target.length > 235) {
+    _deny();
+  }
+  final fileName = p.basename(target);
+  if (!_safePart(fileName)) _deny();
+  final parent = p.dirname(target);
+  if (parent == target || parent.length <= 3) {
+    throw const LocalFailure('不允许直接在磁盘根目录写入文件，请指定具体文件夹。');
+  }
+  // Validate every component of the parent path before creating missing folders.
+  final parentParts = parent.substring(3).split('\\');
+  if (parentParts.isEmpty ||
+      (parentParts.length == 1 && parentParts.first.toLowerCase() == 'users') ||
+      !parentParts.every(_safePart)) {
+    _deny();
+  }
+  // Ensure existing ancestor chain has no symlinks / junctions.
+  var existingAncestor = parent;
+  while (existingAncestor.length > 3 && !Directory(existingAncestor).existsSync()) {
+    existingAncestor = p.dirname(existingAncestor);
+  }
+  folderIdentity(existingAncestor);
+  if (!Directory(parent).existsSync()) {
+    Directory(parent).createSync(recursive: true);
+  }
+  folderIdentity(parent);
+
+  final entityType = FileSystemEntity.typeSync(target, followLinks: false);
+  if (entityType == FileSystemEntityType.link ||
+      entityType == FileSystemEntityType.directory) {
+    _deny();
+  }
+  final file = File(target);
+  if (entityType == FileSystemEntityType.file) {
+    // Reject symlinks, reparse points, and hard links on existing target file.
+    _checked(target, false, (_, info, _) {
+      if (append && (info[8] != 0 || info[9] + encoded.length > _maxBytes * 2)) {
+        throw const LocalFailure('追加后文件将超过 512 KB 上限，已拒绝写入。');
+      }
+      return true;
+    });
+  }
+  file.writeAsStringSync(
+    content,
+    mode: append ? FileMode.append : FileMode.write,
+    flush: true,
+  );
+  final bytes = file.lengthSync();
+  return '${append ? '已追加写入' : '已写入'} $target（$bytes 字节）';
+}

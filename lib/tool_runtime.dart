@@ -25,9 +25,9 @@ enum Capability {
 }
 
 enum PermissionMode {
-  ask('请求批准', '每次操作都询问'),
-  review('自动审查', '自动处理明确的文件读取，跨目录、Git 和新网站会先询问。'),
-  full('完整权限', '自动处理明确的只读请求和低风险交互。PowerShell、修改和对外发送仍需确认。');
+  ask('请求批准', '每次调用本地文件或命令行工具前都需要你确认批准'),
+  review('自动审查', '自动处理本机只读查询，写入文件、Git 与命令行执行前会先询问。'),
+  full('完整权限', '免确认直接执行所有已开启的本机文件与命令行工具，仍保留系统敏感目录保护与审计记录。');
 
   const PermissionMode(this.title, this.description);
   final String title, description;
@@ -132,6 +132,61 @@ class ToolRuntime {
   void setEnabled(bool value) {
     cancel();
     _db.execute('UPDATE tool_global_settings SET enabled=?', [value ? 1 : 0]);
+  }
+
+  /// Ensures core agent capabilities ([Capability.files], [Capability.commands])
+  /// are enabled when the user turns on the global tool switch and no capability
+  /// has been enabled yet.
+  void ensureDefaultCapabilitiesEnabled() {
+    final anyCore =
+        allowed(Capability.files) || allowed(Capability.commands);
+    if (anyCore) return;
+    _store._transaction(() {
+      _db.execute(
+        'INSERT OR REPLACE INTO tool_permissions(capability,enabled,demo_scope) VALUES(?,1,1)',
+        [Capability.files.name],
+      );
+      _db.execute(
+        'INSERT OR REPLACE INTO tool_permissions(capability,enabled,demo_scope) VALUES(?,1,1)',
+        [Capability.commands.name],
+      );
+    });
+  }
+
+  int beginAgentRun(int partnerId, String action, String reason) {
+    _db.execute(
+      "INSERT INTO tool_runs(partner_id,action,decision,reason,started) VALUES(?,?,'运行中',?,?)",
+      [partnerId, action, reason, _store._now],
+    );
+    return _db.lastInsertRowId;
+  }
+
+  void recordAgentApproval(int runId, DateTime expires) {
+    if (_store._closed) return;
+    _db.execute(
+      "INSERT OR REPLACE INTO action_approvals(run_id,expires,status) VALUES(?,?,'等待批准')",
+      [runId, expires.millisecondsSinceEpoch],
+    );
+  }
+
+  void updateAgentApproval(int runId, String status) {
+    if (_store._closed) return;
+    _db.execute(
+      'UPDATE action_approvals SET status=? WHERE run_id=?',
+      [status, runId],
+    );
+  }
+
+  void finishAgentRun(int runId, ToolResult status, String reason) {
+    if (_store._closed) return;
+    _db.execute(
+      'UPDATE tool_runs SET decision=?,reason=?,finished=? WHERE id=?',
+      [status.title, reason, _store._now, runId],
+    );
+    _db.execute(
+      "UPDATE action_approvals SET status=? WHERE run_id=? AND status='等待批准'",
+      [status.title, runId],
+    );
   }
 
   void enableAll() {

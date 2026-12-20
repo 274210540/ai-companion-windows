@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 
+import 'agent_tools.dart';
 import 'backup_archive.dart';
 import 'chat.dart';
 import 'contracts/m2_accounts_contract.dart';
@@ -149,6 +150,26 @@ class AstralisWebBridge {
   HttpServer? _server;
   Timer? _cleanupTimer;
   final _activeStreams = <int, _ActiveStreamHandle>{};
+  final _pendingApprovals = <String, _PendingToolApproval>{};
+
+  void _cancelPendingApprovals({int? sessionId}) {
+    final keys = _pendingApprovals.keys.toList();
+    for (final k in keys) {
+      final item = _pendingApprovals[k];
+      if (item == null) continue;
+      if (sessionId != null && item.sessionId != sessionId) continue;
+      _pendingApprovals.remove(k);
+      item.timer.cancel();
+      if (!item.completer.isCompleted) item.completer.complete(false);
+    }
+  }
+
+  void _ensureLegacyWebCapabilities(Store s) {
+    if (!s.tools.enabled) return;
+    if (s.preference('web_tool_caps_initialized')) return;
+    s.tools.ensureDefaultCapabilitiesEnabled();
+    s.setPreference('web_tool_caps_initialized', true);
+  }
   final _rpInspectCache = <int, RequestInspectSnapshot>{};
   final _backupPreviews = <String, _StagedPreview>{};
   final _exportGrants = <String, _ExportGrant>{};
@@ -206,6 +227,7 @@ class AstralisWebBridge {
   }) async {
     _sessionEpoch++;
     _proactiveScheduler.stop();
+    _cancelPendingApprovals();
     final handles = _activeStreams.values.toList();
     _activeStreams.clear();
     for (final h in handles) {
@@ -1156,16 +1178,45 @@ class AstralisWebBridge {
         final label = (body['label'] as String? ?? '').trim();
         final text = (body['body'] as String? ?? '').trim();
         final confirmed = body['confirmed'] != false;
-        final id = s.saveMemory(
-          pid,
-          null,
-          safeType,
-          label,
-          text,
-          confirmed: confirmed,
-          eventDay: body['eventDay'] as String?,
-        );
-        await _sendJson(req, {'id': id, 'state': _buildState()});
+        final pinned = body['pinned'] == true;
+        final eventDay = (body['eventDay'] as String?)?.trim();
+        final replaceId = (body['replaceId'] as num?)?.toInt();
+        final keepBoth = body['keepBoth'] == true;
+        try {
+          final id = s.saveMemory(
+            pid,
+            null,
+            safeType,
+            label,
+            text,
+            confirmed: confirmed,
+            pinned: pinned,
+            eventDay: eventDay == null || eventDay.isEmpty ? null : eventDay,
+            replaceId: replaceId,
+            keepBoth: keepBoth,
+          );
+          await _sendJson(req, {'id': id, 'state': _buildState()});
+        } on MemoryConflict catch (c) {
+          await _sendJson(
+            req,
+            {
+              'error': '已存在相同标签的已确认记忆，请修改标签或选择覆盖旧记忆。',
+              'code': 'memory_conflict',
+              'conflict': {
+                'id': c.existing['id'],
+                'label': c.existing['label'] ?? '',
+                'body': c.existing['body'] ?? '',
+              },
+            },
+            status: HttpStatus.conflict,
+          );
+        } on ArgumentError catch (e) {
+          await _sendJson(
+            req,
+            {'error': e.message?.toString() ?? '请检查记忆内容、类型和标签。'},
+            status: HttpStatus.badRequest,
+          );
+        }
         return;
       }
 
@@ -1176,6 +1227,10 @@ class AstralisWebBridge {
           parts[1] == 'memories' &&
           parts[4] == 'confirm') {
         final binding = _captureBinding();
+        if (!_isBindingValid(binding)) {
+          await _sendJson(req, {'error': 'account_changed'}, status: HttpStatus.conflict);
+          return;
+        }
         final s = binding.store;
         final pid = int.parse(parts[2]);
         final mid = int.parse(parts[3]);
@@ -1197,12 +1252,107 @@ class AstralisWebBridge {
         return;
       }
 
+      // PUT /api/memories/:partnerId/:id
+      if (req.method == 'PUT' &&
+          parts.length == 4 &&
+          parts[0] == 'api' &&
+          parts[1] == 'memories') {
+        final bound = await _readBoundJson(req);
+        if (bound == null) return;
+        final s = bound.binding.store;
+        final body = bound.body;
+        final pid = int.parse(parts[2]);
+        final mid = int.parse(parts[3]);
+        final existing = s
+            .memories(pid, confirmed: false)
+            .where((m) => m['id'] == mid)
+            .firstOrNull;
+        if (existing == null) {
+          await _sendJson(
+            req,
+            {'error': '记忆不存在或已删除。'},
+            status: HttpStatus.notFound,
+          );
+          return;
+        }
+        final rawType = body['type'] as String? ?? (existing['type'] as String);
+        if (!memoryTypes.contains(rawType)) {
+          await _sendJson(
+            req,
+            {'error': '无效的记忆类型：$rawType'},
+            status: HttpStatus.badRequest,
+          );
+          return;
+        }
+        final label = (body.containsKey('label')
+                ? (body['label'] as String? ?? '')
+                : (existing['label'] as String? ?? ''))
+            .trim();
+        final text = (body.containsKey('body')
+                ? (body['body'] as String? ?? '')
+                : (existing['body'] as String? ?? ''))
+            .trim();
+        final confirmed = body.containsKey('confirmed')
+            ? body['confirmed'] == true
+            : existing['state'] == 'confirmed';
+        final pinned = body.containsKey('pinned')
+            ? body['pinned'] == true
+            : existing['pinned'] == 1;
+        final String? eventDay = body.containsKey('eventDay')
+            ? (body['eventDay'] as String? ?? '').trim()
+            : null;
+        final replaceId = (body['replaceId'] as num?)?.toInt();
+        final keepBoth = body['keepBoth'] == true;
+        try {
+          s.saveMemory(
+            pid,
+            mid,
+            rawType,
+            label,
+            text,
+            confirmed: confirmed,
+            pinned: pinned,
+            eventDay: eventDay,
+            replaceId: replaceId,
+            keepBoth: keepBoth,
+          );
+          await _sendJson(req, {'ok': true, 'id': mid, 'state': _buildState()});
+        } on MemoryConflict catch (c) {
+          await _sendJson(
+            req,
+            {
+              'error': '已存在相同标签的已确认记忆，请修改标签或选择覆盖旧记忆。',
+              'code': 'memory_conflict',
+              'conflict': {
+                'id': c.existing['id'],
+                'label': c.existing['label'] ?? '',
+                'body': c.existing['body'] ?? '',
+              },
+            },
+            status: HttpStatus.conflict,
+          );
+        } on StateError catch (e) {
+          await _sendJson(req, {'error': e.message}, status: HttpStatus.notFound);
+        } on ArgumentError catch (e) {
+          await _sendJson(
+            req,
+            {'error': e.message?.toString() ?? '请检查记忆内容、类型和标签。'},
+            status: HttpStatus.badRequest,
+          );
+        }
+        return;
+      }
+
       // DELETE /api/memories/:partnerId/:id
       if (req.method == 'DELETE' &&
           parts.length == 4 &&
           parts[0] == 'api' &&
           parts[1] == 'memories') {
         final binding = _captureBinding();
+        if (!_isBindingValid(binding)) {
+          await _sendJson(req, {'error': 'account_changed'}, status: HttpStatus.conflict);
+          return;
+        }
         final pid = int.parse(parts[2]);
         final mid = int.parse(parts[3]);
         binding.store.deleteMemory(pid, mid);
@@ -1214,8 +1364,104 @@ class AstralisWebBridge {
       if (req.method == 'PUT' && path == '/api/permissions/global') {
         final bound = await _readBoundJson(req);
         if (bound == null) return;
-        bound.binding.store.tools.setEnabled(bound.body['enabled'] == true);
+        _cancelPendingApprovals();
+        final s = bound.binding.store;
+        final nextEnabled = bound.body['enabled'] == true;
+        s.tools.setEnabled(nextEnabled);
+        if (nextEnabled) {
+          s.tools.ensureDefaultCapabilitiesEnabled();
+          s.setPreference('web_tool_caps_initialized', true);
+        }
         await _sendJson(req, {'ok': true, 'state': _buildState()});
+        return;
+      }
+
+      // PUT /api/permissions/capabilities
+      if (req.method == 'PUT' && path == '/api/permissions/capabilities') {
+        final bound = await _readBoundJson(req);
+        if (bound == null) return;
+        _cancelPendingApprovals();
+        final s = bound.binding.store;
+        final capsMap = bound.body['capabilities'];
+        if (capsMap is Map) {
+          for (final entry in capsMap.entries) {
+            final cap = Capability.values
+                .where((c) => c.name == entry.key)
+                .firstOrNull;
+            if (cap != null) {
+              final on = entry.value == true;
+              s.tools.configure(cap, on: on, demoScope: on);
+            }
+          }
+        } else if (bound.body['capability'] is String) {
+          final capName = bound.body['capability'] as String;
+          final cap = Capability.values
+              .where((c) => c.name == capName)
+              .firstOrNull;
+          if (cap == null) {
+            await _sendJson(
+              req,
+              {'error': '未知能力项：$capName'},
+              status: HttpStatus.badRequest,
+            );
+            return;
+          }
+          final on = bound.body['enabled'] == true;
+          s.tools.configure(cap, on: on, demoScope: on);
+        }
+        s.setPreference('web_tool_caps_initialized', true);
+        await _sendJson(req, {'ok': true, 'state': _buildState()});
+        return;
+      }
+
+      // GET /api/tools/runs
+      if (req.method == 'GET' && path == '/api/tools/runs') {
+        final binding = _captureBinding();
+        final pidParam = req.uri.queryParameters['partnerId'];
+        final pid = pidParam == null ? null : int.tryParse(pidParam);
+        final rows = binding.store.tools.runs(partner: pid);
+        await _sendJson(req, {
+          'runs': [
+            for (final r in rows)
+              {
+                'id': r['id'],
+                'partnerId': r['partner_id'],
+                'partnerName': r['name'] ?? '',
+                'action': r['action'] ?? '',
+                'decision': r['decision'] ?? '',
+                'reason': r['reason'] ?? '',
+                'started': r['started'],
+                'finished': r['finished'],
+              },
+          ],
+        });
+        return;
+      }
+
+      // POST /api/tools/approvals/:approvalId
+      if (req.method == 'POST' &&
+          parts.length == 4 &&
+          parts[0] == 'api' &&
+          parts[1] == 'tools' &&
+          parts[2] == 'approvals') {
+        final bound = await _readBoundJson(req);
+        if (bound == null) return;
+        final approvalId = parts[3];
+        final pending = _pendingApprovals.remove(approvalId);
+        if (pending == null || !_isBindingValid(pending.binding)) {
+          await _sendJson(
+            req,
+            {'error': '该工具授权请求已过期或已处理。'},
+            status: HttpStatus.notFound,
+          );
+          return;
+        }
+        pending.timer.cancel();
+        final approved = bound.body['approved'] == true;
+        if (!pending.completer.isCompleted) {
+          pending.completer.complete(approved);
+        }
+        await _sendJson(req, {'ok': true, 'approved': approved});
         return;
       }
 
@@ -2169,6 +2415,7 @@ class AstralisWebBridge {
     final replyFilter = ReplyText();
     final sw = Stopwatch()..start();
     final completer = Completer<void>();
+    final streamCancel = Completer<void>();
     var finalized = false;
     StreamSubscription<String>? sub;
 
@@ -2181,6 +2428,8 @@ class AstralisWebBridge {
       if (finalized) return;
       finalized = true;
       _activeStreams.remove(sid);
+      if (!streamCancel.isCompleted) streamCancel.complete();
+      _cancelPendingApprovals(sessionId: sid);
       if (!fromDone) {
         try {
           await sub?.cancel();
@@ -2302,6 +2551,82 @@ class AstralisWebBridge {
       }),
     );
 
+    _ensureLegacyWebCapabilities(activeStore);
+    final agentTask = AgentTools.build(
+      store: activeStore,
+      partnerId: pid,
+      isRp: isRp,
+      isValid: () => !finalized && _isBindingValid(binding),
+      cancelFuture: streamCancel.future,
+      nowProvider: nowProvider,
+      onEvent: (ev) {
+        if (finalized || !_isBindingValid(binding)) return;
+        final title = agentToolTitles[ev.name] ?? ev.name;
+        if (ev.kind == 'start') {
+          unawaited(
+            emit('tool_start', {
+              'callId': ev.callId,
+              'name': ev.name,
+              'title': title,
+              'args': ev.arguments ?? const <String, dynamic>{},
+            }),
+          );
+        } else {
+          final out = ev.output ?? '';
+          unawaited(
+            emit('tool_result', {
+              'callId': ev.callId,
+              'name': ev.name,
+              'title': title,
+              'ok': ev.ok,
+              'preview': out.length > 600 ? '${out.substring(0, 600)}…' : out,
+            }),
+          );
+        }
+      },
+      onApproval: (approvalReq) async {
+        if (finalized || !_isBindingValid(binding)) return false;
+        final approvalId =
+            'apr_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(999999)}';
+        final decision = Completer<bool>();
+        final waitDuration = approvalReq.expiresAt.difference(DateTime.now());
+        final timer = Timer(
+          waitDuration.isNegative ? Duration.zero : waitDuration,
+          () {
+            _pendingApprovals.remove(approvalId);
+            if (!decision.isCompleted) decision.complete(false);
+          },
+        );
+        _pendingApprovals[approvalId] = _PendingToolApproval(
+          completer: decision,
+          binding: binding,
+          sessionId: sid,
+          timer: timer,
+        );
+        await emit('tool_approval', {
+          'approvalId': approvalId,
+          'runId': approvalReq.runId,
+          'partnerId': approvalReq.partnerId,
+          'partnerName': approvalReq.partnerName,
+          'toolName': approvalReq.toolName,
+          'toolTitle': approvalReq.toolTitle,
+          'riskLevel': approvalReq.riskLevel,
+          'summary': approvalReq.summary,
+          'detail': approvalReq.detail,
+          'expiresAt': approvalReq.expiresAt.millisecondsSinceEpoch,
+        });
+        try {
+          return await Future.any<bool>([
+            decision.future,
+            streamCancel.future.then((_) => false),
+          ]);
+        } finally {
+          _pendingApprovals.remove(approvalId);
+          timer.cancel();
+        }
+      },
+    );
+
     final clientRef = client;
     sub =
         (clientRef is OpenAiClient
@@ -2310,6 +2635,7 @@ class AstralisWebBridge {
                     model: model['model'] as String,
                     secret: secret,
                     messages: messages,
+                    task: agentTask,
                     extraParams: safeParams,
                     preserveStatePatch: isRp,
                   )
@@ -2424,7 +2750,7 @@ class AstralisWebBridge {
       final modelId = row['model_id'] as int?;
       final modelRow = modelId == null ? null : store.model(modelId);
       final sessions = store.sessions(pid);
-      final allMem = store.memories(pid, confirmed: false);
+      final allMem = store.memoriesWithSources(pid);
       final mode = store.tools.mode(pid);
       final blocked = store.tools.blocked(pid);
       final allCaps = Capability.values.map((c) => c.name).toSet();
@@ -2465,15 +2791,22 @@ class AstralisWebBridge {
               'label': m['label'] ?? '',
               'body': m['body'],
               'confirmed': m['state'] == 'confirmed',
+              'pinned': m['pinned'] == 1,
               'eventDay': m['event_day'],
+              'sourceMessageId': m['source_message_id'],
+              'sourceSessionId': m['source_session_id'],
             },
         ],
       });
     }
 
+    _ensureLegacyWebCapabilities(store);
     return {
       'app': '星澜 · Astralis',
       'toolsEnabled': store.tools.enabled,
+      'toolCapabilities': {
+        for (final c in Capability.values) c.name: store.tools.allowed(c),
+      },
       'partners': partnersJson,
       'models': allModels,
       'providers': [
@@ -2614,6 +2947,19 @@ class _ActiveStreamHandle {
     String finalState, {
     bool allowDetachingStoreCancel,
   }) finalize;
+}
+
+class _PendingToolApproval {
+  const _PendingToolApproval({
+    required this.completer,
+    required this.binding,
+    required this.sessionId,
+    required this.timer,
+  });
+  final Completer<bool> completer;
+  final _ReqBinding binding;
+  final int sessionId;
+  final Timer timer;
 }
 
 class _ExportGrant {

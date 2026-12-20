@@ -979,6 +979,26 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
     [partnerId, confirmed ? 1 : 0, search.trim(), search.trim()],
   );
 
+  List<Record> memoriesWithSources(int partnerId) => _db.select(
+    '''
+      SELECT m.*,
+        e.event_day AS event_day,
+        coalesce(m.source_id, e.message_id) AS source_message_id,
+        CASE
+          WHEN msg.id IS NOT NULL AND s.partner_id = m.partner_id THEN msg.session_id
+          ELSE NULL
+        END AS source_session_id
+      FROM memories m
+      LEFT JOIN memory_events e ON e.memory_id = m.id
+      LEFT JOIN messages msg
+        ON msg.id = coalesce(m.source_id, e.message_id) AND msg.state = 'complete'
+      LEFT JOIN sessions s ON s.id = msg.session_id
+      WHERE m.partner_id = ?
+      ORDER BY m.pinned DESC, m.updated DESC, m.id DESC
+    ''',
+    [partnerId],
+  );
+
   void setMemoryIsolation(int partnerId, bool isolated) {
     _db.execute('UPDATE partners SET memory_isolated = ? WHERE id = ?', [
       isolated ? 1 : 0,
@@ -1313,7 +1333,7 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
       return saved;
     }
     if (eventDay != null) {
-      if (type == '关系里程碑' || type == '共同经历') {
+      if (type == '关系里程碑' || type == '共同经历' || eventDay.isNotEmpty) {
         _db.execute(
           "INSERT OR IGNORE INTO memory_events(memory_id,kind,reason,confidence,importance,automatic,domain) VALUES(?,?,'手动修订',100,90,0,'伙伴叙事')",
           [id, type],
