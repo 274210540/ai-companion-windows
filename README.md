@@ -2,22 +2,24 @@
 
 一款中文 Windows AI 伴侣。用一段话设定伙伴的性格与说话方式，为每位伙伴选择模型。聊天中值得留下的片段，可以保存为记忆，随后在三维星图中回看。
 
-**[下载 Windows x64 免安装版](https://github.com/274210540/ai-companion-windows/releases/download/v0.11.0/Astralis-0.11.0-Windows-x64.zip)**　·　[最新发布与校验值](https://github.com/274210540/ai-companion-windows/releases/latest)　·　[中文使用说明](./使用说明.md)
+**[下载 Windows x64 免安装版](https://github.com/274210540/ai-companion-windows/releases/download/v0.11.1/Astralis-0.11.1-Windows-x64.zip)**　·　[最新发布与校验值](https://github.com/274210540/ai-companion-windows/releases/latest)　·　[中文使用说明](./使用说明.md)
 
 ## 快速开始
 
-1. 在 Windows 10 / 11 x64 上，将 `Astralis-0.11.0-Windows-x64.zip` **全部解压**到新目录。请保留 `web_ui`、`data` 和 DLL 文件。
+1. 在 Windows 10 / 11 x64 上，将 `Astralis-0.11.1-Windows-x64.zip` **全部解压**到新目录。请保留 `web_ui`、`data` 和 DLL 文件。
 2. 双击 **`Astralis.exe`** 打开新版界面。若缺少运行环境，请安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 3. 创建伙伴。在系统设置中填入自己的 API Key 和接口地址，获取并启用模型，再进入聊天。模型用量由你选择的服务商计费。
 
-同一时间只打开一个入口。**`companion.exe`** 是原生 Flutter 界面，两者共用账户数据。需要完整的自动记忆整理、主动关心、消息编辑和电脑能力管理时，建议使用原生界面。
+同一时间只打开一个入口。**`companion.exe`** 是原生 Flutter 界面，两者共用账户数据。新版 Astralis 已接入自动记忆、主动消息到期投递和多步本机工具。原生界面保留其独立工具面板及消息编辑入口。
 
-## 0.11.0 亮点
+## 0.11.1 亮点
 
 | 功能 | 可以做什么 |
 | --- | --- |
 | 伙伴与模型 | 管理多家兼容 OpenAI 接口的供应商，按伙伴选择模型。 |
-| 记忆宇宙 | 保存双方的聊天片段，查看记忆关联，管理伙伴隔离和共享总记忆。 |
+| 记忆宇宙 | 保存双方的聊天片段，新建、编辑和删除星辰，定位历史原文，设置纪念与限时日期。 |
+| 多步 Agent | 按需查询本机时间、文件、Git，执行获授权的文本写入及 PowerShell，支持审批、停止和工具审计。 |
+| 主动消息 | 后台检查到期计划，将提醒与后续关心投递到对应会话。 |
 | 角色工坊 | 导入 PNG / JSON 角色卡，搭配世界书、预设和玩家人设，管理剧情变量、检查点与分支。 |
 | 本地账户 | 切换独立账户、设置 PIN、预览旧版迁移，导出或恢复 `.aipartner.zip` 备份。 |
 | 桌面外观 | 切换五套配色、动态壁纸、星空特效和桌面伙伴。 |
@@ -26,8 +28,8 @@
 
 - **先备份再升级。** 完全退出旧版和托盘进程，保留原目录，在新文件夹启动。检测到旧库后，在「账户与备份」核对统计并确认迁移。较新的数据库不能直接交给旧版打开。
 - 聊天、记忆和头像保存在本机。模型会收到人设、当前消息、部分历史及相关记忆。PIN 用于锁屏，本地数据库和备份正文未加密。导出默认排除 API 密钥，选择携带时仅密钥部分加密。
-- 只想聊天时，请关闭电脑能力总开关。网页端「仅聊天」对应请求批准。修改权限、切换模型或账户后，请重新点选目标会话再发送。
-- 当前版本请通过 [GitHub Releases](https://github.com/274210540/ai-companion-windows/releases/latest) 手动升级。已知限制和注意事项见 [v0.11.0 发布说明](https://github.com/274210540/ai-companion-windows/releases/tag/v0.11.0)。
+- 只想聊天时，可以选择伙伴「仅聊天」或关闭电脑能力总开关。完整权限下已开启的写文件与 PowerShell 可免确认执行。PowerShell 以当前 Windows 用户权限运行，工作目录和命令过滤不提供文件系统沙箱。
+- 当前版本请通过 [GitHub Releases](https://github.com/274210540/ai-companion-windows/releases/latest) 手动升级。使用注意事项见 [v0.11.1 发布说明](https://github.com/274210540/ai-companion-windows/releases/tag/v0.11.1)。
 
 ## 开发与构建
 

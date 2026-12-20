@@ -152,24 +152,55 @@ class AstralisWebBridge {
   final _activeStreams = <int, _ActiveStreamHandle>{};
   final _pendingApprovals = <String, _PendingToolApproval>{};
 
-  void _cancelPendingApprovals({int? sessionId}) {
+  void _cancelPendingApprovals({int? sessionId, int? partnerId}) {
     final keys = _pendingApprovals.keys.toList();
     for (final k in keys) {
       final item = _pendingApprovals[k];
       if (item == null) continue;
       if (sessionId != null && item.sessionId != sessionId) continue;
+      if (partnerId != null && item.partnerId != partnerId) continue;
       _pendingApprovals.remove(k);
       item.timer.cancel();
-      if (!item.completer.isCompleted) item.completer.complete(false);
+      if (!item.completer.isCompleted) {
+        item.completer.complete(AgentApprovalOutcome.cancelled);
+      }
     }
   }
 
-  void _ensureLegacyWebCapabilities(Store s) {
-    if (!s.tools.enabled) return;
-    if (s.preference('web_tool_caps_initialized')) return;
-    s.tools.ensureDefaultCapabilitiesEnabled();
-    s.setPreference('web_tool_caps_initialized', true);
+  static ({int? value, bool clear}) _parseValidUntilField(
+    Map<String, dynamic> body,
+  ) {
+    if (!body.containsKey('validUntil')) return (value: null, clear: false);
+    final raw = body['validUntil'];
+    if (raw == null) return (value: null, clear: true);
+    if (raw is num) {
+      final ms = raw.toInt();
+      return ms > 0 ? (value: ms, clear: false) : (value: null, clear: true);
+    }
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return (value: null, clear: true);
+      final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(trimmed);
+      if (m != null) {
+        final dt = DateTime(
+          int.parse(m.group(1)!),
+          int.parse(m.group(2)!),
+          int.parse(m.group(3)!),
+          23,
+          59,
+          59,
+          999,
+        );
+        return (value: dt.millisecondsSinceEpoch, clear: false);
+      }
+      final parsed = DateTime.tryParse(trimmed);
+      if (parsed != null) {
+        return (value: parsed.millisecondsSinceEpoch, clear: false);
+      }
+    }
+    return (value: null, clear: false);
   }
+
   final _rpInspectCache = <int, RequestInspectSnapshot>{};
   final _backupPreviews = <String, _StagedPreview>{};
   final _exportGrants = <String, _ExportGrant>{};
@@ -565,11 +596,7 @@ class AstralisWebBridge {
         final includeSecrets = body['includeSecrets'] == true;
         final password = (body['password'] as String?)?.trim();
         if (includeSecrets && (password == null || password.isEmpty)) {
-          await _sendJson(
-            req,
-            {'error': '携带加密密钥导出时必须设置独立备份口令。'},
-            status: 400,
-          );
+          await _sendJson(req, {'error': '携带加密密钥导出时必须设置独立备份口令。'}, status: 400);
           return;
         }
         _exportsRoot.createSync(recursive: true);
@@ -590,9 +617,10 @@ class AstralisWebBridge {
           return;
         }
         final rng = Random.secure();
-        final grantToken = List<int>.generate(16, (_) => rng.nextInt(256))
-            .map((b) => b.toRadixString(16).padLeft(2, '0'))
-            .join();
+        final grantToken = List<int>.generate(
+          16,
+          (_) => rng.nextInt(256),
+        ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
         _exportGrants[grantToken] = _ExportGrant(
           file: outFile,
           fileName: fileName,
@@ -629,11 +657,9 @@ class AstralisWebBridge {
             grant.epoch != _sessionEpoch ||
             grant.profileId != _activeProfileId ||
             DateTime.now().isAfter(grant.expiresAt)) {
-          await _sendJson(
-            req,
-            {'error': '下载凭证已失效或不属于当前账户，请重新导出。'},
-            status: HttpStatus.forbidden,
-          );
+          await _sendJson(req, {
+            'error': '下载凭证已失效或不属于当前账户，请重新导出。',
+          }, status: HttpStatus.forbidden);
           return;
         }
         if (!grant.file.existsSync()) {
@@ -671,18 +697,18 @@ class AstralisWebBridge {
         final b64 = rawB64.contains(',') ? rawB64.split(',').last : rawB64;
         final bytes = base64Decode(b64);
         if (bytes.length > 256 * 1024 * 1024) {
-          await _sendJson(
-            req,
-            {'error': '备份文件超过 256 MB 上限。'},
-            status: HttpStatus.requestEntityTooLarge,
-          );
+          await _sendJson(req, {
+            'error': '备份文件超过 256 MB 上限。',
+          }, status: HttpStatus.requestEntityTooLarge);
           return;
         }
         final exportsDir = binding.store.dataRoot.exportsDir;
         exportsDir.createSync(recursive: true);
         final previewId =
             'prev_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(99999)}';
-        final staged = File(p.join(exportsDir.path, '$previewId.aipartner.zip'));
+        final staged = File(
+          p.join(exportsDir.path, '$previewId.aipartner.zip'),
+        );
         staged.writeAsBytesSync(bytes, flush: true);
         try {
           final preview = await svc.previewArchive(staged.path);
@@ -888,10 +914,10 @@ class AstralisWebBridge {
         final deliveries = sinceId == null
             ? const <Record>[]
             : inbox
-                .where((row) => (row['message_id'] as int) > sinceId)
-                .toList()
-                .reversed
-                .toList();
+                  .where((row) => (row['message_id'] as int) > sinceId)
+                  .toList()
+                  .reversed
+                  .toList();
         await _sendJson(req, {
           'ok': true,
           'latestMessageId': latestId,
@@ -930,7 +956,9 @@ class AstralisWebBridge {
         for (final entry in opts.entries) {
           if (!contactDefaults.containsKey(entry.key)) continue;
           final raw = entry.value;
-          final val = raw is bool ? (raw ? 1 : 0) : (raw is num ? raw.toInt() : null);
+          final val = raw is bool
+              ? (raw ? 1 : 0)
+              : (raw is num ? raw.toInt() : null);
           if (val != null) {
             s.option(entry.key, val);
           }
@@ -967,6 +995,41 @@ class AstralisWebBridge {
           parts[4] == 'messages') {
         final pid = int.parse(parts[2]);
         final sid = int.parse(parts[3]);
+        final aroundRaw = req.uri.queryParameters['around'];
+        final aroundId = aroundRaw == null ? null : int.tryParse(aroundRaw);
+        if (aroundId != null) {
+          final radiusRaw = req.uri.queryParameters['radius'];
+          final radius = int.tryParse(radiusRaw ?? '') ?? 50;
+          final rows = store.messagesAround(pid, sid, aroundId, radius: radius);
+          if (rows == null) {
+            await _sendJson(req, {
+              'found': false,
+              'deleted': true,
+              'aroundId': aroundId,
+              'messages': const [],
+            });
+            return;
+          }
+          await _sendJson(req, {
+            'found': true,
+            'aroundId': aroundId,
+            'messages': [
+              for (final r in rows)
+                {
+                  'id': r['id'],
+                  'role': r['role'],
+                  'body': r['body'],
+                  'created': r['created'],
+                  'state': r['state'],
+                  'error': r['error'],
+                  'toolSource': r['tool_source'],
+                  'canRegenerate':
+                      r['selected_version'] != null && r['tool_source'] == null,
+                },
+            ],
+          });
+          return;
+        }
         final rows = store.messages(pid, sid, limit: 200);
         await _sendJson(req, {
           'messages': [
@@ -978,6 +1041,9 @@ class AstralisWebBridge {
                 'created': r['created'],
                 'state': r['state'],
                 'error': r['error'],
+                'toolSource': r['tool_source'],
+                'canRegenerate':
+                    r['selected_version'] != null && r['tool_source'] == null,
               },
           ],
         });
@@ -1141,18 +1207,12 @@ class AstralisWebBridge {
         final pid = body['partnerId'] as int;
         final sid = body['sessionId'] as int;
         if (s.isRpSession(sid)) {
-          await _sendJson(
-            req,
-            {'error': '剧本会话已硬隔离，禁止写入现实长期记忆。'},
-            status: HttpStatus.forbidden,
-          );
+          await _sendJson(req, {
+            'error': '剧本会话已硬隔离，禁止写入现实长期记忆。',
+          }, status: HttpStatus.forbidden);
           return;
         }
-        final item = s.candidate(
-          pid,
-          sid,
-          body['messageId'] as int,
-        );
+        final item = s.candidate(pid, sid, body['messageId'] as int);
         if (item['state'] == 'pending') {
           s.saveMemory(
             pid,
@@ -1180,6 +1240,7 @@ class AstralisWebBridge {
         final confirmed = body['confirmed'] != false;
         final pinned = body['pinned'] == true;
         final eventDay = (body['eventDay'] as String?)?.trim();
+        final validUntilSpec = _parseValidUntilField(body);
         final replaceId = (body['replaceId'] as num?)?.toInt();
         final keepBoth = body['keepBoth'] == true;
         try {
@@ -1192,30 +1253,31 @@ class AstralisWebBridge {
             confirmed: confirmed,
             pinned: pinned,
             eventDay: eventDay == null || eventDay.isEmpty ? null : eventDay,
+            validUntil: validUntilSpec.value,
+            clearValidUntil: validUntilSpec.clear,
             replaceId: replaceId,
             keepBoth: keepBoth,
           );
           await _sendJson(req, {'id': id, 'state': _buildState()});
         } on MemoryConflict catch (c) {
-          await _sendJson(
-            req,
-            {
-              'error': '已存在相同标签的已确认记忆，请修改标签或选择覆盖旧记忆。',
-              'code': 'memory_conflict',
-              'conflict': {
-                'id': c.existing['id'],
-                'label': c.existing['label'] ?? '',
-                'body': c.existing['body'] ?? '',
-              },
+          final isSimilar = c.existing['similar'] == 1;
+          await _sendJson(req, {
+            'error': isSimilar
+                ? '发现相似的已确认记忆，可选择覆盖旧星辰或同时保留。'
+                : '已存在相同标签的已确认记忆，可选择覆盖旧星辰、同时保留或修改标签。',
+            'code': 'memory_conflict',
+            'conflictKind': isSimilar ? 'similar' : 'same_label',
+            'canKeepBoth': true,
+            'conflict': {
+              'id': c.existing['id'],
+              'label': c.existing['label'] ?? '',
+              'body': c.existing['body'] ?? '',
             },
-            status: HttpStatus.conflict,
-          );
+          }, status: HttpStatus.conflict);
         } on ArgumentError catch (e) {
-          await _sendJson(
-            req,
-            {'error': e.message?.toString() ?? '请检查记忆内容、类型和标签。'},
-            status: HttpStatus.badRequest,
-          );
+          await _sendJson(req, {
+            'error': e.message?.toString() ?? '请检查记忆内容、类型和标签。',
+          }, status: HttpStatus.badRequest);
         }
         return;
       }
@@ -1228,7 +1290,9 @@ class AstralisWebBridge {
           parts[4] == 'confirm') {
         final binding = _captureBinding();
         if (!_isBindingValid(binding)) {
-          await _sendJson(req, {'error': 'account_changed'}, status: HttpStatus.conflict);
+          await _sendJson(req, {
+            'error': 'account_changed',
+          }, status: HttpStatus.conflict);
           return;
         }
         final s = binding.store;
@@ -1268,30 +1332,28 @@ class AstralisWebBridge {
             .where((m) => m['id'] == mid)
             .firstOrNull;
         if (existing == null) {
-          await _sendJson(
-            req,
-            {'error': '记忆不存在或已删除。'},
-            status: HttpStatus.notFound,
-          );
+          await _sendJson(req, {
+            'error': '记忆不存在或已删除。',
+          }, status: HttpStatus.notFound);
           return;
         }
         final rawType = body['type'] as String? ?? (existing['type'] as String);
         if (!memoryTypes.contains(rawType)) {
-          await _sendJson(
-            req,
-            {'error': '无效的记忆类型：$rawType'},
-            status: HttpStatus.badRequest,
-          );
+          await _sendJson(req, {
+            'error': '无效的记忆类型：$rawType',
+          }, status: HttpStatus.badRequest);
           return;
         }
-        final label = (body.containsKey('label')
-                ? (body['label'] as String? ?? '')
-                : (existing['label'] as String? ?? ''))
-            .trim();
-        final text = (body.containsKey('body')
-                ? (body['body'] as String? ?? '')
-                : (existing['body'] as String? ?? ''))
-            .trim();
+        final label =
+            (body.containsKey('label')
+                    ? (body['label'] as String? ?? '')
+                    : (existing['label'] as String? ?? ''))
+                .trim();
+        final text =
+            (body.containsKey('body')
+                    ? (body['body'] as String? ?? '')
+                    : (existing['body'] as String? ?? ''))
+                .trim();
         final confirmed = body.containsKey('confirmed')
             ? body['confirmed'] == true
             : existing['state'] == 'confirmed';
@@ -1301,6 +1363,7 @@ class AstralisWebBridge {
         final String? eventDay = body.containsKey('eventDay')
             ? (body['eventDay'] as String? ?? '').trim()
             : null;
+        final validUntilSpec = _parseValidUntilField(body);
         final replaceId = (body['replaceId'] as num?)?.toInt();
         final keepBoth = body['keepBoth'] == true;
         try {
@@ -1313,32 +1376,35 @@ class AstralisWebBridge {
             confirmed: confirmed,
             pinned: pinned,
             eventDay: eventDay,
+            validUntil: validUntilSpec.value,
+            clearValidUntil: validUntilSpec.clear,
             replaceId: replaceId,
             keepBoth: keepBoth,
           );
           await _sendJson(req, {'ok': true, 'id': mid, 'state': _buildState()});
         } on MemoryConflict catch (c) {
-          await _sendJson(
-            req,
-            {
-              'error': '已存在相同标签的已确认记忆，请修改标签或选择覆盖旧记忆。',
-              'code': 'memory_conflict',
-              'conflict': {
-                'id': c.existing['id'],
-                'label': c.existing['label'] ?? '',
-                'body': c.existing['body'] ?? '',
-              },
+          final isSimilar = c.existing['similar'] == 1;
+          await _sendJson(req, {
+            'error': isSimilar
+                ? '发现相似的已确认记忆，可选择覆盖旧星辰或同时保留。'
+                : '已存在相同标签的已确认记忆，可选择覆盖旧星辰、同时保留或修改标签。',
+            'code': 'memory_conflict',
+            'conflictKind': isSimilar ? 'similar' : 'same_label',
+            'canKeepBoth': true,
+            'conflict': {
+              'id': c.existing['id'],
+              'label': c.existing['label'] ?? '',
+              'body': c.existing['body'] ?? '',
             },
-            status: HttpStatus.conflict,
-          );
+          }, status: HttpStatus.conflict);
         } on StateError catch (e) {
-          await _sendJson(req, {'error': e.message}, status: HttpStatus.notFound);
+          await _sendJson(req, {
+            'error': e.message,
+          }, status: HttpStatus.notFound);
         } on ArgumentError catch (e) {
-          await _sendJson(
-            req,
-            {'error': e.message?.toString() ?? '请检查记忆内容、类型和标签。'},
-            status: HttpStatus.badRequest,
-          );
+          await _sendJson(req, {
+            'error': e.message?.toString() ?? '请检查记忆内容、类型和标签。',
+          }, status: HttpStatus.badRequest);
         }
         return;
       }
@@ -1350,7 +1416,9 @@ class AstralisWebBridge {
           parts[1] == 'memories') {
         final binding = _captureBinding();
         if (!_isBindingValid(binding)) {
-          await _sendJson(req, {'error': 'account_changed'}, status: HttpStatus.conflict);
+          await _sendJson(req, {
+            'error': 'account_changed',
+          }, status: HttpStatus.conflict);
           return;
         }
         final pid = int.parse(parts[2]);
@@ -1369,8 +1437,9 @@ class AstralisWebBridge {
         final nextEnabled = bound.body['enabled'] == true;
         s.tools.setEnabled(nextEnabled);
         if (nextEnabled) {
+          // Only seeds missing capability rows on never-configured legacy DBs;
+          // never overrides explicit user disables (enabled=0).
           s.tools.ensureDefaultCapabilitiesEnabled();
-          s.setPreference('web_tool_caps_initialized', true);
         }
         await _sendJson(req, {'ok': true, 'state': _buildState()});
         return;
@@ -1399,11 +1468,9 @@ class AstralisWebBridge {
               .where((c) => c.name == capName)
               .firstOrNull;
           if (cap == null) {
-            await _sendJson(
-              req,
-              {'error': '未知能力项：$capName'},
-              status: HttpStatus.badRequest,
-            );
+            await _sendJson(req, {
+              'error': '未知能力项：$capName',
+            }, status: HttpStatus.badRequest);
             return;
           }
           final on = bound.body['enabled'] == true;
@@ -1449,17 +1516,19 @@ class AstralisWebBridge {
         final approvalId = parts[3];
         final pending = _pendingApprovals.remove(approvalId);
         if (pending == null || !_isBindingValid(pending.binding)) {
-          await _sendJson(
-            req,
-            {'error': '该工具授权请求已过期或已处理。'},
-            status: HttpStatus.notFound,
-          );
+          await _sendJson(req, {
+            'error': '该工具授权请求已过期或已处理。',
+          }, status: HttpStatus.notFound);
           return;
         }
         pending.timer.cancel();
         final approved = bound.body['approved'] == true;
         if (!pending.completer.isCompleted) {
-          pending.completer.complete(approved);
+          pending.completer.complete(
+            approved
+                ? AgentApprovalOutcome.approved
+                : AgentApprovalOutcome.denied,
+          );
         }
         await _sendJson(req, {'ok': true, 'approved': approved});
         return;
@@ -1474,6 +1543,7 @@ class AstralisWebBridge {
         if (bound == null) return;
         final s = bound.binding.store;
         final pid = int.parse(parts[2]);
+        _cancelPendingApprovals(partnerId: pid);
         final body = bound.body;
         final modeName = body['mode'] as String? ?? 'ask';
         final requestedChatOnly =
@@ -1577,8 +1647,10 @@ class AstralisWebBridge {
           parts[1] == 'providers') {
         final binding = _captureBinding();
         final id = int.parse(parts[2]);
-        final row =
-            binding.store.providers().where((p) => p['id'] == id).firstOrNull;
+        final row = binding.store
+            .providers()
+            .where((p) => p['id'] == id)
+            .firstOrNull;
         String? secretKey;
         if (row != null) {
           final ref = row['secret_ref'] as String?;
@@ -1758,22 +1830,20 @@ class AstralisWebBridge {
         final binding = bound.binding;
         final body = bound.body;
         final rawB64 = (body['dataBase64'] as String? ?? '').trim();
-        final fileName = p.basename((body['fileName'] as String? ?? 'card.json').trim());
+        final fileName = p.basename(
+          (body['fileName'] as String? ?? 'card.json').trim(),
+        );
         if (rawB64.isEmpty) {
-          await _sendJson(
-            req,
-            {'error': '请通过文件选择器上传 .png 或 .json 角色卡（出于安全原因不接受任意本地路径）。'},
-            status: 400,
-          );
+          await _sendJson(req, {
+            'error': '请通过文件选择器上传 .png 或 .json 角色卡（出于安全原因不接受任意本地路径）。',
+          }, status: 400);
           return;
         }
         final ext = p.extension(fileName).toLowerCase();
         if (ext != '.png' && ext != '.json') {
-          await _sendJson(
-            req,
-            {'error': '仅支持导入 .png 或 .json 角色卡。'},
-            status: 400,
-          );
+          await _sendJson(req, {
+            'error': '仅支持导入 .png 或 .json 角色卡。',
+          }, status: 400);
           return;
         }
         const maxBytes = 16 * 1024 * 1024;
@@ -1790,7 +1860,10 @@ class AstralisWebBridge {
         if (ext == '.png') {
           const pngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
           if (bytes.length < 8 ||
-              !List.generate(8, (i) => bytes[i] == pngSig[i]).every((ok) => ok)) {
+              !List.generate(
+                8,
+                (i) => bytes[i] == pngSig[i],
+              ).every((ok) => ok)) {
             await _sendJson(req, {'error': '无效的 PNG 图片文件头。'}, status: 400);
             return;
           }
@@ -1892,7 +1965,9 @@ class AstralisWebBridge {
               wbId,
               ImportedWorldbookEntry(
                 title: (raw['title'] as String? ?? '条目').trim(),
-                keys: (raw['keys'] as List? ?? const []).whereType<String>().toList(),
+                keys: (raw['keys'] as List? ?? const [])
+                    .whereType<String>()
+                    .toList(),
                 secondaryKeys: (raw['secondaryKeys'] as List? ?? const [])
                     .whereType<String>()
                     .toList(),
@@ -1971,11 +2046,9 @@ class AstralisWebBridge {
           }
           await _sendJson(req, {'ok': true});
         } on StateError catch (e) {
-          await _sendJson(
-            req,
-            {'error': e.message},
-            status: HttpStatus.conflict,
-          );
+          await _sendJson(req, {
+            'error': e.message,
+          }, status: HttpStatus.conflict);
         }
         return;
       }
@@ -2213,17 +2286,14 @@ class AstralisWebBridge {
 
       await _sendJson(req, {'error': 'not_found'}, status: HttpStatus.notFound);
     } on _AccountLockedException {
-      await _sendJson(
-        req,
-        {'error': 'account_locked', 'locked': true},
-        status: 423,
-      );
+      await _sendJson(req, {
+        'error': 'account_locked',
+        'locked': true,
+      }, status: 423);
     } on _PayloadTooLargeException catch (e) {
-      await _sendJson(
-        req,
-        {'error': '请求体积超过限制（${e.maxBytes ~/ (1024 * 1024)} MB）。'},
-        status: HttpStatus.requestEntityTooLarge,
-      );
+      await _sendJson(req, {
+        'error': '请求体积超过限制（${e.maxBytes ~/ (1024 * 1024)} MB）。',
+      }, status: HttpStatus.requestEntityTooLarge);
     } on ArgumentError catch (e) {
       await _sendJson(req, {
         'error': e.message.toString(),
@@ -2273,8 +2343,9 @@ class AstralisWebBridge {
     final assistantMsgId = (body['messageId'] as num?)?.toInt();
     final input = (body['input'] as String? ?? '').trim();
     final quotedText = (body['quotedText'] as String?)?.trim();
-    final safeQuote =
-        (quotedText != null && quotedText.isNotEmpty) ? quotedText : null;
+    final safeQuote = (quotedText != null && quotedText.isNotEmpty)
+        ? quotedText
+        : null;
     if (pid == null ||
         sid == null ||
         (!regenerate && input.isEmpty) ||
@@ -2311,9 +2382,15 @@ class AstralisWebBridge {
     }
 
     final analysisRev = activeStore.analysisRevision(pid);
-    final turn = regenerate
-        ? activeStore.revisionTurn(pid, sid, assistantMsgId!)
-        : activeStore.beginTurn(pid, sid, input);
+    final Turn turn;
+    try {
+      turn = regenerate
+          ? activeStore.revisionTurn(pid, sid, assistantMsgId!)
+          : activeStore.beginTurn(pid, sid, input);
+    } on StateError catch (e) {
+      await _sendJson(req, {'error': e.message}, status: HttpStatus.badRequest);
+      return;
+    }
     late final bool isRp;
     late final String turnInput;
     late final List<PromptMessage> messages;
@@ -2417,6 +2494,7 @@ class AstralisWebBridge {
     final completer = Completer<void>();
     final streamCancel = Completer<void>();
     var finalized = false;
+    var usedAgentTools = false;
     StreamSubscription<String>? sub;
 
     Future<void> finalizeStream(
@@ -2457,12 +2535,7 @@ class AstralisWebBridge {
             if (canWriteComplete &&
                 finalState == 'complete' &&
                 visibleText.trim().isNotEmpty) {
-              activeStore.revise(
-                pid,
-                turn,
-                body: rawText,
-                model: modelId,
-              );
+              activeStore.revise(pid, turn, body: rawText, model: modelId);
             }
           } else {
             activeStore.finish(
@@ -2471,7 +2544,7 @@ class AstralisWebBridge {
               rawText,
               finalState,
               error: errorMsg,
-              ordinaryModel: modelId,
+              ordinaryModel: usedAgentTools ? null : modelId,
             );
             if (canWriteComplete && finalState == 'complete') {
               if (isRp) {
@@ -2479,7 +2552,8 @@ class AstralisWebBridge {
                     .messages(pid, sid, limit: 10)
                     .where((m) => m['id'] == turn.assistantId)
                     .firstOrNull;
-                final turnId = (turnRow?['turn_id'] as int?) ?? turn.assistantId;
+                final turnId =
+                    (turnRow?['turn_id'] as int?) ?? turn.assistantId;
                 activeStore.applyRpTurnVariables(
                   sessionId: sid,
                   turnId: turnId,
@@ -2515,9 +2589,7 @@ class AstralisWebBridge {
           }
         } catch (e) {
           effectiveState = 'failed';
-          effectiveError = regenerate
-              ? '无法保存新版本，已保留原回复：$e'
-              : '本地保存失败：$e';
+          effectiveError = regenerate ? '无法保存新版本，已保留原回复：$e' : '本地保存失败：$e';
         }
       }
       if (effectiveState == 'failed') {
@@ -2527,6 +2599,7 @@ class AstralisWebBridge {
         'state': effectiveState,
         'body': visibleText,
         'assistantId': turn.assistantId,
+        'hasTools': usedAgentTools,
         'error': ?effectiveError,
         'notice': ?contactNotice,
       });
@@ -2544,88 +2617,106 @@ class AstralisWebBridge {
 
     // If client disconnects mid-stream, finalize idempotently as cancelled.
     unawaited(
-      res.done.then((_) {
-        if (!finalized) unawaited(finalizeStream('cancelled'));
-      }).catchError((_) {
-        if (!finalized) unawaited(finalizeStream('cancelled'));
-      }),
+      res.done
+          .then((_) {
+            if (!finalized) unawaited(finalizeStream('cancelled'));
+          })
+          .catchError((_) {
+            if (!finalized) unawaited(finalizeStream('cancelled'));
+          }),
     );
 
-    _ensureLegacyWebCapabilities(activeStore);
-    final agentTask = AgentTools.build(
-      store: activeStore,
-      partnerId: pid,
-      isRp: isRp,
-      isValid: () => !finalized && _isBindingValid(binding),
-      cancelFuture: streamCancel.future,
-      nowProvider: nowProvider,
-      onEvent: (ev) {
-        if (finalized || !_isBindingValid(binding)) return;
-        final title = agentToolTitles[ev.name] ?? ev.name;
-        if (ev.kind == 'start') {
-          unawaited(
-            emit('tool_start', {
-              'callId': ev.callId,
-              'name': ev.name,
-              'title': title,
-              'args': ev.arguments ?? const <String, dynamic>{},
-            }),
+    // Regenerate is strictly text-only: never attach AgentTools or replay side effects.
+    final agentTask = regenerate
+        ? null
+        : AgentTools.build(
+            store: activeStore,
+            partnerId: pid,
+            isRp: isRp,
+            assistantMessageId: turn.assistantId,
+            isValid: () => !finalized && _isBindingValid(binding),
+            cancelFuture: streamCancel.future,
+            nowProvider: nowProvider,
+            onEvent: (ev) {
+              if (finalized || !_isBindingValid(binding)) return;
+              final title = agentToolTitles[ev.name] ?? ev.name;
+              if (ev.kind == 'start') {
+                usedAgentTools = true;
+                unawaited(
+                  emit('tool_start', {
+                    'callId': ev.callId,
+                    'name': ev.name,
+                    'title': title,
+                    'args': ev.arguments ?? const <String, dynamic>{},
+                  }),
+                );
+              } else {
+                final out = ev.output ?? '';
+                unawaited(
+                  emit('tool_result', {
+                    'callId': ev.callId,
+                    'name': ev.name,
+                    'title': title,
+                    'ok': ev.ok,
+                    'preview': out.length > 600
+                        ? '${out.substring(0, 600)}…'
+                        : out,
+                  }),
+                );
+              }
+            },
+            onApproval: (approvalReq) async {
+              if (finalized || !_isBindingValid(binding)) {
+                return AgentApprovalOutcome.cancelled;
+              }
+              final approvalId =
+                  'apr_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(999999)}';
+              final decision = Completer<AgentApprovalOutcome>();
+              final waitDuration = approvalReq.expiresAt.difference(
+                DateTime.now(),
+              );
+              final timer = Timer(
+                waitDuration.isNegative ? Duration.zero : waitDuration,
+                () {
+                  _pendingApprovals.remove(approvalId);
+                  if (!decision.isCompleted) {
+                    decision.complete(AgentApprovalOutcome.expired);
+                  }
+                },
+              );
+              _pendingApprovals[approvalId] = _PendingToolApproval(
+                completer: decision,
+                binding: binding,
+                sessionId: sid,
+                partnerId: pid,
+                timer: timer,
+              );
+              await emit('tool_approval', {
+                'approvalId': approvalId,
+                'runId': approvalReq.runId,
+                'partnerId': approvalReq.partnerId,
+                'partnerName': approvalReq.partnerName,
+                'toolName': approvalReq.toolName,
+                'toolTitle': approvalReq.toolTitle,
+                'riskLevel': approvalReq.riskLevel,
+                'summary': approvalReq.summary,
+                'detail': approvalReq.detail,
+                'detailLength': approvalReq.detail.length,
+                'expiresAt': approvalReq.expiresAt.millisecondsSinceEpoch,
+              });
+              try {
+                return await Future.any<AgentApprovalOutcome>([
+                  decision.future,
+                  streamCancel.future.then(
+                    (_) => AgentApprovalOutcome.cancelled,
+                  ),
+                ]);
+              } finally {
+                _pendingApprovals.remove(approvalId);
+                timer.cancel();
+              }
+            },
           );
-        } else {
-          final out = ev.output ?? '';
-          unawaited(
-            emit('tool_result', {
-              'callId': ev.callId,
-              'name': ev.name,
-              'title': title,
-              'ok': ev.ok,
-              'preview': out.length > 600 ? '${out.substring(0, 600)}…' : out,
-            }),
-          );
-        }
-      },
-      onApproval: (approvalReq) async {
-        if (finalized || !_isBindingValid(binding)) return false;
-        final approvalId =
-            'apr_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(999999)}';
-        final decision = Completer<bool>();
-        final waitDuration = approvalReq.expiresAt.difference(DateTime.now());
-        final timer = Timer(
-          waitDuration.isNegative ? Duration.zero : waitDuration,
-          () {
-            _pendingApprovals.remove(approvalId);
-            if (!decision.isCompleted) decision.complete(false);
-          },
-        );
-        _pendingApprovals[approvalId] = _PendingToolApproval(
-          completer: decision,
-          binding: binding,
-          sessionId: sid,
-          timer: timer,
-        );
-        await emit('tool_approval', {
-          'approvalId': approvalId,
-          'runId': approvalReq.runId,
-          'partnerId': approvalReq.partnerId,
-          'partnerName': approvalReq.partnerName,
-          'toolName': approvalReq.toolName,
-          'toolTitle': approvalReq.toolTitle,
-          'riskLevel': approvalReq.riskLevel,
-          'summary': approvalReq.summary,
-          'detail': approvalReq.detail,
-          'expiresAt': approvalReq.expiresAt.millisecondsSinceEpoch,
-        });
-        try {
-          return await Future.any<bool>([
-            decision.future,
-            streamCancel.future.then((_) => false),
-          ]);
-        } finally {
-          _pendingApprovals.remove(approvalId);
-          timer.cancel();
-        }
-      },
-    );
 
     final clientRef = client;
     sub =
@@ -2646,34 +2737,36 @@ class AstralisWebBridge {
                     messages: messages,
                   ))
             .listen(
-          (chunk) {
-            if (finalized) return;
-            if (!_isBindingValid(binding)) {
-              unawaited(finalizeStream('cancelled'));
-              return;
-            }
-            rawBuf.write(chunk);
-            final visible = replyFilter.add(chunk);
-            if (visible.isNotEmpty) {
-              visibleBuf.write(visible);
-              unawaited(emit('delta', {'text': visible}));
-            }
-            if (!regenerate && sw.elapsedMilliseconds >= 320) {
-              sw.reset();
-              try {
-                activeStore.checkpoint(pid, turn, visibleBuf.toString());
-              } catch (_) {}
-            }
-          },
-          onError: (Object err) {
-            final msg = err is ChatProblem ? err.message : err.toString();
-            unawaited(finalizeStream('failed', errorMsg: msg, fromDone: true));
-          },
-          onDone: () {
-            unawaited(finalizeStream('complete', fromDone: true));
-          },
-          cancelOnError: true,
-        );
+              (chunk) {
+                if (finalized) return;
+                if (!_isBindingValid(binding)) {
+                  unawaited(finalizeStream('cancelled'));
+                  return;
+                }
+                rawBuf.write(chunk);
+                final visible = replyFilter.add(chunk);
+                if (visible.isNotEmpty) {
+                  visibleBuf.write(visible);
+                  unawaited(emit('delta', {'text': visible}));
+                }
+                if (!regenerate && sw.elapsedMilliseconds >= 320) {
+                  sw.reset();
+                  try {
+                    activeStore.checkpoint(pid, turn, visibleBuf.toString());
+                  } catch (_) {}
+                }
+              },
+              onError: (Object err) {
+                final msg = err is ChatProblem ? err.message : err.toString();
+                unawaited(
+                  finalizeStream('failed', errorMsg: msg, fromDone: true),
+                );
+              },
+              onDone: () {
+                unawaited(finalizeStream('complete', fromDone: true));
+              },
+              cancelOnError: true,
+            );
 
     await completer.future;
     try {
@@ -2793,6 +2886,7 @@ class AstralisWebBridge {
               'confirmed': m['state'] == 'confirmed',
               'pinned': m['pinned'] == 1,
               'eventDay': m['event_day'],
+              'validUntil': m['valid_until'],
               'sourceMessageId': m['source_message_id'],
               'sourceSessionId': m['source_session_id'],
             },
@@ -2800,7 +2894,6 @@ class AstralisWebBridge {
       });
     }
 
-    _ensureLegacyWebCapabilities(store);
     return {
       'app': '星澜 · Astralis',
       'toolsEnabled': store.tools.enabled,
@@ -2840,8 +2933,7 @@ class AstralisWebBridge {
         'locked': false,
         'isPortableMode': store.dataRoot.isPortable,
         'dataRootPath': store.dataRoot.rootDir.path,
-        'manualReleasesUrl':
-            'https://github.com/OWNER/REPO/releases',
+        'manualReleasesUrl': 'https://github.com/OWNER/REPO/releases',
         'profiles': const [],
         'activeId': null,
         'legacyPending': false,
@@ -2855,8 +2947,7 @@ class AstralisWebBridge {
         !mgr.isPortableMode &&
         mgr.legacy?.dbFile.existsSync() == true &&
         !mgr.legacyImported;
-    final dismissed =
-        mgr.store?.preference('migration_seen') == true;
+    final dismissed = mgr.store?.preference('migration_seen') == true;
     LegacyProbeResult? probe;
     if (legacyExists && legacyImporter != null) {
       try {
@@ -2946,7 +3037,8 @@ class _ActiveStreamHandle {
   final Future<void> Function(
     String finalState, {
     bool allowDetachingStoreCancel,
-  }) finalize;
+  })
+  finalize;
 }
 
 class _PendingToolApproval {
@@ -2954,11 +3046,13 @@ class _PendingToolApproval {
     required this.completer,
     required this.binding,
     required this.sessionId,
+    required this.partnerId,
     required this.timer,
   });
-  final Completer<bool> completer;
+  final Completer<AgentApprovalOutcome> completer;
   final _ReqBinding binding;
   final int sessionId;
+  final int partnerId;
   final Timer timer;
 }
 

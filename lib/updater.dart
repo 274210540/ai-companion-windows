@@ -12,8 +12,8 @@ import 'data_root.dart';
 import 'store.dart';
 
 /// Current compiled app version metadata (kept in sync with `pubspec.yaml`).
-const kCurrentAppVersion = '0.11.0';
-const kCurrentBuildNumber = 30;
+const kCurrentAppVersion = '0.11.1';
+const kCurrentBuildNumber = 31;
 
 /// Embedded read-only Ed25519 public key (base64, 32 raw bytes).
 /// Production builds inject the release signing public key via

@@ -143,14 +143,14 @@
 | **仅聊天** / 总开关关闭 / **剧本工坊会话** | ❌ 禁用（不传工具 schema） | ❌ 禁用 | ❌ 禁用 | ❌ 禁用 |
 | **请求批准 (`ask`)** | ✅ 自动放行（或按配置询问） | 🔔 每次弹窗批准 | 🔔 每次弹窗批准 | 🔔 每次弹窗展示原文批准 |
 | **自动审查 (`review`)** | ✅ 自动放行 | ✅ 自动放行（受安全目录与脱敏保护） | 🔔 弹窗批准 | 🔔 强制弹窗批准 |
-| **完整权限 (`full`)** | ✅ 自动放行 | ✅ 自动放行（仍受系统敏感目录/密钥脱敏保护） | ✅ 自动放行 | ✅ 免确认直接执行（保留系统敏感目录/禁止提权防线与完整审计记录，支持随时停止） |
+| **完整权限 (`full`)** | ✅ 自动放行（`get_system_info` 受 `files` 门控） | ✅ 自动放行（受 Win32 敏感目录/符号链接/脱敏保护） | ✅ 自动放行 | ✅ 免确认直接执行并记入审计（**安全边界声明**：`write_text` 受 Win32 路径隔离，但 `run_powershell` 按当前 Windows 用户权限运行、无 OS 级文件系统沙箱，仅保留工作目录检查、防提权、环境过滤、超时与实时撤权中止；开启完整权限即代表信任该伙伴直接执行非提权 PowerShell） |
 
 #### 后端权限状态与配置修复（`lib/web_bridge.dart` + `lib/tool_runtime.dart`）
-1. **修复总开关联动**：`PUT /api/permissions/global` 开启总开关（`enabled == true`）时，若 `tool_permissions` 表中所有能力均为关闭状态，自动默认启用基础安全子能力（`Capability.files` 与 `Capability.commands`），避免出现“总开关已开但实际全禁用”的死锁。
-2. **新增细粒度能力接口**：
-   - `_buildState()` 新增 `toolCapabilities` 映射（返回各 `Capability` 当前开关状态及说明）。
-   - 新增 `PUT /api/permissions/capabilities`：`{ capability, enabled }`，支持在权限面板逐项开关「文件访问」「命令行」等能力。
-   - 新增 `GET /api/tools/runs`：返回最近 30 条真实工具执行审计日志（时间、伙伴、动作、决策状态、原因）。
+1. **严格区分「历史未配置」与「用户主动禁用」**：`PUT /api/permissions/global` 开启总开关时，仅当 `tool_permissions` 尚未存在 `files`/`commands` 记录时补种默认行，绝不在只读状态查询或用户显式全关后偷偷重新打开系统能力。
+2. **系统能力与单伙伴权限严格解耦**：
+   - `_buildState()` 返回全局 `toolCapabilities` 与各伙伴独立的 `blockedCapabilities`。
+   - `PUT /api/permissions/capabilities` 仅由全局系统能力开关触发；单伙伴开关只写该伙伴 `blocked`，绝不扩大其他伙伴的系统授权。
+   - `GET /api/tools/runs` 返回近期工具执行审计日志（准确区分 `已完成 / 已拒绝 / 已取消 / 已超时 / 失败`）。
 
 ### 4.2 升级 `OpenAiClient` 为多步 ReAct 工具循环
 - **文件**：`lib/chat.dart`
@@ -179,7 +179,7 @@
 | `search_text` | `Capability.files` | 0（只读） | 在指定目录文本文件中检索关键词并返回命中的文件路径与片段（自动脱敏）。 |
 | `git_status` / `git_diff` | `Capability.commands` | 1（只读命令） | 复用 `local_tasks.dart` 只读 Git 模板，查看仓库状态与变更统计。 |
 | `write_text` | `Capability.files` | 2（写操作） | 创建或覆写指定路径的普通文本文件（受路径安全防线限制，禁止写入系统/敏感/程序目录；`ask`/`review` 下弹审批卡预览路径与内容，`full` 下免确认直接执行并记录审计）。 |
-| `run_powershell` | `Capability.commands` | 2（命令执行） | 复用 `device_runtime.dart` `runPowerShell`，支持可选工作目录，禁用提权与交互输入，带超时与强制中止句柄；`ask`/`review` 下弹审批卡展示完整命令原文，`full` 下免确认直接执行并记录审计。 |
+| `run_powershell` | `Capability.commands` | 2（命令执行） | 以非交互、无提权、环境过滤、30 秒超时与 32KB 截断运行 PowerShell，并绑定实时撤权/停止信号即时终止进程树；`ask`/`review` 下弹审批卡展示**完整命令原文（不截断）**，`full` 下免确认直接执行并记入审计（按当前 Windows 用户权限运行，无 OS 文件沙箱）。 |
 
 - **审计落库**：每次工具调用均在 `tool_runs` 表记录 `started`、`decision`（`已完成 / 已拒绝 / 已取消 / 已超时 / 失败`）、`reason`、`finished`；需要审批的调用同步写入 `action_approvals`。
 
@@ -247,11 +247,11 @@
 
 ## 六、已确认策略与执行前约定
 
-以下策略已按你的要求定稿，当前**仅输出方案、暂不执行**：
+以下策略已按用户要求定稿，按此执行与验收。
 1. **实施顺序**：严格按 **第一批（记忆完整闭环）→ 全量验收 → 第二批（真 Agent 工具与权限系统）→ 全量验收** 推进。
 2. **「✦ 模拟星辰诞生」改造**：改为「**＋ 新建记忆**」（真实写入 SQLite + 保留彗星汇入星轨动画）。
 3. **权限分级策略（已定稿）**：
    - `仅聊天` / 总开关关闭 / `剧本工坊`：彻底禁用全部工具。
    - `请求批准 (ask)`：文件读写、Git、命令行每次操作均弹应用内毛玻璃审批卡。
    - `自动审查 (review)`：安全只读文件自动放行；Git、写文件、PowerShell 弹审批卡确认。
-   - `完整权限 (full)`：**包括 `write_text` 与 `run_powershell` 在内全部免确认直接执行**；同时继续在底层保留不可绕过的硬安全护栏（拦截系统敏感目录与凭据文件、密钥脱敏、禁用提权与交互式命令、超时控制、随时可一键停止、全量写入 `tool_runs` 审计日志），并在权限说明文案中与实际行为保持完全一致（同时更新 `lib/tool_runtime.dart` 中 `PermissionMode.full` 描述文案）。
+   - `完整权限 (full)`：已开启的 `write_text` 与 `run_powershell` 免确认执行，保留审计、超时和取消能力。文件工具采用 Win32 路径和文件类型检查。PowerShell 按当前 Windows 用户权限运行，工作目录和命令过滤不构成 OS 级沙箱，界面须明确显示实际边界。

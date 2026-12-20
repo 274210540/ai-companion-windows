@@ -27,7 +27,7 @@ enum Capability {
 enum PermissionMode {
   ask('请求批准', '每次调用本地文件或命令行工具前都需要你确认批准'),
   review('自动审查', '自动处理本机只读查询，写入文件、Git 与命令行执行前会先询问。'),
-  full('完整权限', '免确认直接执行所有已开启的本机文件与命令行工具，仍保留系统敏感目录保护与审计记录。');
+  full('完整权限', '免确认直接执行所有已开启能力（含文件写入与 PowerShell）并全程记入审计；注意 PowerShell 按当前 Windows 用户权限运行，无文件系统沙箱。');
 
   const PermissionMode(this.title, this.description);
   final String title, description;
@@ -117,8 +117,18 @@ class ToolRuntime {
   );
 
   final _devices = <DeviceSession>{};
+  final _cancelListeners = <void Function()>{};
   int _revision = 0;
   int get revision => _revision;
+
+  void addCancelListener(void Function() listener) {
+    _cancelListeners.add(listener);
+  }
+
+  void removeCancelListener(void Function() listener) {
+    _cancelListeners.remove(listener);
+  }
+
   void cancel() {
     _revision++;
     for (final device in _devices.toList()) {
@@ -126,6 +136,11 @@ class ToolRuntime {
     }
     for (final task in _active.values) {
       if (!task.isCompleted) task.complete(ToolResult.cancelled);
+    }
+    for (final listener in _cancelListeners.toList()) {
+      try {
+        listener();
+      } catch (_) {}
     }
   }
 
@@ -135,30 +150,45 @@ class ToolRuntime {
   }
 
   /// Ensures core agent capabilities ([Capability.files], [Capability.commands])
-  /// are enabled when the user turns on the global tool switch and no capability
-  /// has been enabled yet.
+  /// have default rows ONLY when neither capability has ever been configured in
+  /// `tool_permissions`. Never overrides an explicit user disable (`enabled=0`).
   void ensureDefaultCapabilitiesEnabled() {
-    final anyCore =
-        allowed(Capability.files) || allowed(Capability.commands);
-    if (anyCore) return;
+    final existingCount =
+        _db.select(
+          "SELECT COUNT(*) AS c FROM tool_permissions WHERE capability IN ('files','commands')",
+        ).single['c'] as int;
+    if (existingCount > 0) return;
     _store._transaction(() {
       _db.execute(
-        'INSERT OR REPLACE INTO tool_permissions(capability,enabled,demo_scope) VALUES(?,1,1)',
+        'INSERT OR IGNORE INTO tool_permissions(capability,enabled,demo_scope) VALUES(?,1,1)',
         [Capability.files.name],
       );
       _db.execute(
-        'INSERT OR REPLACE INTO tool_permissions(capability,enabled,demo_scope) VALUES(?,1,1)',
+        'INSERT OR IGNORE INTO tool_permissions(capability,enabled,demo_scope) VALUES(?,1,1)',
         [Capability.commands.name],
       );
     });
   }
 
-  int beginAgentRun(int partnerId, String action, String reason) {
+  int beginAgentRun(
+    int partnerId,
+    String action,
+    String reason, {
+    int? messageId,
+    String? sourceLabel,
+  }) {
     _db.execute(
       "INSERT INTO tool_runs(partner_id,action,decision,reason,started) VALUES(?,?,'运行中',?,?)",
       [partnerId, action, reason, _store._now],
     );
-    return _db.lastInsertRowId;
+    final runId = _db.lastInsertRowId;
+    if (messageId != null) {
+      _db.execute(
+        'INSERT OR REPLACE INTO task_sources(run_id,message_id,label) VALUES(?,?,?)',
+        [runId, messageId, sourceLabel ?? action],
+      );
+    }
+    return runId;
   }
 
   void recordAgentApproval(int runId, DateTime expires) {

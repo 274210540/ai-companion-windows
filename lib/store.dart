@@ -684,9 +684,9 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
       ids,
     );
     if (isRpSession(sessionId)) {
-      final tRow = _db
-          .select('SELECT turn_id FROM messages WHERE id=?', [reply])
-          .firstOrNull;
+      final tRow = _db.select('SELECT turn_id FROM messages WHERE id=?', [
+        reply,
+      ]).firstOrNull;
       final turnId = (tRow?['turn_id'] as int?) ?? reply;
       _reapplyRpTurnVariablesInTx(
         sessionId: sessionId,
@@ -739,6 +739,40 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
       [partnerId, sessionId, ?before, ?from, limit],
     );
     return from == null ? rows.reversed.toList() : rows;
+  }
+
+  /// Loads a bounded window of messages centered around [messageId] in
+  /// [sessionId], or returns `null` if [messageId] does not exist (deleted).
+  List<Record>? messagesAround(
+    int partnerId,
+    int sessionId,
+    int messageId, {
+    int radius = 50,
+  }) {
+    final exists = _db.select(
+      '''
+      SELECT m.id FROM messages m
+      JOIN sessions s ON s.id = m.session_id
+      WHERE s.partner_id = ? AND s.id = ? AND m.id = ?
+      LIMIT 1
+      ''',
+      [partnerId, sessionId, messageId],
+    );
+    if (exists.isEmpty) return null;
+    final safeRadius = radius.clamp(5, 100);
+    final upTo = messages(
+      partnerId,
+      sessionId,
+      before: messageId + 1,
+      limit: safeRadius + 1,
+    );
+    final after = messages(
+      partnerId,
+      sessionId,
+      from: messageId + 1,
+      limit: safeRadius,
+    );
+    return [...upTo, ...after];
   }
 
   ({List<Record> hits, int? next}) searchMessages(
@@ -983,6 +1017,7 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
     '''
       SELECT m.*,
         e.event_day AS event_day,
+        e.valid_until AS valid_until,
         coalesce(m.source_id, e.message_id) AS source_message_id,
         CASE
           WHEN msg.id IS NOT NULL AND s.partner_id = m.partner_id THEN msg.session_id
@@ -1248,11 +1283,13 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
     bool confirmed = true,
     bool pinned = false,
     String? eventDay,
+    int? validUntil,
+    bool clearValidUntil = false,
     int? replaceId,
     bool keepBoth = false,
   }) => _transaction(() {
     final text = body.trim();
-    final tag = label.trim();
+    var tag = label.trim();
     if (text.isEmpty ||
         text.length > 4000 ||
         tag.length > 80 ||
@@ -1286,7 +1323,21 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
       }
     }
 
-    if (confirmed && tag.isNotEmpty) {
+    if (confirmed && tag.isNotEmpty && keepBoth) {
+      // Confirmed labels are unique within a partner. Keep both records by
+      // allocating a distinct label without changing either memory body.
+      final base = tag;
+      var suffixNumber = 2;
+      while (_db.select(
+        "SELECT id FROM memories WHERE partner_id=? AND label=? COLLATE NOCASE AND state='confirmed' AND (id!=? OR ? IS NULL)",
+        [partnerId, tag, id, id],
+      ).isNotEmpty) {
+        final suffix = ' (${suffixNumber++})';
+        tag =
+            '${base.substring(0, min(base.length, 80 - suffix.length))}$suffix';
+      }
+    }
+    if (confirmed && tag.isNotEmpty && !keepBoth) {
       final old = _db
           .select(
             '''
@@ -1324,25 +1375,50 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
         [...values, partnerId, now],
       );
       final saved = _db.lastInsertRowId;
-      if (type == '关系里程碑' || type == '共同经历' || eventDay?.isNotEmpty == true) {
+      if (type == '关系里程碑' ||
+          type == '共同经历' ||
+          eventDay?.isNotEmpty == true ||
+          validUntil != null) {
         _db.execute(
-          "INSERT INTO memory_events(memory_id,kind,reason,event_day,confidence,importance,automatic,domain) VALUES(?,?,'手动添加',?,100,90,0,'伙伴叙事')",
-          [saved, type, eventDay == '' ? null : eventDay],
+          "INSERT INTO memory_events(memory_id,kind,reason,event_day,valid_until,temporal,confidence,importance,automatic,domain) VALUES(?,?,'手动添加',?,?,?,100,90,0,'伙伴叙事')",
+          [
+            saved,
+            type,
+            eventDay == '' ? null : eventDay,
+            validUntil,
+            validUntil != null ? 'temporary' : 'durable',
+          ],
         );
       }
       return saved;
     }
-    if (eventDay != null) {
-      if (type == '关系里程碑' || type == '共同经历' || eventDay.isNotEmpty) {
+    if (eventDay != null || validUntil != null || clearValidUntil) {
+      if (type == '关系里程碑' ||
+          type == '共同经历' ||
+          (eventDay?.isNotEmpty ?? false) ||
+          validUntil != null) {
         _db.execute(
           "INSERT OR IGNORE INTO memory_events(memory_id,kind,reason,confidence,importance,automatic,domain) VALUES(?,?,'手动修订',100,90,0,'伙伴叙事')",
           [id, type],
         );
       }
-      _db.execute("UPDATE memory_events SET event_day=? WHERE memory_id=?", [
-        eventDay.isEmpty ? null : eventDay,
-        id,
-      ]);
+      if (eventDay != null) {
+        _db.execute("UPDATE memory_events SET event_day=? WHERE memory_id=?", [
+          eventDay.isEmpty ? null : eventDay,
+          id,
+        ]);
+      }
+      if (validUntil != null) {
+        _db.execute(
+          "UPDATE memory_events SET valid_until=?,temporal='temporary' WHERE memory_id=?",
+          [validUntil, id],
+        );
+      } else if (clearValidUntil) {
+        _db.execute(
+          "UPDATE memory_events SET valid_until=NULL,temporal=CASE WHEN temporal='temporary' THEN 'durable' ELSE temporal END WHERE memory_id=?",
+          [id],
+        );
+      }
     }
     _db.execute(
       'UPDATE memories SET type = ?, label = ?, body = ?, state = ?, pinned = ?, updated = ? WHERE partner_id = ? AND id = ?',

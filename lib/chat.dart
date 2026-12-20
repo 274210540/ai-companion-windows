@@ -434,6 +434,7 @@ class NativeToolRequest {
     this.image,
     this.automatic = false,
     this.maxSteps = 1,
+    this.maxToolCalls = 12,
     this.recoverToolErrors = false,
     this.systemHint,
     this.onEvent,
@@ -441,6 +442,7 @@ class NativeToolRequest {
   final String? contextData, image, systemHint;
   final bool automatic, recoverToolErrors;
   final int maxSteps;
+  final int maxToolCalls;
   final List<Map<String, Object>> tools;
   final Future<String> Function(String, Map<String, dynamic>) run;
   final bool Function() valid;
@@ -557,8 +559,10 @@ class OpenAiClient implements ChatClient {
         }
         final hasTools = task != null && task.tools.isNotEmpty;
         final maxSteps = hasTools ? task.maxSteps.clamp(1, 8) : 0;
+        final maxToolCalls = hasTools ? task.maxToolCalls.clamp(1, 32) : 0;
         final totalPasses = hasTools ? maxSteps + 1 : 1;
         var toolsAllowed = hasTools;
+        var executedToolCalls = 0;
         for (var pass = 0; pass < totalPasses; pass++) {
           final call = toolsAllowed && pass < maxSteps ? _Call() : null;
           final request = await client.postUrl(endpoint).timeout(timeout);
@@ -683,6 +687,16 @@ class OpenAiClient implements ChatClient {
           for (final item in parsedCalls) {
             if (stopped) break;
             if (!task!.valid()) throw const ChatProblem('tool', '任务授权已撤销。');
+            if (executedToolCalls >= maxToolCalls) {
+              toolsAllowed = false;
+              conversation.add({
+                'role': 'tool',
+                'tool_call_id': item.id,
+                'content': '已达到本轮最大工具调用次数上限（$maxToolCalls 次），请直接基于已有信息回答用户。',
+              });
+              continue;
+            }
+            executedToolCalls++;
             task.onEvent?.call(
               AgentToolEvent(
                 kind: 'start',
@@ -721,6 +735,9 @@ class OpenAiClient implements ChatClient {
               'tool_call_id': item.id,
               'content': output,
             });
+          }
+          if (executedToolCalls >= maxToolCalls) {
+            toolsAllowed = false;
           }
         }
       } catch (error) {

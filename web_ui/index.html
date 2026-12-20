@@ -848,6 +848,28 @@
   }
   .send-orb:hover { transform: translateY(-2px) scale(1.08); }
   .send-orb:active { transform: scale(0.86); }
+  .send-orb.stopping {
+    background: linear-gradient(135deg, #ff5e78, #d93855);
+    color: #fff;
+    box-shadow: 0 8px 20px rgba(255, 94, 120, 0.36);
+  }
+  .switch.sys-disabled { opacity: 0.42; }
+  .msg-tool-origin-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    margin-bottom: 5px;
+    border-radius: 999px;
+    font-size: 11px;
+    color: #bfe0ff;
+    background: rgba(108, 200, 255, 0.14);
+    border: 1px solid rgba(108, 200, 255, 0.28);
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   /* =========================================================
      8. Living Smart Companion Pet (Real Multi-Frame Spritesheet + Context Dialogue!)
@@ -1852,14 +1874,31 @@
         <div class="set-row">
           <div>
             <div class="set-row-title">电脑协同总开关（全局熔断）</div>
-            <div class="set-row-desc">关闭时任何伙伴均无法读写本地文件或调用系统命令。</div>
+            <div class="set-row-desc">全局总闸；关闭时所有伙伴均无法调用本机时间、文件或命令工具。</div>
           </div>
           <div class="switch" id="permMasterSwitch"></div>
         </div>
         <div class="set-row">
           <div>
+            <div class="set-row-title">全局系统能力 · 文件与系统信息</div>
+            <div class="set-row-desc">仅由全局开关控制；关闭后任何伙伴都无法访问本机路径信息或读写文件。</div>
+          </div>
+          <div class="switch" id="sysFileSwitch" data-sys-cap="files"></div>
+        </div>
+        <div class="set-row">
+          <div>
+            <div class="set-row-title">全局系统能力 · Git 与 PowerShell</div>
+            <div class="set-row-desc">仅由全局开关控制；PowerShell 按当前 Windows 用户权限运行，无文件系统沙箱。</div>
+          </div>
+          <div class="switch" id="sysCmdSwitch" data-sys-cap="commands"></div>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <div class="set-row">
+          <div>
             <div class="set-row-title">当前伙伴权限档位</div>
-            <div class="set-row-desc">独立控制该伙伴的能力范围，互不影响。</div>
+            <div class="set-row-desc">仅影响当前伙伴，不会改动系统总开关或其他伙伴授权。</div>
           </div>
           <div class="seg-group" id="permLevelGroup">
             <button class="seg-btn active" data-lvl="仅聊天">仅聊天</button>
@@ -1869,26 +1908,23 @@
           </div>
         </div>
         <div class="perm-mode-hint" id="permModeHint">当前伙伴处于仅聊天模式，已禁用全部本机工具。</div>
-      </div>
-
-      <div class="set-card">
         <div class="set-row">
           <div>
-            <div class="set-row-title">本地文件读写与检索</div>
-            <div class="set-row-desc">支持列出目录、读取文本、按名查找、全文检索与安全写入，自动屏蔽系统与凭据目录。</div>
+            <div class="set-row-title">本伙伴允许 · 本地文件与系统信息</div>
+            <div class="set-row-desc">受 Win32 系统目录/凭据路径隔离保护（需上方全局文件能力已开）。</div>
           </div>
           <div class="switch" id="permFileSwitch" data-cap="files"></div>
         </div>
         <div class="set-row">
           <div>
-            <div class="set-row-title">Git 与 PowerShell 命令行</div>
-            <div class="set-row-desc">支持 Git 状态/差异及非交互式 PowerShell；完整权限下免确认直接执行，保留防提权与凭据脱敏。</div>
+            <div class="set-row-title">本伙伴允许 · Git 与 PowerShell 命令</div>
+            <div class="set-row-desc">完整权限下免确认执行并记入审计；按当前 Windows 用户权限运行（无文件沙箱）。</div>
           </div>
           <div class="switch" id="permCmdSwitch" data-cap="commands"></div>
         </div>
         <div class="set-row">
           <div>
-            <div class="set-row-title">独立受控浏览器（桌面扩展能力）</div>
+            <div class="set-row-title">本伙伴允许 · 独立受控浏览器（预留）</div>
             <div class="set-row-desc">预留桌面端受控浏览权限标记，不影响基础时间、文件与命令工具。</div>
           </div>
           <div class="switch" id="permReminderSwitch" data-cap="browser"></div>
@@ -2409,8 +2445,12 @@
             <textarea class="u-edit-textarea" id="uEditBody" maxlength="4000" placeholder="输入清晰、准确的记忆内容…"></textarea>
           </div>
           <div>
-            <label class="u-edit-label" for="uEditEventDay">限时 / 纪念日期（可选，如 2026-12-25）</label>
-            <input class="u-edit-input" id="uEditEventDay" maxlength="20" placeholder="YYYY-MM-DD（留空为长期记忆）" autocomplete="off" />
+            <label class="u-edit-label" for="uEditEventDay">纪念 / 事件日期（可选，如 2026-12-25）</label>
+            <input class="u-edit-input" id="uEditEventDay" maxlength="20" placeholder="YYYY-MM-DD（用于重要时刻与纪念日）" autocomplete="off" />
+          </div>
+          <div>
+            <label class="u-edit-label" for="uEditValidUntil">限时到期日期（可选，到期后自动退出回忆）</label>
+            <input class="u-edit-input" id="uEditValidUntil" maxlength="20" placeholder="YYYY-MM-DD（留空为长期有效）" autocomplete="off" />
           </div>
           <label class="u-edit-check">
             <input type="checkbox" id="uEditConfirmed" checked />
@@ -2491,8 +2531,9 @@
       <div class="studio-eyebrow" id="glassConfirmEyebrow">星澜 · 操作确认</div>
       <div id="glassConfirmTitle" class="studio-title" style="font-size:16.5px;line-height:1.4;">请确认</div>
       <div id="glassConfirmBody" class="glass-confirm-body" style="display:none;"></div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;flex-wrap:wrap;">
         <button type="button" class="mini-pill-btn bouncy" id="glassConfirmCancelBtn">取消</button>
+        <button type="button" class="mini-pill-btn bouncy" id="glassConfirmAltBtn" style="display:none;">同时保留</button>
         <button type="button" class="mini-pill-btn on bouncy" id="glassConfirmOkBtn">确认</button>
       </div>
     </div>
@@ -2500,14 +2541,15 @@
 
   <!-- In-app Agent Tool Execution Approval Modal -->
   <div class="overlay-backdrop" id="toolApprovalOverlay" style="z-index:97;">
-    <div class="modal-card" style="width:480px;max-width:93vw;height:auto;gap:12px;">
+    <div class="modal-card" style="width:520px;max-width:93vw;height:auto;gap:12px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <div class="studio-eyebrow" id="toolApprovalEyebrow">本机工具 · 请求批准</div>
         <span class="tool-risk-badge medium" id="toolApprovalRisk">中风险</span>
       </div>
       <div id="toolApprovalTitle" class="studio-title" style="font-size:16.5px;line-height:1.4;">伙伴请求执行本机工具</div>
       <div id="toolApprovalSummary" class="glass-confirm-body"></div>
-      <pre id="toolApprovalDetail" class="tool-approval-code"></pre>
+      <div id="toolApprovalMeta" style="font-size:11px;color:var(--ink-muted);display:none;"></div>
+      <pre id="toolApprovalDetail" class="tool-approval-code" style="max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;"></pre>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:2px;">
         <span id="toolApprovalTimer" style="font-size:11.5px;color:var(--ink-muted);">剩余 60s</span>
         <div style="display:flex;gap:8px;">
@@ -2894,6 +2936,7 @@
     const titleEl = document.getElementById('glassConfirmTitle');
     const bodyEl = document.getElementById('glassConfirmBody');
     const okBtn = document.getElementById('glassConfirmOkBtn');
+    const altBtn = document.getElementById('glassConfirmAltBtn');
     const cancelBtn = document.getElementById('glassConfirmCancelBtn');
     if (!ov || !titleEl || !okBtn || !cancelBtn) { resolve(false); return; }
     if (_activeConfirmResolve) { const prev = _activeConfirmResolve; _activeConfirmResolve = null; prev(false); }
@@ -2907,6 +2950,14 @@
     }
     okBtn.textContent = String(cfg.confirmText || '确认');
     cancelBtn.textContent = String(cfg.cancelText || '取消');
+    if (altBtn) {
+      if (cfg.altText) {
+        altBtn.textContent = String(cfg.altText);
+        altBtn.style.display = 'inline-flex';
+      } else {
+        altBtn.style.display = 'none';
+      }
+    }
     okBtn.classList.toggle('danger', !!cfg.danger);
     okBtn.classList.toggle('on', !cfg.danger);
     ov.classList.add('open');
@@ -2915,12 +2966,14 @@
       _activeConfirmResolve = null;
       ov.classList.remove('open');
       okBtn.removeEventListener('click', onOk);
+      if (altBtn) altBtn.removeEventListener('click', onAlt);
       cancelBtn.removeEventListener('click', onCancel);
       document.removeEventListener('keydown', onKey, true);
       ov.removeEventListener('click', onBackdrop);
       resolve(val);
     };
     const onOk = () => done(true);
+    const onAlt = () => done('alt');
     const onCancel = () => done(false);
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
@@ -2929,6 +2982,7 @@
     const onBackdrop = (e) => { if (e.target === ov) onCancel(); };
     _activeConfirmResolve = done;
     okBtn.addEventListener('click', onOk);
+    if (altBtn && cfg.altText) altBtn.addEventListener('click', onAlt);
     cancelBtn.addEventListener('click', onCancel);
     document.addEventListener('keydown', onKey, true);
     ov.addEventListener('click', onBackdrop);
@@ -3268,19 +3322,25 @@
       } else if (activeLvl === '仅聊天') {
         hintEl.textContent = '仅聊天模式：已完全禁用该伙伴的全部本机工具，仅进行纯文本陪伴对话。';
       } else if (activeLvl === '请求批准') {
-        hintEl.textContent = '请求批准模式：读取本机时间/系统信息免确认；文件读写、Git 与 PowerShell 命令执行前都会弹窗请求批准。';
+        hintEl.textContent = '请求批准模式：读取本机时间/系统信息免确认（系统信息需文件能力已开）；文件读写、Git 与 PowerShell 命令执行前弹窗核对全文。';
       } else if (activeLvl === '自动审查') {
-        hintEl.textContent = '自动审查模式：时间、目录、读文件与搜索自动执行；写入文件、Git 与 PowerShell 命令执行前请求批准。';
+        hintEl.textContent = '自动审查模式：时间、系统信息、目录/读文件与检索自动执行；写入文件、Git 与 PowerShell 命令执行前弹窗核对全文。';
       } else {
-        hintEl.textContent = '完整权限模式（免确认）：直接安全执行所有已开启的本机文件与命令行工具，仍保留系统敏感目录拦截、防提权与审计记录。';
+        hintEl.textContent = '完整权限模式（免确认）：直接执行所有已开启的本机文件与命令行工具并全程记入审计；注意 PowerShell 按当前 Windows 用户权限运行，无文件系统沙箱。';
       }
     }
     const blocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
     const sysCaps = window.__astralisToolCapabilities__ || null;
+    document.querySelectorAll('[data-sys-cap]').forEach(sw => {
+      const cap = sw.dataset.sysCap;
+      const sysOn = sysCaps ? (sysCaps[cap] !== false) : true;
+      sw.classList.toggle('on', sysOn);
+    });
     document.querySelectorAll('[data-cap]').forEach(sw => {
       const cap = sw.dataset.cap;
       const sysOn = sysCaps ? (sysCaps[cap] !== false) : true;
       sw.classList.toggle('on', sysOn && !blocked.has(cap));
+      sw.classList.toggle('sys-disabled', !sysOn);
     });
     if (window.__ASTRALIS_LIVE__ && typeof window.__renderLiveSidebar__ === 'function') {
       window.__renderLiveSidebar__();
@@ -3412,7 +3472,9 @@
       });
       actions.appendChild(quoteBtn);
 
-      if (isLatestAi && m.id && m.state === 'complete' && typeof window.__astralisRegenerate__ === 'function') {
+      const hasExecutedTools = !!(m.hasTools || m.toolSource || (Array.isArray(m.toolEvents) && m.toolEvents.length > 0));
+      const allowRegen = isLatestAi && m.id && m.state === 'complete' && !hasExecutedTools && m.canRegenerate !== false && typeof window.__astralisRegenerate__ === 'function';
+      if (allowRegen) {
         const regenBtn = document.createElement('button');
         regenBtn.type = 'button';
         regenBtn.className = 'micro-chip bouncy';
@@ -3424,6 +3486,12 @@
       wrap.appendChild(speaker);
       if (Array.isArray(m.toolEvents) && m.toolEvents.length > 0) {
         renderToolTraceInto(wrap, m.toolEvents);
+      } else if (m.toolSource) {
+        const badge = document.createElement('div');
+        badge.className = 'msg-tool-origin-pill';
+        badge.title = String(m.toolSource);
+        badge.textContent = '⚙ 已执行本机工具 · ' + String(m.toolSource).split('\n')[0];
+        wrap.appendChild(badge);
       }
       wrap.appendChild(bubble);
       wrap.appendChild(actions);
@@ -4115,8 +4183,9 @@
   document.getElementById('setMasterPermSwitch').addEventListener('click', toggleMasterPerm);
   document.querySelectorAll('#permLevelGroup .seg-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (window.__ASTRALIS_LIVE__) return;
       PARTNERS[activeIdx].permLevel = btn.dataset.lvl;
-      if (btn.dataset.lvl !== '仅聊天' && !masterPermEnabled) masterPermEnabled = true;
+      PARTNERS[activeIdx].chatOnly = btn.dataset.lvl === '仅聊天';
       syncPermDisplay();
       showToast(`已将 ${PARTNERS[activeIdx].name} 权限设为：${btn.dataset.lvl}`);
     });
@@ -4628,6 +4697,7 @@
     const labelEl = document.getElementById('uEditLabel');
     const bodyEl = document.getElementById('uEditBody');
     const dayEl = document.getElementById('uEditEventDay');
+    const validEl = document.getElementById('uEditValidUntil');
     const confEl = document.getElementById('uEditConfirmed');
     const saveEl = document.getElementById('uEditSaveBtn');
     if (typeEl) {
@@ -4638,6 +4708,7 @@
     if (labelEl) labelEl.value = isEdit ? (nodeOrNull.rawLabel || '') : '';
     if (bodyEl) bodyEl.value = isEdit ? (nodeOrNull.rawBody != null ? nodeOrNull.rawBody : String(nodeOrNull.quote || '').replace(/^「|」$/g, '')) : '';
     if (dayEl) dayEl.value = isEdit ? (nodeOrNull.eventDay || '') : '';
+    if (validEl) validEl.value = isEdit ? (nodeOrNull.validUntilDate || '') : '';
     if (confEl) confEl.checked = isEdit ? !!nodeOrNull.confirmed : true;
     if (saveEl) saveEl.textContent = isEdit ? '保存修改' : '点亮星辰';
     document.getElementById('uDetailCard').classList.add('open');
@@ -4682,6 +4753,7 @@
     const label = (document.getElementById('uEditLabel')?.value || '').trim();
     const body = (document.getElementById('uEditBody')?.value || '').trim();
     const eventDay = (document.getElementById('uEditEventDay')?.value || '').trim();
+    const validUntil = (document.getElementById('uEditValidUntil')?.value || '').trim();
     const confirmed = !!document.getElementById('uEditConfirmed')?.checked;
     if (!body) {
       showToast('请输入记忆正文');
@@ -4689,27 +4761,32 @@
       return;
     }
     if (eventDay && !/^\d{4}-\d{2}-\d{2}$/.test(eventDay)) {
-      showToast('日期格式应为 YYYY-MM-DD（或留空）');
+      showToast('纪念日期格式应为 YYYY-MM-DD（或留空）');
       document.getElementById('uEditEventDay')?.focus();
+      return;
+    }
+    if (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) {
+      showToast('限时到期日期格式应为 YYYY-MM-DD（或留空）');
+      document.getElementById('uEditValidUntil')?.focus();
       return;
     }
     if (window.__ASTRALIS_LIVE__ && typeof window.__astralisSaveMemoryForm__ === 'function') {
       const saveBtn = document.getElementById('uEditSaveBtn');
       if (saveBtn) saveBtn.disabled = true;
       try {
-        await window.__astralisSaveMemoryForm__({ id: uEditingDbId, type, label, body, eventDay, confirmed });
+        await window.__astralisSaveMemoryForm__({ id: uEditingDbId, type, label, body, eventDay, validUntil, confirmed });
       } finally {
         if (saveBtn) saveBtn.disabled = false;
       }
       return;
     }
     // Offline prototype fallback
-    const cat = eventDay ? '限时' : (type === '共同经历' || type === '关系里程碑' ? '事件' : '偏好');
+    const cat = validUntil ? '限时' : (type === '共同经历' || type === '关系里程碑' ? '事件' : '偏好');
     if (uSelectedIdx >= 0 && uEditingDbId != null && NODES[uSelectedIdx]) {
       Object.assign(NODES[uSelectedIdx], {
-        rawType: type, rawLabel: label, rawBody: body, eventDay, confirmed,
+        rawType: type, rawLabel: label, rawBody: body, eventDay, validUntilDate: validUntil, confirmed,
         title: (label || body).slice(0, 28), cat,
-        temporal: eventDay ? ('限时 · ' + eventDay) : (confirmed ? '长期记忆 · 已确认' : '候选记忆 · 待确认'),
+        temporal: validUntil ? ('限时至 ' + validUntil) : (eventDay ? ('纪念日 · ' + eventDay) : (confirmed ? '长期记忆 · 已确认' : '候选记忆 · 待确认')),
         quote: '「' + body + '」', weight: confirmed ? 92 : 76
       });
       openUniverseDetail(uSelectedIdx);
@@ -5133,6 +5210,7 @@
     if (typeof window.__cancelGlassPrompt__ === 'function') window.__cancelGlassPrompt__();
     if (typeof window.__cancelGlassConfirm__ === 'function') window.__cancelGlassConfirm__();
     if (typeof window.__astralisCloseToolApproval__ === 'function') window.__astralisCloseToolApproval__();
+    setComposerStreaming(false);
     if (typeof syncUniverseNodes === 'function') syncUniverseNodes(null);
     renderHeaderAndContext();
     renderChat();
@@ -5198,6 +5276,7 @@
         confirmed: !!m.confirmed,
         pinned: !!m.pinned,
         eventDay: m.eventDay || '',
+        validUntil: m.validUntil ?? null,
         sourceMessageId: m.sourceMessageId ?? null,
         sourceSessionId: m.sourceSessionId ?? null
       })),
@@ -5311,6 +5390,8 @@
         id: m.id, state: m.state, error: m.error || '',
         role: m.role === 'user' ? 'user' : 'ai',
         dir: '',
+        toolSource: m.toolSource || '',
+        canRegenerate: m.canRegenerate !== false,
         text: m.state === 'failed'
           ? (m.body ? (m.body + '\n\n⚠ ' + (m.error || '发送失败')) : ('⚠ ' + (m.error || '发送失败')))
           : (m.body || (m.error ? ('⚠ ' + m.error) : ''))
@@ -5554,9 +5635,17 @@
     }
   }
 
-  function mapMemoryCategory(rawCat, eventDay) {
+  function formatDateYmd(ms) {
+    if (ms == null || !Number.isFinite(Number(ms))) return '';
+    const d = new Date(Number(ms));
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function mapMemoryCategory(rawCat, validUntil) {
     const s = String(rawCat || '');
-    if (eventDay) return '限时';
+    if (validUntil) return '限时';
     if (s.includes('约定') || s.includes('计划') || s.includes('提醒') || s.includes('任务')) return '约定';
     if (s.includes('事件') || s.includes('经历') || s.includes('里程碑')) return '事件';
     if (s.includes('习惯') || s.includes('作息')) return '习惯';
@@ -5580,10 +5669,15 @@
     const mems = (p && Array.isArray(p.memories)) ? p.memories : [];
     const nextNodes = mems.length > 0
       ? mems.map((m, idx) => {
-          const cat = mapMemoryCategory(m.cat || m.type, m.eventDay);
+          const validUntilDate = formatDateYmd(m.validUntil);
+          const cat = mapMemoryCategory(m.cat || m.type, validUntilDate);
           const orbit = 168 + (idx % 6) * 32;
           const phase = (idx * 2.39996 - 0.55) % (Math.PI * 2);
           const speed = Math.max(0.08, 0.19 - (idx % 6) * 0.018);
+          const temporalParts = [];
+          if (validUntilDate) temporalParts.push('限时至 ' + validUntilDate);
+          if (m.eventDay) temporalParts.push('纪念日 · ' + m.eventDay);
+          if (temporalParts.length === 0) temporalParts.push(m.confirmed ? '长期记忆 · 已确认' : '候选记忆 · 待确认');
           return {
             id: idx,
             dbId: m.id,
@@ -5593,13 +5687,15 @@
             confirmed: !!m.confirmed,
             pinned: !!m.pinned,
             eventDay: String(m.eventDay || ''),
+            validUntil: m.validUntil ?? null,
+            validUntilDate,
             sourceMessageId: m.sourceMessageId ?? null,
             sourceSessionId: m.sourceSessionId ?? null,
             isPlaceholder: false,
             bigrams: memoryBigrams((m.label || '') + ' ' + (m.text || m.body || '')),
             title: String(m.label || m.text || '星辰记忆').slice(0, 28),
             cat,
-            temporal: m.eventDay ? ('限时 · ' + m.eventDay) : (m.confirmed ? '长期记忆 · 已确认' : '候选记忆 · 待确认'),
+            temporal: temporalParts.join(' · '),
             quote: '「' + String(m.text || m.body || '') + '」',
             weight: m.confirmed ? 92 : 76,
             orbit,
@@ -5725,6 +5821,7 @@
       label: form.label,
       body: form.body,
       eventDay: form.eventDay || '',
+      validUntil: form.validUntil || '',
       confirmed: !!form.confirmed
     };
     const submitOnce = async (extra = {}) => {
@@ -5740,15 +5837,21 @@
       } catch (err) {
         if (err && err.status === 409 && err.payload && err.payload.code === 'memory_conflict' && err.payload.conflict) {
           const conflict = err.payload.conflict;
-          const overwrite = await window.__astralisConfirm__({
-            eyebrow: '记忆宇宙 · 标签冲突',
-            title: '已存在同标签记忆，是否覆盖更新？',
-            body: '现有记忆「' + (conflict.label || '') + '」：\n' + String(conflict.body || '').slice(0, 160),
-            confirmText: '覆盖原有记忆',
+          const isSimilar = err.payload.conflictKind === 'similar';
+          const choice = await window.__astralisConfirm__({
+            eyebrow: isSimilar ? '记忆宇宙 · 相似候选' : '记忆宇宙 · 同标签冲突',
+            title: isSimilar ? '发现相似的已确认记忆，如何处理？' : '已存在同标签记忆，如何处理？',
+            body: '现有记忆「' + (conflict.label || '未命名') + '」：\n' + String(conflict.body || '').slice(0, 180),
+            confirmText: '覆盖旧星辰',
+            altText: err.payload.canKeepBoth !== false ? '同时保留' : '',
             cancelText: '返回修改'
           });
-          if (!overwrite || !window.__astralisIsEpoch__(reqEpoch)) return false;
-          res = await submitOnce({ replaceId: conflict.id });
+          if (!choice || !window.__astralisIsEpoch__(reqEpoch)) return false;
+          if (choice === 'alt') {
+            res = await submitOnce({ keepBoth: true });
+          } else {
+            res = await submitOnce({ replaceId: conflict.id });
+          }
         } else {
           throw err;
         }
@@ -5836,9 +5939,44 @@
       if (typeof window.__syncStageForSession__ === 'function') window.__syncStageForSession__(targetS || null);
     }
     const sc = document.getElementById('chatScroll');
-    const row = sc ? sc.querySelector(`.msg-row[data-message-id="${String(targetMessageId)}"]`) : null;
+    let row = sc ? sc.querySelector(`.msg-row[data-message-id="${String(targetMessageId)}"]`) : null;
+    let loadedHistoricalWindow = false;
     if (!row) {
-      showToast('未在当前会话中找到对应原文（消息可能已被清理）');
+      try {
+        const around = await accountApi(
+          'GET',
+          '/api/sessions/' + targetDbId + '/' + targetSessionId + '/messages?around=' + encodeURIComponent(String(targetMessageId)) + '&radius=50',
+          undefined,
+          { epoch: reqEpoch }
+        );
+        if (!window.__astralisIsEpoch__(reqEpoch) || PARTNERS[activeIdx]?.dbId !== targetDbId || PARTNERS[activeIdx]?.activeSessionId !== targetSessionId) {
+          return false;
+        }
+        if (!around || around.found === false || around.deleted === true) {
+          showToast('该记忆对应的原始消息已被删除，无法定位原文');
+          return false;
+        }
+        p.messages = (around.messages || []).map(m => ({
+          id: m.id, state: m.state, error: m.error || '',
+          role: m.role === 'user' ? 'user' : 'ai',
+          dir: '',
+          toolSource: m.toolSource || '',
+          canRegenerate: m.canRegenerate !== false,
+          text: m.state === 'failed'
+            ? (m.body ? (m.body + '\n\n⚠ ' + (m.error || '发送失败')) : ('⚠ ' + (m.error || '发送失败')))
+            : (m.body || (m.error ? ('⚠ ' + m.error) : ''))
+        }));
+        renderChat();
+        row = sc ? sc.querySelector(`.msg-row[data-message-id="${String(targetMessageId)}"]`) : null;
+        loadedHistoricalWindow = !!row;
+      } catch (e) {
+        if (isStaleAccountError(e)) return false;
+        showToast('加载历史消息失败：' + e.message);
+        return false;
+      }
+    }
+    if (!row) {
+      showToast('该记忆对应的原始消息已被删除，无法定位原文');
       return false;
     }
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -5846,12 +5984,15 @@
     void row.offsetWidth;
     row.classList.add('msg-locate-flash');
     setTimeout(() => { row.classList.remove('msg-locate-flash'); }, 2500);
-    showToast('已定位到记忆来源原文');
+    showToast(loadedHistoricalWindow ? '已加载历史上下文并定位到记忆来源原文' : '已定位到记忆来源原文');
     return true;
   };
 
   let activeToolApproval = null;
-  function closeToolApprovalModal() {
+  function closeToolApprovalModal(expectedReqId = null) {
+    if (expectedReqId != null && activeToolApproval && activeToolApproval.reqId !== expectedReqId) {
+      return;
+    }
     if (activeToolApproval) {
       if (activeToolApproval.timer) clearInterval(activeToolApproval.timer);
       activeToolApproval = null;
@@ -5860,13 +6001,14 @@
   }
   window.__astralisCloseToolApproval__ = closeToolApprovalModal;
 
-  function showToolApprovalModal(payload, reqEpoch) {
+  function showToolApprovalModal(payload, reqEpoch, reqId = null) {
     closeToolApprovalModal();
     const ov = document.getElementById('toolApprovalOverlay');
     const eyebrowEl = document.getElementById('toolApprovalEyebrow');
     const riskEl = document.getElementById('toolApprovalRisk');
     const titleEl = document.getElementById('toolApprovalTitle');
     const summaryEl = document.getElementById('toolApprovalSummary');
+    const metaEl = document.getElementById('toolApprovalMeta');
     const detailEl = document.getElementById('toolApprovalDetail');
     const timerEl = document.getElementById('toolApprovalTimer');
     const approveBtn = document.getElementById('toolApprovalApproveBtn');
@@ -5883,10 +6025,19 @@
     }
     if (titleEl) titleEl.textContent = payload.toolTitle || payload.toolName || '执行本机工具';
     if (summaryEl) summaryEl.textContent = payload.summary || '';
+    const det = String(payload.detail || '');
+    if (metaEl) {
+      if (det) {
+        metaEl.textContent = `完整原文（未截断 · 共 ${det.length} 字符）`;
+        metaEl.style.display = 'block';
+      } else {
+        metaEl.style.display = 'none';
+      }
+    }
     if (detailEl) {
-      const det = String(payload.detail || '').trim();
       detailEl.textContent = det;
       detailEl.style.display = det ? 'block' : 'none';
+      detailEl.scrollTop = 0;
     }
     approveBtn.disabled = false;
     denyBtn.disabled = false;
@@ -5895,17 +6046,17 @@
     const updateTimer = () => {
       const left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
       if (timerEl) timerEl.textContent = left > 0 ? (`剩余 ${left}s 自动取消`) : '已超时';
-      if (left <= 0) closeToolApprovalModal();
+      if (left <= 0) closeToolApprovalModal(reqId);
     };
     updateTimer();
     const timer = setInterval(updateTimer, 500);
-    activeToolApproval = { approvalId, timer, epoch: reqEpoch };
+    activeToolApproval = { approvalId, timer, epoch: reqEpoch, reqId };
 
     const decide = async (approved) => {
       if (!activeToolApproval || activeToolApproval.approvalId !== approvalId) return;
       approveBtn.disabled = true;
       denyBtn.disabled = true;
-      closeToolApprovalModal();
+      closeToolApprovalModal(reqId);
       try {
         await accountApi('POST', '/api/tools/approvals/' + encodeURIComponent(approvalId), { approved: !!approved }, { epoch: reqEpoch });
       } catch (e) {
@@ -5947,9 +6098,43 @@
 
   function isStreamViewActive(ctx) {
     if (!ctx || !window.__astralisIsEpoch__(ctx.epoch)) return false;
+    if (!activeStreamCtx || activeStreamCtx.reqId !== ctx.reqId) return false;
     const curP = PARTNERS[activeIdx];
     return !!(curP && curP.dbId === ctx.partnerId && curP.activeSessionId === ctx.sessionId);
   }
+
+  const SEND_ORB_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>';
+  const STOP_ORB_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>';
+  function setComposerStreaming(isStreaming) {
+    const btn = document.getElementById('sendBtn');
+    if (!btn) return;
+    btn.classList.toggle('stopping', !!isStreaming);
+    btn.title = isStreaming ? '停止生成' : '发送';
+    btn.setAttribute('aria-label', isStreaming ? '停止生成' : '发送');
+    btn.innerHTML = isStreaming ? STOP_ORB_SVG : SEND_ORB_SVG;
+  }
+
+  window.__astralisStopGeneration__ = async () => {
+    const ctx = activeStreamCtx;
+    if (!ctx) return false;
+    const sid = ctx.sessionId;
+    const reqEpoch = ctx.epoch;
+    closeToolApprovalModal(ctx.reqId);
+    if (liveAbort) {
+      try { liveAbort.abort(); } catch {}
+      liveAbort = null;
+    }
+    activeStreamCtx = null;
+    setComposerStreaming(false);
+    setPetMotion('idle');
+    try {
+      await accountApi('POST', '/api/chat/cancel', { sessionId: sid }, { epoch: reqEpoch });
+      showToast('已停止生成');
+    } catch (e) {
+      if (!isStaleAccountError(e)) showToast('停止生成失败：' + e.message);
+    }
+    return true;
+  };
 
   async function liveSendMessage(prefillText = null) {
     const input = document.getElementById('composerInput');
@@ -5989,6 +6174,8 @@
       partnerId: p.dbId,
       sessionId: p.activeSessionId
     };
+    const prevCtx = activeStreamCtx;
+    if (prevCtx) closeToolApprovalModal(prevCtx.reqId);
     activeStreamCtx = streamCtx;
 
     const sc = document.getElementById('chatScroll');
@@ -6009,6 +6196,7 @@
     if (liveAbort) liveAbort.abort();
     const localAbort = new AbortController();
     liveAbort = localAbort;
+    setComposerStreaming(true);
     const { signal, cleanup } = combineSignals(accountAbortController.signal, localAbort.signal);
     let streamErrorMsg = null;
     let streamErrorToasted = false;
@@ -6080,10 +6268,10 @@
             if (last && last.status === 'running') last.status = 'waiting';
             if (isStreamViewActive(streamCtx)) {
               renderToolTraceInto(aiWrap, aiMsg.toolEvents);
-              showToolApprovalModal(payload, streamCtx.epoch);
+              showToolApprovalModal(payload, streamCtx.epoch, streamCtx.reqId);
             }
           } else if (type === 'tool_result') {
-            closeToolApprovalModal();
+            closeToolApprovalModal(streamCtx.reqId);
             const target = aiMsg.toolEvents.find(x => x.callId === payload.callId)
               || aiMsg.toolEvents[aiMsg.toolEvents.length - 1];
             if (target) {
@@ -6118,6 +6306,8 @@
             const isFailed = payload.state === 'failed' || payload.state === 'cancelled' || !!streamErrorMsg;
             aiMsg.id = payload.assistantId;
             aiMsg.state = payload.state || (isFailed ? 'failed' : 'complete');
+            aiMsg.hasTools = !!(payload.hasTools || (aiMsg.toolEvents && aiMsg.toolEvents.length > 0));
+            aiMsg.canRegenerate = !aiMsg.hasTools;
             if (isFailed) {
               const errText = streamErrorMsg || payload.error || (payload.state === 'cancelled' ? '已取消生成' : '消息保存失败');
               aiMsg.error = errText;
@@ -6151,18 +6341,23 @@
       }
     } finally {
       cleanup();
-      closeToolApprovalModal();
+      closeToolApprovalModal(streamCtx.reqId);
       if (activeStreamCtx && activeStreamCtx.reqId === streamCtx.reqId) {
         if (liveAbort === localAbort) liveAbort = null;
         activeStreamCtx = null;
+        setComposerStreaming(false);
         setPetMotion('idle');
       }
     }
   }
 
-  // Real SSE regenerate for the latest completed AI reply
+  // Real SSE regenerate for the latest completed AI reply (strictly text-only, no tool replay)
   window.__astralisRegenerate__ = async (p, aiMsg, aiRow) => {
     if (!p || !p.dbId || !p.activeSessionId || !aiMsg || !aiMsg.id) return;
+    if (aiMsg.hasTools || aiMsg.toolSource || aiMsg.canRegenerate === false || (Array.isArray(aiMsg.toolEvents) && aiMsg.toolEvents.length > 0)) {
+      showToast('已执行过本机工具的回复不支持重生成，避免重复触发本机操作');
+      return;
+    }
     const streamCtx = {
       reqId: ++activeStreamSeq,
       epoch: window.__astralisCurrentEpoch__(),
@@ -6170,10 +6365,13 @@
       sessionId: p.activeSessionId,
       messageId: aiMsg.id
     };
+    const prevCtx = activeStreamCtx;
+    if (prevCtx) closeToolApprovalModal(prevCtx.reqId);
     activeStreamCtx = streamCtx;
     if (liveAbort) liveAbort.abort();
     const localAbort = new AbortController();
     liveAbort = localAbort;
+    setComposerStreaming(true);
     const { signal, cleanup } = combineSignals(accountAbortController.signal, localAbort.signal);
     const bubble = aiRow?.querySelector('.msg-bubble');
     const prevText = aiMsg.text;
@@ -6249,21 +6447,28 @@
       }
     } finally {
       cleanup();
-      closeToolApprovalModal();
+      closeToolApprovalModal(streamCtx.reqId);
       if (activeStreamCtx && activeStreamCtx.reqId === streamCtx.reqId) {
         if (liveAbort === localAbort) liveAbort = null;
         activeStreamCtx = null;
+        setComposerStreaming(false);
         setPetMotion('idle');
       }
     }
   };
 
-  // Rebind send button & Enter key cleanly to liveSendMessage
+  // Rebind send/stop button & Enter key cleanly to liveSendMessage / __astralisStopGeneration__
   const oldSend = document.getElementById('sendBtn');
   if (oldSend) {
     const nb = oldSend.cloneNode(true);
     oldSend.replaceWith(nb);
-    nb.addEventListener('click', () => liveSendMessage());
+    nb.addEventListener('click', () => {
+      if (activeStreamCtx) {
+        window.__astralisStopGeneration__();
+      } else {
+        liveSendMessage();
+      }
+    });
   }
   const comp = document.getElementById('composerInput');
   if (comp) {
@@ -6393,13 +6598,36 @@
     });
   });
 
-  // Persist individual capability switches to SQLite (syncs BOTH system tool_permissions and partner blocked set)
+  // Global system-wide capability switches (the ONLY UI entry that modifies tool_permissions)
+  document.querySelectorAll('[data-sys-cap]').forEach(sw => {
+    sw.addEventListener('click', async () => {
+      const reqEpoch = window.__astralisCurrentEpoch__();
+      const cap = sw.dataset.sysCap;
+      const nextOn = !sw.classList.contains('on');
+      try {
+        const res = await accountApi('PUT', '/api/permissions/capabilities', {
+          capability: cap,
+          enabled: nextOn
+        }, { epoch: reqEpoch });
+        if (!window.__astralisIsEpoch__(reqEpoch)) return;
+        syncFromState(res.state, PARTNERS[activeIdx]?.dbId);
+        showToast((nextOn ? '已全局开启' : '已全局关闭') + (cap === 'files' ? '文件访问与系统信息' : 'Git 与 PowerShell 命令'));
+      } catch (e) { if (!isStaleAccountError(e)) showToast('全局能力保存失败：' + e.message); }
+    });
+  });
+
+  // Per-partner capability switches ONLY modify the current partner's blocked list (never widens global system authorization)
   document.querySelectorAll('[data-cap]').forEach(sw => {
     sw.addEventListener('click', async () => {
       const p = PARTNERS[activeIdx];
       if (!p || !p.dbId) return;
       const reqEpoch = window.__astralisCurrentEpoch__();
       const cap = sw.dataset.cap;
+      const sysCaps = window.__astralisToolCapabilities__ || null;
+      if (sysCaps && sysCaps[cap] === false) {
+        showToast('该能力在上方「全局系统能力」中已关闭，请先开启全局授权');
+        return;
+      }
       const currentlyOn = sw.classList.contains('on');
       const nextOn = !currentlyOn;
       const nextBlocked = new Set(Array.isArray(p.blockedCapabilities) ? p.blockedCapabilities : []);
@@ -6407,13 +6635,6 @@
       else nextBlocked.add(cap);
       const mode = p.permissionMode || (permModeMap[p.permLevel]?.mode) || 'ask';
       try {
-        if (nextOn) {
-          await accountApi('PUT', '/api/permissions/capabilities', {
-            capability: cap,
-            enabled: true
-          }, { epoch: reqEpoch });
-          if (!window.__astralisIsEpoch__(reqEpoch)) return;
-        }
         const res = await accountApi('PUT', '/api/permissions/' + p.dbId, {
           mode,
           chatOnly: false,
@@ -6421,7 +6642,7 @@
         }, { epoch: reqEpoch });
         if (!window.__astralisIsEpoch__(reqEpoch)) return;
         syncFromState(res.state, p.dbId);
-      } catch (e) { if (!isStaleAccountError(e)) showToast('能力开关保存失败：' + e.message); }
+      } catch (e) { if (!isStaleAccountError(e)) showToast('伙伴能力开关保存失败：' + e.message); }
     });
   });
 
