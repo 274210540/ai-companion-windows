@@ -45,3 +45,9 @@ add_custom_target(companion_bridge
           -Destination "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
   VERBATIM)
 add_dependencies(${BINARY_NAME} companion_bridge)
+add_custom_target(document_tools
+  COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
+          -File "${CMAKE_CURRENT_SOURCE_DIR}/../../tool/build_document_tools.ps1"
+          -Destination "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
+  VERBATIM)
+add_dependencies(${BINARY_NAME} document_tools)

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -35,6 +36,25 @@ final _path = _kernel
     >('GetFinalPathNameByHandleW');
 final _close = _kernel
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+final _replaceFile = _kernel
+    .lookupFunction<
+      Int32 Function(
+        Pointer<Utf16>,
+        Pointer<Utf16>,
+        Pointer<Utf16>,
+        Uint32,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      int Function(
+        Pointer<Utf16>,
+        Pointer<Utf16>,
+        Pointer<Utf16>,
+        int,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('ReplaceFileW');
 final _read = _kernel
     .lookupFunction<
       Int32 Function(IntPtr, Pointer<Uint8>, Uint32, Pointer<Uint32>, IntPtr),
@@ -462,7 +482,10 @@ String resolveAgentPath(String rawPath) {
 
   matchAlias(['桌面', 'desktop'], knownFolder('Desktop'));
   matchAlias(['文档', 'documents', '我的文档'], knownFolder('Personal'));
-  matchAlias(['下载', 'downloads'], knownFolder('{374DE290-123F-4565-9164-39C4925E467B}'));
+  matchAlias([
+    '下载',
+    'downloads',
+  ], knownFolder('{374DE290-123F-4565-9164-39C4925E467B}'));
   matchAlias(['图片', 'pictures'], knownFolder('My Pictures'));
   matchAlias(['~', '用户目录', 'home'], home);
   if (aliasBase != null) {
@@ -474,11 +497,7 @@ String resolveAgentPath(String rawPath) {
 /// Safely writes or appends UTF-8 text to a local file while enforcing the same
 /// Win32 reparse-point, symlink, hard-link, and protected-directory guards as
 /// [fileQuery].
-String writeTextFile(
-  String rawPath,
-  String content, {
-  bool append = false,
-}) {
+String writeTextFile(String rawPath, String content, {bool append = false}) {
   if (content.contains('\x00')) {
     throw const LocalFailure('文件内容包含非法空字节，已拒绝写入。');
   }
@@ -507,7 +526,8 @@ String writeTextFile(
   }
   // Ensure existing ancestor chain has no symlinks / junctions.
   var existingAncestor = parent;
-  while (existingAncestor.length > 3 && !Directory(existingAncestor).existsSync()) {
+  while (existingAncestor.length > 3 &&
+      !Directory(existingAncestor).existsSync()) {
     existingAncestor = p.dirname(existingAncestor);
   }
   folderIdentity(existingAncestor);
@@ -525,7 +545,8 @@ String writeTextFile(
   if (entityType == FileSystemEntityType.file) {
     // Reject symlinks, reparse points, and hard links on existing target file.
     _checked(target, false, (_, info, _) {
-      if (append && (info[8] != 0 || info[9] + encoded.length > _maxBytes * 2)) {
+      if (append &&
+          (info[8] != 0 || info[9] + encoded.length > _maxBytes * 2)) {
         throw const LocalFailure('追加后文件将超过 512 KB 上限，已拒绝写入。');
       }
       return true;
@@ -538,4 +559,252 @@ String writeTextFile(
   );
   final bytes = file.lengthSync();
   return '${append ? '已追加写入' : '已写入'} $target（$bytes 字节）';
+}
+
+const _maxDocumentBytes = 16 * 1024 * 1024;
+
+String _existingEditPath(String rawPath) {
+  if (rawPath.trim().isEmpty) _deny();
+  final path = resolveAgentPath(rawPath);
+  if (!_safePart(p.basename(path)) || p.dirname(path).length <= 3) _deny();
+  folderIdentity(p.dirname(path));
+  return path;
+}
+
+Uint8List _readCheckedBytes(String path, int limit) => _checked(path, false, (
+  h,
+  info,
+  a,
+) {
+  if (info[8] != 0 || info[9] > limit) {
+    throw const LocalFailure('文件超过处理大小限制。');
+  }
+  final buf = a<Uint8>(info[9] + 1), readCount = a<Uint32>();
+  if (_read(h, buf, info[9], readCount, 0) == 0 || readCount.value != info[9]) {
+    _deny();
+  }
+  return Uint8List.fromList(buf.asTypedList(readCount.value));
+});
+
+bool _sameBytes(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+String? _replaceCheckedFile(
+  String target,
+  String parentIdentity,
+  Uint8List original,
+  Uint8List result,
+  bool Function() stop,
+) {
+  final parent = p.dirname(target);
+  if (stop()) throw const LocalFailure('已停止');
+  if (folderIdentity(parent) != parentIdentity) _deny();
+  final random = Random.secure();
+  final nonce = List.generate(
+    6,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+  final temp = File(p.join(parent, 'as-$nonce.tmp'));
+  final backup = File(p.join(parent, 'as-$nonce.bak'));
+  temp.createSync(exclusive: true);
+  try {
+    temp.writeAsBytesSync(result, flush: true);
+    if (stop()) throw const LocalFailure('已停止');
+    if (folderIdentity(parent) != parentIdentity ||
+        !_sameBytes(original, _readCheckedBytes(target, _maxDocumentBytes))) {
+      throw const LocalFailure('文件在编辑期间已变化，未覆盖原文。');
+    }
+    if (FileSystemEntity.typeSync(backup.path, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      _deny();
+    }
+    // ReplaceFile preserves the existing file's Windows access permissions.
+    final replaced = using(
+      (arena) => _replaceFile(
+        target.toNativeUtf16(allocator: arena),
+        temp.path.toNativeUtf16(allocator: arena),
+        backup.path.toNativeUtf16(allocator: arena),
+        0,
+        nullptr,
+        nullptr,
+      ),
+    );
+    if (replaced == 0) {
+      if (backup.existsSync() &&
+          folderIdentity(parent) == parentIdentity &&
+          _sameBytes(
+            original,
+            _readCheckedBytes(backup.path, _maxDocumentBytes),
+          )) {
+        // Windows may move the original to the backup name before reporting failure.
+        if (!File(target).existsSync() ||
+            !_sameBytes(
+              original,
+              _readCheckedBytes(target, _maxDocumentBytes),
+            )) {
+          backup.renameSync(target);
+        } else {
+          backup.deleteSync();
+        }
+      }
+      throw const LocalFailure('无法安全替换文件，请检查文件是否被占用以及访问权限。');
+    }
+    if (backup.existsSync()) {
+      try {
+        if (folderIdentity(parent) != parentIdentity) return backup.path;
+        backup.deleteSync();
+      } on FileSystemException {
+        return backup.path;
+      }
+    }
+    return null;
+  } finally {
+    if (temp.existsSync() && folderIdentity(parent) == parentIdentity) {
+      try {
+        temp.deleteSync();
+      } on FileSystemException {
+        // A locked temporary file must never mask the operation's result.
+      }
+    }
+  }
+}
+
+String patchTextFile(
+  String rawPath,
+  String oldText,
+  String newText,
+  bool Function() stop,
+) {
+  if (oldText.isEmpty || newText.contains('\x00')) {
+    throw const LocalFailure('请提供非空原文与有效替换内容。');
+  }
+  final path = _existingEditPath(rawPath);
+  final identity = folderIdentity(p.dirname(path));
+  final original = _readCheckedBytes(path, _maxBytes);
+  final hasBom =
+      original.length >= 3 &&
+      original[0] == 0xef &&
+      original[1] == 0xbb &&
+      original[2] == 0xbf;
+  final text = utf8.decode(hasBom ? original.sublist(3) : original);
+  if (text.contains('\x00') || _private.hasMatch(text)) _deny();
+  final first = text.indexOf(oldText);
+  if (first < 0 || text.indexOf(oldText, first + 1) >= 0) {
+    throw const LocalFailure('原文不存在或不唯一，未修改文件。');
+  }
+  final edited = text.replaceRange(first, first + oldText.length, newText);
+  final result = Uint8List.fromList([
+    if (hasBom) ...[0xef, 0xbb, 0xbf],
+    ...utf8.encode(edited),
+  ]);
+  if (result.length > _maxBytes) throw const LocalFailure('编辑后文件超过 256 KB。');
+  final backup = _replaceCheckedFile(path, identity, original, result, stop);
+  return '已替换唯一匹配的文本：$path${backup == null ? '' : '（旧版备份保留于 $backup）'}';
+}
+
+/// Passes checked bytes to the isolated document worker; the worker never
+/// receives local paths. Only this process may commit a successful edit.
+Future<String> documentFileOperation(
+  String action,
+  Map<String, dynamic> args,
+  bool Function() stop,
+  Future<void> cancel, {
+  String? helperPath,
+}) async {
+  final path = _existingEditPath('${args['path'] ?? ''}');
+  final extension = p.extension(path).toLowerCase();
+  final allowed = action == 'archive_list' || action == 'archive_read'
+      ? const {'.zip'}
+      : const {'.docx', '.xlsx', '.pdf', '.png', '.jpg', '.jpeg', '.webp'};
+  if (!allowed.contains(extension)) {
+    throw const LocalFailure('不支持此文件格式。');
+  }
+  final parentIdentity = folderIdentity(p.dirname(path));
+  final original = _readCheckedBytes(path, _maxDocumentBytes);
+  final exe =
+      helperPath ??
+      p.join(
+        p.dirname(Platform.resolvedExecutable),
+        'DocumentTools',
+        'DocumentTools.exe',
+      );
+  if (!File(exe).existsSync()) {
+    throw const LocalFailure('文档处理组件缺失，请使用完整发行包。');
+  }
+  if (stop()) throw const LocalFailure('已停止');
+  final process = await Process.start(
+    exe,
+    const [],
+    workingDirectory: p.dirname(exe),
+    runInShell: false,
+    includeParentEnvironment: false,
+    environment: {
+      for (final entry in Platform.environment.entries)
+        if (const {
+          'systemroot',
+          'windir',
+          'temp',
+          'tmp',
+        }.contains(entry.key.toLowerCase()))
+          entry.key: entry.value,
+    },
+  );
+  var done = false;
+  unawaited(
+    cancel.then((_) {
+      if (!done) process.kill();
+    }),
+  );
+  final output = BytesBuilder();
+  var overflow = false;
+  try {
+    final stdout = process.stdout.forEach((chunk) {
+      if (output.length + chunk.length > 24 * 1024 * 1024) {
+        overflow = true;
+        process.kill();
+      } else {
+        output.add(chunk);
+      }
+    });
+    final stderr = process.stderr.drain<void>();
+    final request = jsonEncode({
+      'op': action,
+      'extension': extension.substring(1),
+      'input': base64Encode(original),
+      'args': {...args}..remove('path'),
+    });
+    process.stdin.add(utf8.encode('$request\n'));
+    await process.stdin.close().timeout(const Duration(seconds: 30));
+    await Future.wait([stdout, stderr]).timeout(const Duration(seconds: 30));
+    if (await process.exitCode != 0 || overflow || stop()) {
+      throw const LocalFailure('文档操作已停止、失败或输出超限。');
+    }
+    final response = jsonDecode(utf8.decode(output.takeBytes())) as Map;
+    if (response['error'] is String) {
+      throw LocalFailure(response['error'] as String);
+    }
+    if (action == 'document_edit') {
+      final result = base64Decode(response['bytes'] as String);
+      if (result.isEmpty || result.length > _maxDocumentBytes) _deny();
+      final backup = _replaceCheckedFile(
+        path,
+        parentIdentity,
+        original,
+        result,
+        stop,
+      );
+      return '已编辑文件：$path（${result.length} 字节）${backup == null ? '' : '（旧版备份保留于 $backup）'}';
+    }
+    return bounded(redactSensitiveLines(response['text'] as String));
+  } on TimeoutException {
+    throw const LocalFailure('文档处理超时，原文件未修改。');
+  } finally {
+    done = true;
+    process.kill();
+  }
 }

@@ -54,6 +54,28 @@ void main() {
     }
   });
 
+  test('v14 sessions migrate and custom titles survive restart and reset', () {
+    final pid = store.savePartner(null, {'name': '老伙伴', 'description': '测试'});
+    final sid = store.newSession(pid);
+    final turn = store.beginTurn(pid, sid, '自动标题');
+    store.finish(pid, turn, '旧回复', 'complete');
+    store.close();
+    final raw = sqlite3.open(p.join(folder.path, 'companion.sqlite3'));
+    raw.execute('ALTER TABLE sessions DROP COLUMN custom_title');
+    raw.execute('PRAGMA user_version=14');
+    raw.close();
+    store = Store.open(folder);
+    expect(store.sessions(pid).single['title'], '自动标题');
+    store.renameSession(pid, sid, '  自定义标题  ');
+    store.close();
+    store = Store.open(folder);
+    expect(store.sessions(pid).single['title'], '自定义标题');
+    expect(store.recentChats().single['title'], '自定义标题');
+    expect(store.messages(pid, sid), hasLength(2));
+    store.renameSession(pid, sid, '');
+    expect(store.sessions(pid).single['title'], '自动标题');
+  });
+
   test(
     'chat search matches punctuation literally and pages within the partner',
     () {

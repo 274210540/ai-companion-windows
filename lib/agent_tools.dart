@@ -50,6 +50,11 @@ class _AgentTimedOutException implements Exception {
   final String message;
 }
 
+class _AgentCommandFailedException extends LocalFailure {
+  const _AgentCommandFailedException(this.exitCode, super.message);
+  final int exitCode;
+}
+
 const Map<String, String> agentToolTitles = {
   'get_system_time': '读取本机时间',
   'get_system_info': '读取系统信息',
@@ -58,6 +63,11 @@ const Map<String, String> agentToolTitles = {
   'find_files': '按名称查找文件',
   'search_text': '全文检索文本',
   'write_text': '写入文本文件',
+  'patch_text': '局部修改文本文件',
+  'document_inspect': '读取文档或图片信息',
+  'document_edit': '编辑文档或图片',
+  'archive_list': '查看 ZIP 内部文件',
+  'archive_read': '读取 ZIP 内部文本',
   'git_status': '查看 Git 状态',
   'git_diff': '查看 Git 变更',
   'run_powershell': '执行 PowerShell 命令',
@@ -179,6 +189,77 @@ class AgentTools {
             },
           },
           required: const ['path', 'content'],
+        ),
+        _toolDef(
+          'patch_text',
+          '在 UTF-8 文件内精确替换唯一匹配的原文，保留其余内容。原文不存在或重复时拒绝。',
+          {
+            'path': {'type': 'string', 'description': '文件完整路径'},
+            'old_text': {'type': 'string', 'description': '要替换的唯一原文'},
+            'new_text': {'type': 'string', 'description': '替换后的文本'},
+          },
+          required: const ['path', 'old_text', 'new_text'],
+        ),
+        _toolDef(
+          'document_inspect',
+          '读取 DOCX 正文、XLSX 工作表预览、PDF 指定页文字或 PNG/JPEG/WebP 图片尺寸，不修改文件。',
+          {
+            'path': {'type': 'string', 'description': '文件完整路径'},
+            'sheet': {'type': 'string', 'description': '可选 Excel 工作表名'},
+            'page': {'type': 'integer', 'description': '可选 PDF 页码，从 1 开始'},
+          },
+          required: const ['path'],
+        ),
+        _toolDef(
+          'document_edit',
+          '编辑指定现有文件。DOCX 唯一原文替换；XLSX 指定单元格；PDF 指定页旋转或批注；图片旋转、缩放或裁剪。失败不覆盖原文件。',
+          {
+            'path': {'type': 'string', 'description': '文件完整路径'},
+            'action': {
+              'type': 'string',
+              'enum': [
+                'replace_text',
+                'set_cell',
+                'rotate',
+                'annotate',
+                'resize',
+                'crop',
+              ],
+            },
+            'old_text': {'type': 'string', 'description': 'Word 中要替换的唯一原文'},
+            'new_text': {'type': 'string', 'description': 'Word 替换内容或 PDF 批注'},
+            'sheet': {'type': 'string', 'description': 'Excel 工作表名'},
+            'cell': {'type': 'string', 'description': 'Excel 单元格地址，如 B2'},
+            'value': {'description': 'Excel 单元格文本、数字、布尔值或 null'},
+            'formula': {'type': 'boolean', 'description': '仅用户明确要求公式时设 true'},
+            'page': {'type': 'integer', 'description': 'PDF 页码，从 1 开始'},
+            'degrees': {
+              'type': 'integer',
+              'description': '旋转角度 90、180 或 270；PDF 顺时针，图片逆时针',
+            },
+            'x': {'type': 'integer', 'description': '图片裁剪左侧像素'},
+            'y': {'type': 'integer', 'description': '图片裁剪顶部像素'},
+            'width': {'type': 'integer', 'description': '图片裁剪或缩放宽度'},
+            'height': {'type': 'integer', 'description': '图片裁剪或缩放高度'},
+          },
+          required: const ['path', 'action'],
+        ),
+        _toolDef(
+          'archive_list',
+          '列出 ZIP 压缩包内的可见安全条目，无需解压。',
+          {
+            'path': {'type': 'string', 'description': 'ZIP 完整路径'},
+          },
+          required: const ['path'],
+        ),
+        _toolDef(
+          'archive_read',
+          '直接读取 ZIP 中指定的 UTF-8 文本条目（最大 256 KB），不会解压到磁盘。',
+          {
+            'path': {'type': 'string', 'description': 'ZIP 完整路径'},
+            'entry': {'type': 'string', 'description': '压缩包内相对路径，用 / 分隔'},
+          },
+          required: const ['path', 'entry'],
         ),
       ],
       if (commandsEnabled) ...[
@@ -308,6 +389,8 @@ class AgentTools {
     if (mode == PermissionMode.review) {
       return const {
         'write_text',
+        'patch_text',
+        'document_edit',
         'git_status',
         'git_diff',
         'run_powershell',
@@ -319,7 +402,11 @@ class AgentTools {
 
   static String _riskLevel(String toolName) => switch (toolName) {
     'run_powershell' => 'high',
-    'write_text' || 'git_status' || 'git_diff' => 'medium',
+    'write_text' ||
+    'patch_text' ||
+    'document_edit' ||
+    'git_status' ||
+    'git_diff' => 'medium',
     _ => 'low',
   };
 
@@ -352,6 +439,14 @@ class AgentTools {
         summary: '${args['append'] == true ? '追加写入' : '写入'}文件：$rawPath',
         detail:
             '写入完整内容（共 ${('${args['content'] ?? ''}').length} 字符）：\n${args['content'] ?? ''}',
+      ),
+      'patch_text' ||
+      'document_edit' ||
+      'document_inspect' ||
+      'archive_list' ||
+      'archive_read' => (
+        summary: '${agentToolTitles[name]}：$rawPath',
+        detail: jsonEncode(args),
       ),
       'git_status' => (
         summary: '查看 Git 状态：$rawPath',
@@ -405,6 +500,11 @@ class AgentTools {
       'find_files',
       'search_text',
       'write_text',
+      'patch_text',
+      'document_inspect',
+      'document_edit',
+      'archive_list',
+      'archive_read',
     };
     const cmdTools = {'git_status', 'git_diff', 'run_powershell'};
     if (fileTools.contains(name) && !filesEnabled) {
@@ -489,6 +589,9 @@ class AgentTools {
       finishedStatus = ToolResult.expired;
       finishReason = e.message;
       throw LocalFailure(e.message);
+    } on _AgentCommandFailedException catch (e) {
+      finishReason = 'PowerShell 退出码：${e.exitCode}';
+      rethrow;
     } catch (e) {
       if (finishedStatus == ToolResult.failed) {
         if (isCancelled()) {
@@ -555,6 +658,23 @@ class AgentTools {
         }
         final append = args['append'] == true;
         return writeTextFile(rawPath, content, append: append);
+      case 'patch_text':
+        final oldText = args['old_text'];
+        final newText = args['new_text'];
+        if (oldText is! String || newText is! String) {
+          throw const LocalFailure('请提供原文与替换内容。');
+        }
+        return patchTextFile(
+          '${args['path'] ?? ''}',
+          oldText,
+          newText,
+          isCancelled,
+        );
+      case 'document_inspect':
+      case 'document_edit':
+      case 'archive_list':
+      case 'archive_read':
+        return documentFileOperation(name, args, isCancelled, cancelFuture);
       case 'git_status':
       case 'git_diff':
         final dir = resolveAgentPath('${args['path'] ?? ''}');
@@ -785,6 +905,9 @@ class AgentTools {
         if (overflow) '…输出已截断至 32 KB',
       ].join('\n');
       final safe = redactSensitiveLines(combined).replaceAll(_hiddenChars, '');
+      if (exitCode != 0) {
+        throw _AgentCommandFailedException(exitCode, bounded(safe));
+      }
       return bounded(safe);
     } finally {
       done = true;

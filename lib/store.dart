@@ -108,7 +108,7 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
   final DataRoot dataRoot;
   Directory get directory => dataRoot.rootDir;
   final Database _db;
-  static const schemaVersion = 14;
+  static const schemaVersion = 15;
 
   // Keep old transcripts intact while showing and searching only visible text.
   static const _chatMessages = """(
@@ -196,6 +196,12 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
           }
           if (version < 13) _upgradeRpWorkshop(db);
           if (version < 14) _upgradeRpVariables(db);
+          if (version < 15 &&
+              !db
+                  .select('PRAGMA table_info(sessions)')
+                  .any((c) => c['name'] == 'custom_title')) {
+            db.execute('ALTER TABLE sessions ADD COLUMN custom_title TEXT');
+          }
           db.execute('PRAGMA user_version = $schemaVersion');
         });
       }
@@ -221,8 +227,30 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
 
   late final tools = ToolRuntime(this);
   bool _closed = false;
+  bool _readOnlyBarrier = false;
+
+  /// True while the global update install barrier has locked SQLite writes.
+  bool get isReadOnlyBarrierActive => _readOnlyBarrier;
+
+  /// Enforces an engine-level SQLite read-only barrier (`PRAGMA query_only`)
+  /// so no native UI path can mutate the database while update backups run.
+  void setReadOnlyBarrier(bool locked) {
+    if (_closed) return;
+    _db.execute(locked ? 'PRAGMA query_only = ON' : 'PRAGMA query_only = OFF');
+    _readOnlyBarrier = locked;
+  }
+
   void snapshot(File destination) {
     if (destination.existsSync()) throw StateError('备份目标已存在。');
+    if (_readOnlyBarrier) {
+      final ro = sqlite3.open(dataRoot.dbFile.path, mode: OpenMode.readOnly);
+      try {
+        ro.execute("VACUUM INTO '${destination.path.replaceAll("'", "''")}'");
+      } finally {
+        ro.close();
+      }
+      return;
+    }
     _db.execute('VACUUM INTO ?', [destination.path]);
   }
 
@@ -538,8 +566,8 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
     return (sessions: row['sessions'] as int, memories: row['memories'] as int);
   }
 
-  void deletePartner(int id) {
-    tools.cancel();
+  void deletePartner(int id, {bool cancelTools = true}) {
+    if (cancelTools) tools.cancel();
     final avatar = _transaction(() {
       final path = partner(id)?['avatar'] as String?;
       _db.execute('DELETE FROM app_preferences WHERE name = ?', [
@@ -553,12 +581,12 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
 
   List<Record> recentChats() => _db.select("""
     SELECT s.id,s.partner_id,p.name,MAX(m.created) AS last_activity,
-      (SELECT u.body FROM messages u WHERE u.session_id=s.id AND (u.role='user' OR u.turn_id<0) ORDER BY u.id LIMIT 1) AS title
+      COALESCE(s.custom_title, (SELECT u.body FROM messages u WHERE u.session_id=s.id AND (u.role='user' OR u.turn_id<0) ORDER BY u.id LIMIT 1)) AS title
     FROM sessions s JOIN partners p ON s.partner_id=p.id JOIN messages m ON m.session_id=s.id
     GROUP BY s.id ORDER BY last_activity DESC,s.id DESC LIMIT 50""");
   List<Record> sessions(int partnerId) => _db.select(
     '''
-    SELECT s.*, (SELECT substr(body, 1, 100) FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY id LIMIT 1) AS title,
+    SELECT s.*, COALESCE(s.custom_title, (SELECT substr(body, 1, 100) FROM messages WHERE session_id = s.id AND role = 'user' ORDER BY id LIMIT 1)) AS title,
       COALESCE((SELECT created FROM messages WHERE session_id = s.id ORDER BY id DESC LIMIT 1), s.created) AS last_activity
     FROM sessions s WHERE partner_id = ?
     ORDER BY last_activity DESC, s.id DESC
@@ -704,6 +732,23 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
     ]);
   }
 
+  bool ownsSession(int partnerId, int sessionId) =>
+      _ownsSession(partnerId, sessionId);
+
+  void renameSession(int partnerId, int sessionId, String title) {
+    final trimmed = title.trim();
+    if (trimmed.length > 100 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(trimmed)) {
+      throw ArgumentError('会话名称最多 100 字，不能包含控制字符。');
+    }
+    if (!_ownsSession(partnerId, sessionId)) {
+      throw StateError('会话不存在。');
+    }
+    _db.execute(
+      'UPDATE sessions SET custom_title=? WHERE partner_id=? AND id=?',
+      [trimmed.isEmpty ? null : trimmed, partnerId, sessionId],
+    );
+  }
+
   bool _ownsSession(int partnerId, int sessionId) => _db.select(
     'SELECT id FROM sessions WHERE partner_id = ? AND id = ?',
     [partnerId, sessionId],
@@ -799,8 +844,9 @@ class Store implements M1ChatOperations, M1AppearanceRepository {
         ORDER BY m.id DESC LIMIT ?
       )
       SELECT id, session_id, role, created,
-        (SELECT substr(body, 1, 80) FROM messages
-          WHERE session_id = hits.session_id AND role = 'user' ORDER BY id LIMIT 1) AS title,
+        COALESCE((SELECT custom_title FROM sessions WHERE id = hits.session_id),
+          (SELECT substr(body, 1, 80) FROM messages
+          WHERE session_id = hits.session_id AND role = 'user' ORDER BY id LIMIT 1)) AS title,
         CASE WHEN match_at > 23 THEN '…' ELSE '' END ||
           substr(body, max(1, match_at - 22), min(22, match_at - 1)) AS before_match,
         substr(body, match_at, query_length) AS matched,

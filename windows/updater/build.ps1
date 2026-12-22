@@ -24,6 +24,7 @@ try {
         "/win32icon:$icon" `
         /reference:System.IO.Compression.dll `
         /reference:System.IO.Compression.FileSystem.dll `
+        /reference:System.Web.Extensions.dll `
         "/out:$out" $src $tmpInfo
     if ($LASTEXITCODE -ne 0) { throw "Updater compilation failed ($LASTEXITCODE)" }
 } finally {

@@ -981,4 +981,174 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets(
+    'Plan 09 P1 #7: native install barrier cancels preparing _send awaiting vault.read and blocks new sends until recovery',
+    (tester) async {
+      final rootDir = Directory.systemTemp.createTempSync('astralis_nb_');
+      final store = Store.open(rootDir);
+      addTearDown(() {
+        store.close();
+        try {
+          rootDir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final prov = store.saveProvider(
+        name: 'Test',
+        kind: 'openai_compatible',
+        base: 'https://api.deepseek.com',
+        reference: 'ref_nb',
+        enabled: true,
+        models: [
+          CatalogModel(
+            'm1',
+            name: 'm1',
+            enabled: true,
+            source: 'manual',
+            fetchedAt: 1,
+          ),
+        ],
+      );
+      final modelId = store.catalog(prov).first['id'] as int;
+      final partner = store.savePartner(null, {
+        'name': '星澜测试',
+        'description': 'desc',
+      });
+      store.assignModel(partner, modelId);
+      final session = store.newSession(partner);
+      final client = _ControlledChat();
+
+      final vaultGate = Completer<String?>();
+      final vaultEntered = Completer<void>();
+      final gatedVault = _GatedSecureStorage(vaultEntered, vaultGate);
+
+      Future<void> Function()? beforeHook;
+      Future<void> Function()? failedHook;
+
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        CompanionApp(
+          store: store,
+          client: client,
+          vaultOverride: gatedVault,
+          registerInstallHooks: (before, failed) {
+            beforeHook = before;
+            failedHook = failed;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (find.byType(TextField).evaluate().isEmpty) {
+        final resume = find.text('继续最近的会话');
+        await tester.tap(resume.evaluate().isNotEmpty ? resume.first : find.text('星澜测试').first);
+        await tester.pumpAndSettle();
+      }
+
+      // Start preparing a send that suspends inside vault.read(...)
+      await tester.enterText(find.byType(TextField), '准备中被拦截');
+      await tester.tap(find.text('发送'));
+      for (var i = 0; i < 10 && !vaultEntered.isCompleted; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(vaultEntered.isCompleted, isTrue, reason: 'vault.read should have started');
+      expect(beforeHook, isNotNull);
+
+      // Trigger install barrier BEFORE vault.read resolves
+      await beforeHook!();
+      await tester.pump(const Duration(milliseconds: 20));
+
+      // Now let vault.read resolve -> preparing send MUST NOT write to Store
+      vaultGate.complete('sk-synthetic');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(store.messages(partner, session), isEmpty);
+      expect(client.requests, isEmpty);
+
+      // Sending while locked is blocked
+      await tester.enterText(find.byType(TextField), '锁定时发送');
+      await tester.tap(find.text('发送'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(store.messages(partner, session), isEmpty);
+
+      // Recover after failed install -> sending works again
+      await failedHook!();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.enterText(find.byType(TextField), '恢复后发送');
+      await tester.tap(find.text('发送'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(store.messages(partner, session), hasLength(2));
+      client.replies.last.add('收到啦');
+      unawaited(client.replies.last.close());
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+    },
+  );
+
+  testWidgets(
+    'Plan 09 Round 3 P1 #7: CompanionApp installBarrier overlay freezes entire Navigator UI during update install',
+    (tester) async {
+      final rootDir = Directory.systemTemp.createTempSync('astralis_ui_barrier_');
+      final store = Store.open(rootDir);
+      addTearDown(() {
+        store.close();
+        try {
+          rootDir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final barrier = ValueNotifier<bool>(false);
+      addTearDown(barrier.dispose);
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        CompanionApp(
+          store: store,
+          client: _ControlledChat(),
+          installBarrier: barrier,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('正在安全准备安装更新，请稍候…'), findsNothing);
+
+      barrier.value = true;
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('正在安全准备安装更新，请稍候…'), findsOneWidget);
+      final abs = tester.widget<AbsorbPointer>(
+        find.byWidgetPredicate((w) => w is AbsorbPointer && w.absorbing).first,
+      );
+      expect(abs.absorbing, isTrue);
+
+      barrier.value = false;
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('正在安全准备安装更新，请稍候…'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+    },
+  );
+}
+
+class _GatedSecureStorage extends FlutterSecureStorage {
+  _GatedSecureStorage(this.entered, this.gate);
+  final Completer<void> entered;
+  final Completer<String?> gate;
+  int _reads = 0;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    _reads++;
+    if (_reads == 1) {
+      if (!entered.isCompleted) entered.complete();
+      return gate.future;
+    }
+    return 'sk-synthetic';
+  }
 }

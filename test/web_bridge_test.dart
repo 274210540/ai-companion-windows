@@ -11,8 +11,10 @@ import 'package:companion/store.dart';
 import 'package:companion/theme_palette.dart';
 import 'package:companion/updater.dart';
 import 'package:companion/web_bridge.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   test(
@@ -206,7 +208,57 @@ void main() {
 
       // Cleanup memory & partner
       expect((await req('DELETE', '/api/memories/$pid/$mid')).status, 200);
-      expect((await req('DELETE', '/api/partners/$pid')).status, 200);
+      final other = await req(
+        'POST',
+        '/api/partners',
+        json: {'name': '保留伙伴', 'description': '独立数据'},
+      );
+      final otherPid = other.body['id'] as int;
+      final otherSid = other.body['sessionId'] as int;
+      expect(
+        (await req(
+          'PUT',
+          '/api/sessions/$pid/$sid',
+          json: {'title': '新的会话标题'},
+        )).status,
+        200,
+      );
+      expect(
+        store.sessions(pid).firstWhere((s) => s['id'] == sid)['title'],
+        '新的会话标题',
+      );
+      expect(
+        (await req(
+          'PUT',
+          '/api/sessions/$otherPid/$sid',
+          json: {'title': '越权改名'},
+        )).status,
+        404,
+      );
+      expect((await req('DELETE', '/api/sessions/$pid/$otherSid')).status, 404);
+      final preview = await req('GET', '/api/partners/$pid/deletion-preview');
+      expect(preview.body['sessions'], 2);
+      expect(
+        (await req(
+          'DELETE',
+          '/api/partners/$pid',
+          json: {...preview.body, 'sessions': 999},
+        )).status,
+        409,
+      );
+      expect((await req('DELETE', '/api/sessions/$pid/$sid')).status, 200);
+      expect(store.memories(pid, confirmed: true), isNotEmpty);
+      expect(
+        (await req('DELETE', '/api/partners/$pid', json: preview.body)).status,
+        409,
+      );
+      final updated = await req('GET', '/api/partners/$pid/deletion-preview');
+      expect(
+        (await req('DELETE', '/api/partners/$pid', json: updated.body)).status,
+        200,
+      );
+      expect(store.partner(otherPid), isNotNull);
+      expect(store.ownsSession(otherPid, otherSid), isTrue);
     },
   );
 
@@ -586,6 +638,9 @@ void main() {
     );
     fakeClient.emit('正在思考…');
     await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect((await req('DELETE', '/api/partners/$pidA')).status, 409);
+    expect((await req('DELETE', '/api/sessions/$pidA/$sidA')).status, 409);
+    expect(mgr.store!.ownsSession(pidA, sidA), isTrue);
 
     // Attempt switch with WRONG PIN -> must fail and NOT kill/stall account A stream
     final badSw = await req(
@@ -1571,6 +1626,481 @@ void main() {
     expect(missingRes.body['found'], isFalse);
     expect(missingRes.body['deleted'], isTrue);
   });
+
+  test('Codex P0 #4 / P1 #6: /api/updater/install atomic lock blocks duplicate install & account switch (409), failed install persists cancelled stream', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('astralis_install_mutex_');
+    final root = DataRoot(dir);
+    final mgr = ProfileManager(root);
+    await mgr.initialize();
+    final second = await mgr.createProfile(displayName: '第二账户');
+    final activeStore = mgr.store!;
+
+    final streamStarted = Completer<void>();
+    final fakeClient = _ControllableChatClient(
+      onListen: () {
+        if (!streamStarted.isCompleted) streamStarted.complete();
+      },
+    );
+    final gate = Completer<void>();
+    late final AstralisWebBridge bridge;
+    final fakeUpdater = _GatedUpdateService(
+      lockRoot: root,
+      onInstall: () async {
+        await bridge.prepareForUpdateInstall();
+        await gate.future;
+        throw StateError('simulated_install_failure');
+      },
+      onReset: () => bridge.recoverFromFailedUpdateInstall(),
+    );
+    bridge = AstralisWebBridge(
+      accounts: mgr,
+      updateService: fakeUpdater,
+      themeController: ThemeController(storageDirectory: activeStore.directory),
+      token: 'mutex-test-token-123456',
+      client: fakeClient,
+      catalog: const OpenAiCatalog(),
+    );
+    final port = await bridge.start();
+    addTearDown(() async {
+      fakeClient.finish();
+      await bridge.close();
+      mgr.dispose();
+      try { dir.deleteSync(recursive: true); } catch (_) {}
+    });
+
+    Future<({int status, String body})> post(String path, [Map<String, Object?>? json]) async {
+      final hc = HttpClient();
+      try {
+        final req = await hc.postUrl(Uri.parse('http://127.0.0.1:$port$path'));
+        req.headers.set('X-Astralis-Token', 'mutex-test-token-123456');
+        req.headers.contentType = ContentType.json;
+        if (json != null) req.write(jsonEncode(json));
+        final res = await req.close();
+        return (status: res.statusCode, body: await utf8.decoder.bind(res).join());
+      } finally {
+        hc.close(force: true);
+      }
+    }
+
+    // Seed provider + partner via HTTP API
+    final provRes = await post('/api/providers', {
+      'name': 'Mock',
+      'base': 'http://127.0.0.1:9999/v1',
+      'apiKey': 'sk-mock',
+      'models': ['m1'],
+    });
+    expect(provRes.status, 200);
+    final st = (jsonDecode(provRes.body) as Map<String, dynamic>)['state'] as Map<String, dynamic>;
+    final modelId = ((st['models'] as List).first as Map)['id'] as int;
+    final partRes = await post('/api/partners', {
+      'name': '测试伙伴',
+      'description': 'desc',
+      'modelId': modelId,
+    });
+    expect(partRes.status, 200);
+    final partBody = jsonDecode(partRes.body) as Map<String, dynamic>;
+    final pid = partBody['id'] as int;
+    final sid = partBody['sessionId'] as int;
+
+    // Start an active SSE chat stream (never emits done)
+    final chatHc = HttpClient();
+    addTearDown(() => chatHc.close(force: true));
+    final chatReq = await chatHc.postUrl(Uri.parse('http://127.0.0.1:$port/api/chat/stream'));
+    chatReq.headers.set('X-Astralis-Token', 'mutex-test-token-123456');
+    chatReq.headers.contentType = ContentType.json;
+    chatReq.write(jsonEncode({'partnerId': pid, 'sessionId': sid, 'input': 'hello'}));
+    final chatRes = await chatReq.close();
+    expect(chatRes.statusCode, 200);
+    final chatDone = utf8.decoder.bind(chatRes).drain<void>();
+    await streamStarted.future.timeout(const Duration(seconds: 5));
+
+    // 1. Start first install (acquires lock and waits at gate)
+    final firstInstall = post('/api/updater/install');
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(bridge.isUpdateInstalling, isTrue);
+
+    // 2. Duplicate install & account switch MUST both get 409 and MUST NOT unlock first install
+    final dupInstall = await post('/api/updater/install');
+    expect(dupInstall.status, 409);
+    expect(bridge.isUpdateInstalling, isTrue);
+
+    final switchAttempt = await post('/api/accounts/switch', {'profileId': second.id});
+    expect(switchAttempt.status, 409);
+    expect(bridge.isUpdateInstalling, isTrue);
+
+    // 3. Release gate with simulated install failure -> lock released, stream persisted as 'cancelled'
+    gate.complete();
+    final firstRes = await firstInstall;
+    expect(firstRes.status, 500);
+    expect(bridge.isUpdateInstalling, isFalse);
+
+    await chatDone;
+    final msgs = activeStore.messages(pid, sid);
+    final aiMsg = msgs.lastWhere((m) => m['role'] == 'assistant');
+    expect(aiMsg['state'], 'cancelled');
+  });
+
+  test('Plan 09 Round 2: drain timeout aborts install & recovers, /api/health has zero backup side-effects, background check honors 24h remindLater', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('astralis_r2_bridge_');
+    final root = DataRoot(dir);
+    final mgr = ProfileManager(root);
+    await mgr.initialize();
+    final first = await mgr.createProfile(displayName: '主账户');
+    final highSchemaProf = await mgr.createProfile(displayName: '高版本副账户');
+    final third = await mgr.createProfile(displayName: '兼容副账户');
+    await mgr.switchProfile(first.id);
+
+    // Bump secondary profile DB schema above current app maxSchema
+    final highRoot = mgr.dataRootFor(highSchemaProf.id);
+    final rawHigh = sqlite3.open(highRoot.dbFile.path);
+    rawHigh.execute('PRAGMA user_version = ${Store.schemaVersion + 5};');
+    rawHigh.close();
+    if (highRoot.backupsDir.existsSync()) {
+      highRoot.backupsDir.deleteSync(recursive: true);
+    }
+
+    // Signed update manifest server
+    final kp = await Ed25519().newKeyPair();
+    final pubB64 = base64Encode((await kp.extractPublicKey()).bytes);
+    final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    srv.listen((req) async {
+      final m = <String, Object?>{
+        'channel': 'stable',
+        'version': '0.15.0',
+        'build': 90,
+        'published_at': '2026-12-22T09:00:00Z',
+        'min_app_version': '0.11.0',
+        'schema_version': Store.schemaVersion,
+        'package_url': 'http://127.0.0.1:${srv.port}/pkg.zip',
+        'sha256': 'f' * 64,
+        'size_bytes': 123,
+        'notes_md': 'r2',
+      };
+      final sig = await Ed25519().sign(
+        utf8.encode(canonicalManifestPayload(m)),
+        keyPair: kp,
+      );
+      m['signature_ed25519'] = base64Encode(sig.bytes);
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode(m));
+      await req.response.close();
+    });
+
+    final theme = ThemeController(storageDirectory: mgr.store!.directory);
+    late AstralisWebBridge bridge;
+    final updSvc = _DrainTestableUpdateService(
+      lockRoot: root,
+      manifestUrl: Uri.parse('http://127.0.0.1:${srv.port}/index.json'),
+      publicKeyBase64: pubB64,
+      onBeforeInstall: () => bridge.prepareForUpdateInstall(),
+      onInstallFailed: () => bridge.recoverFromFailedUpdateInstall(),
+      assertInstallBarrierHeld: () => bridge.assertInstallBarrierHeld(),
+    );
+    bridge = AstralisWebBridge(
+      accounts: mgr,
+      themeController: theme,
+      token: 'r2-bridge-token-123456',
+      updateService: updSvc,
+      installDrainTimeout: const Duration(milliseconds: 400),
+    );
+    final port = await bridge.start(port: 0);
+    addTearDown(() async {
+      await srv.close(force: true);
+      await bridge.close();
+      theme.dispose();
+      mgr.dispose();
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    Future<({int status, Map<String, dynamic> body})> req(
+      String method,
+      String path, {
+      Map<String, dynamic>? json,
+    }) async {
+      final hc = HttpClient();
+      try {
+        final r = await hc.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        r.headers.set('X-Astralis-Token', 'r2-bridge-token-123456');
+        if (json != null) {
+          r.headers.contentType = ContentType.json;
+          r.write(jsonEncode(json));
+        }
+        final res = await r.close();
+        final txt = await utf8.decoder.bind(res).join();
+        return (
+          status: res.statusCode,
+          body: jsonDecode(txt) as Map<String, dynamic>,
+        );
+      } finally {
+        hc.close(force: true);
+      }
+    }
+
+    // 1. P1 #13: repeated /api/health reports incompatible secondary profile with ZERO backup side-effects
+    for (var i = 0; i < 3; i++) {
+      final h = await req('GET', '/api/health');
+      expect(h.status, 200);
+      expect(h.body['ok'], isFalse);
+      expect(h.body['allProfilesCompatible'], isFalse);
+    }
+    expect(
+      highRoot.backupsDir.existsSync(),
+      isFalse,
+      reason: 'Repeated /api/health MUST NOT create preserved-newer backup copies',
+    );
+
+    // 2. P1 #13: switching to high-schema profile returns 409 newer_schema_conflict, compatible profile still works
+    final badSw = await req(
+      'POST',
+      '/api/accounts/switch',
+      json: {'profileId': highSchemaProf.id},
+    );
+    expect(badSw.status, 409);
+    expect(badSw.body['error'], 'newer_schema_conflict');
+    expect(badSw.body['rollbackConflict'], isNotNull);
+    final goodSw = await req(
+      'POST',
+      '/api/accounts/switch',
+      json: {'profileId': third.id},
+    );
+    expect(goodSw.status, 200);
+
+    // 3. P1 #12: background check respects 24h remindLater while manual check still shows update
+    final c1 = await req('POST', '/api/updater/check', json: {'background': true});
+    expect(c1.status, 200);
+    expect(c1.body['phase'], 'available');
+    await req('POST', '/api/updater/remind-later');
+    final cBg = await req('POST', '/api/updater/check', json: {'background': true});
+    expect(cBg.body['phase'], 'idle');
+    expect(cBg.body['reminderActive'], isTrue);
+    final cManual = await req('POST', '/api/updater/check', json: {'background': false});
+    expect(cManual.body['phase'], 'available');
+
+    // 4. P0 #4: pre-entered slow ProfileManager op -> drain timeout ABORTS install and releases locks cleanly
+    final popStarted = Completer<void>();
+    final popGate = Completer<void>();
+    final slowStage = mgr.stageProfile(
+      '慢账户创建',
+      populate: (r) async {
+        Store.openRoot(r).close();
+        popStarted.complete();
+        await popGate.future;
+      },
+    );
+    await popStarted.future.timeout(const Duration(seconds: 5));
+    final aborted = await req('POST', '/api/updater/install');
+    expect(aborted.status, 500);
+    expect(aborted.body['error'], contains('中止'));
+    expect(bridge.isUpdateInstalling, isFalse);
+    expect(mgr.updateInstallLocked, isFalse);
+
+    popGate.complete();
+    await slowStage;
+
+    // 5. P0 #4: pre-entered slow op releasing BEFORE timeout -> drain completes cleanly & barrier verified
+    final pop2Started = Completer<void>();
+    final pop2Gate = Completer<void>();
+    final drainingStage = mgr.stageProfile(
+      '可排空账户创建',
+      populate: (r) async {
+        Store.openRoot(r).close();
+        pop2Started.complete();
+        await pop2Gate.future;
+      },
+    );
+    await pop2Started.future.timeout(const Duration(seconds: 5));
+    final okDrainFut = req('POST', '/api/updater/install');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(bridge.isUpdateInstalling, isTrue);
+    expect(mgr.updateInstallLocked, isTrue);
+    expect(updSvc.barrierVerified, isFalse);
+    pop2Gate.complete();
+    await drainingStage;
+    final okDrain = await okDrainFut;
+    expect(okDrain.status, 200);
+    expect(updSvc.barrierVerified, isTrue);
+  });
+
+  test('Plan 09 Round 3 P1 #13: restore non-active high-schema profile succeeds while running instance holds global instance.lock', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('astralis_r3_restore_lock_');
+    final root = DataRoot(dir);
+    root.rootDir.createSync(recursive: true);
+    // Simulate main.dart holding exclusive OS lock on global home.instanceLockFile
+    final globalLock = root.instanceLockFile.openSync(mode: FileMode.append);
+    globalLock.lockSync(FileLock.exclusive);
+    final mgr = ProfileManager(root, ownsGlobalInstanceLock: true);
+    await mgr.initialize();
+    final mainProf = await mgr.createProfile(displayName: '正常主账户');
+    final conflictProf = await mgr.createProfile(displayName: '待恢复高版本账户');
+
+    // Seed recognizable pre-update snapshot + later newer schema DB in conflictProf
+    await mgr.switchProfile(conflictProf.id);
+    final cRoot = mgr.dataRootFor(conflictProf.id);
+    final cStore = mgr.store!;
+    final oldPid = cStore.savePartner(null, {
+      'name': '升级前伙伴',
+      'description': 'snapshot partner',
+    });
+    final oldSid = cStore.newSession(oldPid);
+    final t1 = cStore.beginTurn(oldPid, oldSid, '快照前消息');
+    cStore.finish(oldPid, t1, '快照前回复', 'complete');
+    cRoot.backupsDir.createSync(recursive: true);
+    final snapFile = File(
+      '${cRoot.backupsDir.path}/pre-update-0.11.1-v${Store.schemaVersion}-1000.sqlite3',
+    );
+    cStore.snapshot(snapFile);
+    final t2 = cStore.beginTurn(oldPid, oldSid, '新版新增消息');
+    cStore.finish(oldPid, t2, '新版新增回复', 'complete');
+
+    // Switch back to healthy mainProf so conflictProf is inactive
+    await mgr.switchProfile(mainProf.id);
+    final bumped = sqlite3.open(cRoot.dbFile.path);
+    bumped.execute('PRAGMA user_version = ${Store.schemaVersion + 5};');
+    bumped.close();
+
+    final theme = ThemeController(storageDirectory: mgr.store!.directory);
+    final bridge = AstralisWebBridge(
+      accounts: mgr,
+      themeController: theme,
+      token: 'r3-restore-token-123456',
+      updateService: LocalUpdateService(store: null, lockRoot: root),
+    );
+    final port = await bridge.start(port: 0);
+    addTearDown(() async {
+      await bridge.close();
+      theme.dispose();
+      mgr.dispose();
+      try {
+        globalLock.unlockSync();
+      } catch (_) {}
+      globalLock.closeSync();
+      try {
+        dir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    Future<({int status, Map<String, dynamic> body})> req(
+      String method,
+      String path, {
+      Map<String, dynamic>? json,
+    }) async {
+      final hc = HttpClient();
+      try {
+        final r = await hc.openUrl(
+          method,
+          Uri.parse('http://127.0.0.1:$port$path'),
+        );
+        r.headers.set('X-Astralis-Token', 'r3-restore-token-123456');
+        if (json != null) {
+          r.headers.contentType = ContentType.json;
+          r.write(jsonEncode(json));
+        }
+        final res = await r.close();
+        final txt = await utf8.decoder.bind(res).join();
+        return (
+          status: res.statusCode,
+          body: jsonDecode(txt) as Map<String, dynamic>,
+        );
+      } finally {
+        hc.close(force: true);
+      }
+    }
+
+    // 1. Switch returns 409 newer_schema_conflict with valid snapshot & preserved copy
+    final sw409 = await req(
+      'POST',
+      '/api/accounts/switch',
+      json: {'profileId': conflictProf.id},
+    );
+    expect(sw409.status, 409);
+    expect(sw409.body['error'], 'newer_schema_conflict');
+    final rc = sw409.body['rollbackConflict'] as Map<String, dynamic>;
+    expect(rc['preUpdateSnapshotPath'], isNotEmpty);
+    final preservedPath = rc['preservedNewDbCopyPath'] as String;
+    expect(File(preservedPath).existsSync(), isTrue);
+
+    // 2. Restore succeeds EVEN THOUGH global home.instanceLockFile is held exclusively!
+    final restored = await req(
+      'POST',
+      '/api/updater/restore-snapshot',
+      json: {'profileId': conflictProf.id},
+    );
+    expect(restored.status, 200, reason: '${restored.body}');
+    expect(restored.body['ok'], isTrue);
+
+    // 3. Preserved newer copy stays untouched at higher schema
+    final checkNew = sqlite3.open(preservedPath, mode: OpenMode.readOnly);
+    expect(
+      checkNew.select('PRAGMA user_version').single.values.single,
+      Store.schemaVersion + 5,
+    );
+    checkNew.close();
+
+    // 4. Re-opening the recovered profile now succeeds and contains the pre-update partner
+    final swOk = await req(
+      'POST',
+      '/api/accounts/switch',
+      json: {'profileId': conflictProf.id},
+    );
+    expect(swOk.status, 200);
+    final st = await req('GET', '/api/state');
+    final partners = st.body['partners'] as List;
+    expect(partners.any((p) => (p as Map)['name'] == '升级前伙伴'), isTrue);
+  });
+}
+
+class _DrainTestableUpdateService extends LocalUpdateService {
+  _DrainTestableUpdateService({
+    required super.lockRoot,
+    required super.manifestUrl,
+    required super.publicKeyBase64,
+    required super.onBeforeInstall,
+    required super.onInstallFailed,
+    required super.assertInstallBarrierHeld,
+  }) : super(store: null, betaChannelEnabled: false);
+
+  bool barrierVerified = false;
+
+  @override
+  Future<void> launchInstallerAndExit() async {
+    try {
+      await onBeforeInstall?.call();
+      assertInstallBarrierHeld?.call();
+      barrierVerified = true;
+    } catch (_) {
+      await onInstallFailed?.call();
+      rethrow;
+    }
+  }
+}
+
+class _GatedUpdateService extends LocalUpdateService {
+  _GatedUpdateService({
+    required super.lockRoot,
+    required this.onInstall,
+    required this.onReset,
+  }) : super(store: null, betaChannelEnabled: false);
+
+  final Future<void> Function() onInstall;
+  final Future<void> Function() onReset;
+
+  @override
+  Future<void> launchInstallerAndExit() async {
+    try {
+      await onInstall();
+    } catch (_) {
+      await onReset();
+      rethrow;
+    }
+  }
 }
 
 class _FailingChatClient implements ChatClient {

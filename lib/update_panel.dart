@@ -105,18 +105,22 @@ class _UpdateCenterPanelState extends State<UpdateCenterPanel> {
                           ? null
                           : () async {
                               setState(() => _busy = true);
-                              try {
-                                await widget.service
-                                    .restoreSnapshotPreservingNewCopy(conflict);
-                                if (mounted) {
-                                  setState(
-                                    () => _notice =
-                                        '已另存新库副本并恢复升级前快照，无任何新对话被静默丢弃。',
-                                  );
+                                try {
+                                  await widget.service
+                                      .restoreSnapshotPreservingNewCopy(conflict);
+                                  if (mounted) {
+                                    setState(
+                                      () => _notice =
+                                          '已另存新库副本并恢复升级前快照，无任何新对话被静默丢弃。',
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(() => _notice = '恢复失败：$e');
+                                  }
+                                } finally {
+                                  if (mounted) setState(() => _busy = false);
                                 }
-                              } finally {
-                                if (mounted) setState(() => _busy = false);
-                              }
                             },
                       child: const Text('另存新库副本并恢复快照'),
                     ),
@@ -178,13 +182,9 @@ class _UpdateCenterPanelState extends State<UpdateCenterPanel> {
                           ),
                   ),
                   ChoiceChip(
-                    label: const Text('测试版通道'),
+                    label: const Text('测试版通道（暂未开放）'),
                     selected: _state.channel == UpdateChannel.beta,
-                    onSelected: _busy
-                        ? null
-                        : (_) => _runState(
-                            () => widget.service.setChannel(UpdateChannel.beta),
-                          ),
+                    onSelected: null,
                   ),
                 ],
               ),
@@ -223,7 +223,7 @@ class _UpdateCenterPanelState extends State<UpdateCenterPanel> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '发现新版本 v${manifest.version}（Build ${manifest.buildNumber}）'
+                        '发现新版本 v${manifest.version}（Build ${manifest.buildNumber} · ${(manifest.sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB）'
                         '${manifest.signatureVerified ? " · Ed25519 验签通过" : " · 签名未通过（已阻止）"}',
                         style: const TextStyle(
                           color: ink,
@@ -259,7 +259,26 @@ class _UpdateCenterPanelState extends State<UpdateCenterPanel> {
                             FilledButton.icon(
                               style: primaryPill,
                               onPressed: !_busy && manifest.signatureVerified
-                                  ? () => widget.service.launchInstallerAndExit()
+                                  ? () async {
+                                      setState(() {
+                                        _busy = true;
+                                        _notice = null;
+                                      });
+                                      try {
+                                        await widget.service
+                                            .launchInstallerAndExit();
+                                      } catch (e) {
+                                        if (mounted) {
+                                          setState(
+                                            () => _notice = '启动更新安装器失败：$e',
+                                          );
+                                        }
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => _busy = false);
+                                        }
+                                      }
+                                    }
                                   : null,
                               icon: const Icon(LucideIcons.rocket, size: 14),
                               label: const Text('立即重启并安全安装'),

@@ -31,6 +31,7 @@ try {
         /reference:System.Drawing.dll `
         /reference:System.Windows.Forms.dll `
         /reference:System.Net.Http.dll `
+        /reference:System.Web.Extensions.dll `
         "/out:$out" $src $tmpInfo
     if ($LASTEXITCODE -ne 0) { throw "AstralisShell compilation failed ($LASTEXITCODE)" }
 } finally {

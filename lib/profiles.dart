@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -11,8 +12,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 
 import 'contracts/m2_accounts_contract.dart';
+import 'contracts/m4_updater_contract.dart';
 import 'data_root.dart';
 import 'store.dart' show Store;
+import 'updater.dart';
 
 List<int> randomBytes(int size) {
   final random = Random.secure();
@@ -36,11 +39,13 @@ class ProfileManager extends ChangeNotifier implements M2AccountsRepository {
     this.home, {
     this.legacy,
     this.credentials = const FlutterSecureStorage(),
+    this.ownsGlobalInstanceLock = false,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
   final DataRoot home;
   final DataRoot? legacy;
   final FlutterSecureStorage credentials;
+  final bool ownsGlobalInstanceLock;
   final DateTime Function() _clock;
   final _profiles = <String, Metadata>{};
   String? _active;
@@ -49,7 +54,75 @@ class ProfileManager extends ChangeNotifier implements M2AccountsRepository {
   int _sessionEpoch = 0;
   int get epoch => _sessionEpoch;
   bool _busy = false;
+  int _inFlightNativeWrites = 0;
+  bool _updateInstallLocked = false;
+  Completer<void>? _idleWaiter;
   bool transitioning = false;
+
+  /// When true, all mutating profile & native Store operations are rejected
+  /// until the update install barrier is released.
+  bool get updateInstallLocked => _updateInstallLocked;
+  set updateInstallLocked(bool value) {
+    if (_updateInstallLocked == value) return;
+    _updateInstallLocked = value;
+    notifyListeners();
+  }
+
+  /// True while an exclusive profile operation or tracked native write is active.
+  bool get hasInFlightOp => _busy || _inFlightNativeWrites > 0;
+
+  void _notifyIdleIfReady() {
+    if (_busy || _inFlightNativeWrites > 0) return;
+    final waiter = _idleWaiter;
+    _idleWaiter = null;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.complete();
+    }
+  }
+
+  /// Runs an async native Store/credential mutation under the global install barrier
+  /// so `waitForIdle` drains already-entered writes and rejects new ones during install.
+  Future<T> runNativeMutation<T>(Future<T> Function() work) async {
+    if (_updateInstallLocked) {
+      throw StateError('正在准备安装更新，请稍候…');
+    }
+    _inFlightNativeWrites++;
+    try {
+      return await work();
+    } finally {
+      _inFlightNativeWrites--;
+      if (_inFlightNativeWrites < 0) _inFlightNativeWrites = 0;
+      _notifyIdleIfReady();
+    }
+  }
+
+  /// Waits until any in-flight exclusive profile op or tracked native write
+  /// completes, or throws [TimeoutException] if it exceeds [timeout].
+  Future<void> waitForIdle(Duration timeout) async {
+    if (!hasInFlightOp) return;
+    final waiter = (_idleWaiter ??= Completer<void>()).future;
+    await waiter.timeout(timeout);
+  }
+
+  /// Safely restores an inactive conflicting profile's pre-update snapshot
+  /// while coordinating with this running instance's exclusive global lock
+  /// (never self-deadlocking on `home.instanceLockFile` and never bypassing
+  /// target profile locking).
+  Future<void> restoreInactiveProfileSnapshot(
+    String profileId,
+    RollbackDbConflict conflict,
+  ) => _exclusive(() async {
+    _row(profileId);
+    if (profileId == _active && _store != null) {
+      throw StateError('目标账户当前处于打开状态，请先切换到其他账户再执行恢复。');
+    }
+    final targetRoot = dataRootFor(profileId);
+    await restoreSnapshotPreservingNewCopyImpl(
+      targetRoot,
+      conflict,
+      lockRoot: ownsGlobalInstanceLock ? targetRoot : home,
+    );
+  });
   Future<void> Function()? detached;
   bool legacyImported = false;
   int get _now => _clock().millisecondsSinceEpoch;
@@ -145,12 +218,16 @@ class ProfileManager extends ChangeNotifier implements M2AccountsRepository {
   }
 
   Future<T> _exclusive<T>(Future<T> Function() work) async {
+    if (_updateInstallLocked) {
+      throw StateError('正在准备安装更新，请稍候…');
+    }
     if (_busy) throw StateError('请等当前账户操作完成。');
     _busy = true;
     try {
       return await work();
     } finally {
       _busy = false;
+      _notifyIdleIfReady();
     }
   }
 

@@ -20,4 +20,7 @@ instance.lock
 Plan/v2-media/
 web_ui/media/*.mp4
 promo/*.mp4
+promo/*.png
+__pycache__/
+*.pyc
 .vscode/

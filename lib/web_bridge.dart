@@ -41,6 +41,7 @@ class AstralisWebBridge {
     this.client = const OpenAiClient(),
     this.catalog = const OpenAiCatalog(),
     this.proactiveTickInterval = const Duration(seconds: 15),
+    this.installDrainTimeout = const Duration(seconds: 5),
     this.nowProvider = DateTime.now,
     this.onShutdown,
   }) : _fixedStore = store,
@@ -75,6 +76,7 @@ class AstralisWebBridge {
   final ChatClient client;
   final OpenAiCatalog catalog;
   final Duration proactiveTickInterval;
+  final Duration installDrainTimeout;
   final DateTime Function() nowProvider;
   final Future<void> Function()? onShutdown;
   late final ProactiveScheduler _proactiveScheduler;
@@ -130,22 +132,95 @@ class AstralisWebBridge {
     _ownedTheme = ThemeController(storageDirectory: s.directory);
     _themeController = _ownedTheme!;
     if (updateService != null && accounts != null) {
-      final prev = updateService!;
-      updateService = LocalUpdateService(
-        store: s,
-        dataRoot: s.dataRoot,
-        lockRoot: prev.lockRoot,
-        manifestUrl: prev.manifestUrl,
-        publicKeyBase64: prev.publicKeyBase64,
-        shellPid: prev.shellPid,
-        launchExe: prev.launchExe,
-        ownerId: accounts!.instanceId,
-        onExitRequested: prev.onExitRequested,
-      );
+      if (updateService is LocalUpdateService && _activeInstallToken == null) {
+        (updateService as LocalUpdateService).attachStoreProvider(
+          () => _maybeStore,
+        );
+      }
     }
     _proactiveScheduler.sync();
   }
 
+  int? _activeInstallToken;
+  int _installTokenSeq = 0;
+  int _inFlightMutations = 0;
+  Completer<void>? _mutationsDrained;
+  bool _preparedForInstall = false;
+
+  bool get isUpdateInstalling => _activeInstallToken != null;
+
+  /// Throws if the install barrier is not actively held with zero in-flight mutations.
+  void assertInstallBarrierHeld() {
+    if (_activeInstallToken == null) {
+      throw StateError('未持有更新安装锁，已中止备份与安装。');
+    }
+    if (_inFlightMutations > 0) {
+      throw StateError('检测到仍有 $_inFlightMutations 个在途写入，已中止备份与安装。');
+    }
+    if (accounts != null && accounts!.hasInFlightOp) {
+      throw StateError('检测到仍有在途账户操作，已中止备份与安装。');
+    }
+  }
+
+  /// Stops all active chats, pending tool approvals, and proactive scheduling,
+  /// locks out new mutations/account ops, and waits strictly for already-entered
+  /// DB mutations to drain (aborting on timeout — NEVER continuing unsafely).
+  Future<void> prepareForUpdateInstall() async {
+    accounts?.updateInstallLocked = true;
+    final sw = Stopwatch()..start();
+    if (_inFlightMutations > 0) {
+      final waiter = (_mutationsDrained ??= Completer<void>()).future;
+      try {
+        await waiter.timeout(installDrainTimeout);
+      } on TimeoutException {
+        throw StateError('仍有正在进行的数据写入未能在安全时间内完成，已中止更新安装，请稍后重试。');
+      }
+    }
+    if (accounts != null && accounts!.hasInFlightOp) {
+      final remain = installDrainTimeout - sw.elapsed;
+      if (remain <= Duration.zero) {
+        throw StateError('仍有正在进行的账户操作未完成，已中止更新安装，请稍后重试。');
+      }
+      try {
+        await accounts!.waitForIdle(remain);
+      } on TimeoutException {
+        throw StateError('仍有正在进行的账户操作未能在安全时间内完成，已中止更新安装，请稍后重试。');
+      }
+    }
+    if (_inFlightMutations > 0 || (accounts?.hasInFlightOp ?? false)) {
+      throw StateError('检测到仍有在途写入或账户操作，已中止更新安装。');
+    }
+    _preparedForInstall = true;
+    await _resetRuntimeForAccountChange(allowDetachingStoreCancel: true);
+  }
+
+  /// Restores account/mutation availability and proactive scheduling after an
+  /// aborted/failed update install so the app remains fully functional.
+  Future<void> recoverFromFailedUpdateInstall() async {
+    accounts?.updateInstallLocked = false;
+    if (!_preparedForInstall) return;
+    _preparedForInstall = false;
+    _proactiveScheduler.sync();
+  }
+
+  bool _allProfilesCompatibleWithCurrentSchema() {
+    final mgr = accounts;
+    if (mgr == null) return true;
+    for (final pr in mgr.listProfiles()) {
+      final root = mgr.dataRootFor(pr.id);
+      if (!root.dbFile.existsSync()) continue;
+      try {
+        // P1 #13: Pure read-only PRAGMA user_version check — zero backup side-effects!
+        final schemaVer = readDbSchemaVersionReadOnly(root);
+        if (schemaVer != null && schemaVer > Store.schemaVersion) return false;
+      } catch (_) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  final _pendingSchemaConflicts = <String, RollbackDbConflict>{};
   int _sessionEpoch = 0;
   HttpServer? _server;
   Timer? _cleanupTimer;
@@ -389,6 +464,7 @@ class AstralisWebBridge {
   }
 
   Future<void> _handle(HttpRequest req) async {
+    var trackedMutation = false;
     try {
       if (req.method == 'OPTIONS') {
         _cors(req, req.response);
@@ -399,7 +475,15 @@ class AstralisWebBridge {
 
       final path = req.uri.path;
       if (req.method == 'GET' && path == '/api/health') {
-        await _sendJson(req, {'ok': true, 'app': '星澜 · Astralis'});
+        final compat = _allProfilesCompatibleWithCurrentSchema();
+        await _sendJson(req, {
+          'ok': compat,
+          'app': '星澜 · Astralis',
+          'version': kCurrentAppVersion,
+          'build': kCurrentBuildNumber,
+          'schemaVersion': Store.schemaVersion,
+          'allProfilesCompatible': compat,
+        });
         return;
       }
 
@@ -411,6 +495,26 @@ class AstralisWebBridge {
       }
 
       final parts = path.split('/').where((s) => s.isNotEmpty).toList();
+
+      // P0 #4: When an install transaction holds the lock, reject ALL mutating requests
+      // (including duplicate /api/updater/install) with HTTP 409.
+      if (_activeInstallToken != null && req.method != 'GET') {
+        await _sendJson(
+          req,
+          {'error': 'update_installing', 'message': '正在准备安装更新，请稍候…'},
+          status: HttpStatus.conflict,
+        );
+        return;
+      }
+      // Exclude /api/updater/install (the lock acquirer) and long-lived SSE
+      // /api/chat/stream (already cancelled explicitly via _activeStreams) from
+      // _inFlightMutations so prepareForUpdateInstall() never waits on itself.
+      if (req.method != 'GET' &&
+          path != '/api/updater/install' &&
+          path != '/api/chat/stream') {
+        trackedMutation = true;
+        _inFlightMutations++;
+      }
 
       // ---------------- M2 Accounts, Legacy Migration & Backup ----------------
       if (req.method == 'GET' && path == '/api/accounts') {
@@ -453,7 +557,39 @@ class AstralisWebBridge {
         final profileId = (body['profileId'] as String? ?? '').trim();
         final pin = body['pin'] as String?;
         final hadStore = _maybeStore != null;
-        await mgr.switchProfile(profileId, pin: pin);
+        try {
+          await mgr.switchProfile(profileId, pin: pin);
+        } on NewerSchemaException catch (_) {
+          RollbackDbConflict? conflict;
+          try {
+            conflict = detectRollbackDbConflict(
+              mgr.dataRootFor(profileId),
+              currentAppMaxSchema: Store.schemaVersion,
+            );
+            if (conflict != null) {
+              _pendingSchemaConflicts[profileId] = conflict;
+            }
+          } catch (_) {}
+          await _sendJson(
+            req,
+            {
+              'error': 'newer_schema_conflict',
+              'profileId': profileId,
+              'message': '该账户数据库版本高于当前程序，请先恢复升级前快照或切换其他兼容账户。',
+              if (conflict != null)
+                'rollbackConflict': {
+                  'currentAppMaxSchema': conflict.currentAppMaxSchema,
+                  'detectedDbSchema': conflict.detectedDbSchema,
+                  'newerMessagesCount': conflict.newerMessagesCount,
+                  'newerMemoriesCount': conflict.newerMemoriesCount,
+                  'preservedNewDbCopyPath': conflict.preservedNewDbCopyPath,
+                  'preUpdateSnapshotPath': conflict.preUpdateSnapshotPath,
+                },
+            },
+            status: HttpStatus.conflict,
+          );
+          return;
+        }
         if (!hadStore) {
           await _resetRuntimeForAccountChange();
         }
@@ -820,10 +956,16 @@ class AstralisWebBridge {
             'manifest': null,
             'errorMessage': null,
             'rollbackConflict': null,
+            'configured': false,
+            'manifestSource': null,
+            'betaChannelEnabled': false,
+            'lastCheckedAt': null,
+            'manualReleasesUrl':
+                accounts?.manualReleasesUrl ?? kDefaultManualReleasesUrl,
           });
           return;
         }
-        await _sendJson(req, _updateStateToJson(svc.currentState()));
+        await _sendJson(req, _updateStateJsonWithMeta(svc));
         return;
       }
 
@@ -837,7 +979,8 @@ class AstralisWebBridge {
         final ch = body['channel'] == 'beta'
             ? UpdateChannel.beta
             : UpdateChannel.stable;
-        await _sendJson(req, _updateStateToJson(await svc.setChannel(ch)));
+        await svc.setChannel(ch);
+        await _sendJson(req, _updateStateJsonWithMeta(svc));
         return;
       }
 
@@ -847,7 +990,10 @@ class AstralisWebBridge {
           await _sendJson(req, {'error': 'updater_unavailable'}, status: 400);
           return;
         }
-        await _sendJson(req, _updateStateToJson(await svc.checkForUpdates()));
+        final body = await _readJson(req);
+        final background = body['background'] == true;
+        await svc.checkForUpdates(background: background);
+        await _sendJson(req, _updateStateJsonWithMeta(svc));
         return;
       }
 
@@ -857,7 +1003,8 @@ class AstralisWebBridge {
           await _sendJson(req, {'error': 'updater_unavailable'}, status: 400);
           return;
         }
-        await _sendJson(req, _updateStateToJson(await svc.downloadAndVerify()));
+        await svc.downloadAndVerify();
+        await _sendJson(req, _updateStateJsonWithMeta(svc));
         return;
       }
 
@@ -866,7 +1013,7 @@ class AstralisWebBridge {
         if (svc != null) await svc.remindLater();
         await _sendJson(req, {
           'ok': true,
-          if (svc != null) 'state': _updateStateToJson(svc.currentState()),
+          if (svc != null) 'state': _updateStateJsonWithMeta(svc),
         });
         return;
       }
@@ -877,15 +1024,69 @@ class AstralisWebBridge {
           await _sendJson(req, {'error': 'updater_unavailable'}, status: 400);
           return;
         }
-        await svc.launchInstallerAndExit();
+        if (_activeInstallToken != null) {
+          await _sendJson(
+            req,
+            {'error': 'update_installing', 'message': '更新安装器已在启动中，请勿重复操作。'},
+            status: HttpStatus.conflict,
+          );
+          return;
+        }
+        final myToken = ++_installTokenSeq;
+        _activeInstallToken = myToken;
+        try {
+          await svc.launchInstallerAndExit();
+        } on UpdateInstallBusyException catch (e) {
+          await _sendJson(
+            req,
+            {'error': 'update_installing', 'message': e.message},
+            status: HttpStatus.conflict,
+          );
+          return;
+        } catch (_) {
+          if (_activeInstallToken == myToken) {
+            _activeInstallToken = null;
+            await recoverFromFailedUpdateInstall();
+          }
+          rethrow;
+        }
         await _sendJson(req, {'ok': true, 'exiting': true});
         return;
       }
 
       if (req.method == 'POST' && path == '/api/updater/restore-snapshot') {
         final svc = updateService;
-        final conflict = svc?.currentState().rollbackConflict;
-        if (svc == null || conflict == null) {
+        if (svc == null) {
+          await _sendJson(req, {'error': 'updater_unavailable'}, status: 400);
+          return;
+        }
+        final body = await _readJson(req);
+        final targetProfileId = (body['profileId'] as String?)?.trim();
+        if (targetProfileId != null &&
+            targetProfileId.isNotEmpty &&
+            accounts != null) {
+          final targetRoot = accounts!.dataRootFor(targetProfileId);
+          final cached = _pendingSchemaConflicts[targetProfileId];
+          final conflict =
+              cached ??
+              detectRollbackDbConflict(
+                targetRoot,
+                currentAppMaxSchema: Store.schemaVersion,
+              );
+          if (conflict == null) {
+            await _sendJson(req, {'error': 'no_conflict'}, status: 400);
+            return;
+          }
+          await accounts!.restoreInactiveProfileSnapshot(
+            targetProfileId,
+            conflict,
+          );
+          _pendingSchemaConflicts.remove(targetProfileId);
+          await _sendJson(req, {'ok': true, 'profileId': targetProfileId});
+          return;
+        }
+        final conflict = svc.currentState().rollbackConflict;
+        if (conflict == null) {
           await _sendJson(req, {'error': 'no_conflict'}, status: 400);
           return;
         }
@@ -1069,7 +1270,7 @@ class AstralisWebBridge {
         final body = bound.body;
         final sid = (body['sessionId'] as num?)?.toInt();
         if (sid != null) {
-          final h = _activeStreams.remove(sid);
+          final h = _activeStreams[sid];
           if (h != null) await h.finalize('cancelled');
         }
         await _sendJson(req, {'ok': true});
@@ -1141,14 +1342,62 @@ class AstralisWebBridge {
         return;
       }
 
+      // GET /api/partners/:id/deletion-preview
+      if (req.method == 'GET' &&
+          parts.length == 4 &&
+          parts[0] == 'api' &&
+          parts[1] == 'partners' &&
+          parts[3] == 'deletion-preview') {
+        final s = _captureBinding().store;
+        final pid = int.parse(parts[2]);
+        final partner = s.partner(pid);
+        if (partner == null) {
+          await _sendJson(req, {'error': '伙伴不存在。'}, status: 404);
+          return;
+        }
+        final counts = s.deletionCounts(pid);
+        await _sendJson(req, {
+          'name': partner['name'],
+          'sessions': counts.sessions,
+          'memories': counts.memories,
+        });
+        return;
+      }
+
       // DELETE /api/partners/:id
       if (req.method == 'DELETE' &&
           parts.length == 3 &&
           parts[0] == 'api' &&
           parts[1] == 'partners') {
-        final binding = _captureBinding();
+        final bound = await _readBoundJson(req);
+        if (bound == null) return;
+        final s = bound.binding.store;
         final pid = int.parse(parts[2]);
-        binding.store.deletePartner(pid);
+        final partner = s.partner(pid);
+        if (partner == null) {
+          await _sendJson(req, {'error': '伙伴不存在。'}, status: 404);
+          return;
+        }
+        final sessions = s.sessions(pid).map((r) => r['id'] as int).toList();
+        if (sessions.any(_activeStreams.containsKey)) {
+          await _sendJson(req, {'error': '伙伴仍在回复或执行任务，请先停止。'}, status: 409);
+          return;
+        }
+        final counts = s.deletionCounts(pid);
+        final expected = bound.body;
+        if (expected.isNotEmpty &&
+            (expected['name'] != partner['name'] ||
+                expected['sessions'] != counts.sessions ||
+                expected['memories'] != counts.memories)) {
+          await _sendJson(req, {'error': '伙伴资料已变化，请重新确认删除。'}, status: 409);
+          return;
+        }
+        _cancelPendingApprovals(partnerId: pid);
+        s.deletePartner(pid, cancelTools: false);
+        for (final sid in sessions) {
+          _rpInspectCache.remove(sid);
+        }
+        _proactiveScheduler.sync();
         await _sendJson(req, {'ok': true, 'state': _buildState()});
         return;
       }
@@ -1185,6 +1434,30 @@ class AstralisWebBridge {
         return;
       }
 
+      // PUT /api/sessions/:partnerId/:sessionId
+      if (req.method == 'PUT' &&
+          parts.length == 4 &&
+          parts[0] == 'api' &&
+          parts[1] == 'sessions') {
+        final bound = await _readBoundJson(req);
+        if (bound == null) return;
+        final pid = int.parse(parts[2]);
+        final sid = int.parse(parts[3]);
+        final s = bound.binding.store;
+        if (!s.ownsSession(pid, sid)) {
+          await _sendJson(req, {'error': '会话不存在。'}, status: 404);
+          return;
+        }
+        final title = bound.body['title'];
+        if (title is! String) {
+          await _sendJson(req, {'error': '请提供会话名称。'}, status: 400);
+          return;
+        }
+        s.renameSession(pid, sid, title);
+        await _sendJson(req, {'ok': true, 'state': _buildState()});
+        return;
+      }
+
       // DELETE /api/sessions/:partnerId/:sessionId
       if (req.method == 'DELETE' &&
           parts.length == 4 &&
@@ -1193,7 +1466,18 @@ class AstralisWebBridge {
         final binding = _captureBinding();
         final pid = int.parse(parts[2]);
         final sid = int.parse(parts[3]);
+        if (!binding.store.ownsSession(pid, sid)) {
+          await _sendJson(req, {'error': '会话不存在。'}, status: 404);
+          return;
+        }
+        if (_activeStreams.containsKey(sid)) {
+          await _sendJson(req, {'error': '会话仍在回复或执行任务，请先停止。'}, status: 409);
+          return;
+        }
+        _cancelPendingApprovals(sessionId: sid);
         binding.store.deleteSession(pid, sid);
+        _rpInspectCache.remove(sid);
+        _proactiveScheduler.sync();
         await _sendJson(req, {'ok': true, 'state': _buildState()});
         return;
       }
@@ -2306,6 +2590,16 @@ class AstralisWebBridge {
       await _sendJson(req, {
         'error': e.toString(),
       }, status: HttpStatus.internalServerError);
+    } finally {
+      if (trackedMutation) {
+        _inFlightMutations--;
+        if (_inFlightMutations <= 0) {
+          _inFlightMutations = 0;
+          final c = _mutationsDrained;
+          _mutationsDrained = null;
+          if (c != null && !c.isCompleted) c.complete();
+        }
+      }
     }
   }
 
@@ -2338,6 +2632,10 @@ class AstralisWebBridge {
     final binding = _captureBinding();
     final activeStore = binding.store;
     final body = await _readJson(req);
+    if (!_isBindingValid(binding)) {
+      await _sendJson(req, {'error': 'account_changed'}, status: 409);
+      return;
+    }
     final pid = (body['partnerId'] as num?)?.toInt();
     final sid = (body['sessionId'] as num?)?.toInt();
     final assistantMsgId = (body['messageId'] as num?)?.toInt();
@@ -2371,6 +2669,14 @@ class AstralisWebBridge {
         await vault.read(key: activeStore.dataRoot.secretKey(secretRef)) ?? '';
     if (!_isBindingValid(binding)) {
       await _sendJson(req, {'error': 'account_changed'}, status: 409);
+      return;
+    }
+    if (!activeStore.ownsSession(pid, sid)) {
+      await _sendJson(req, {'error': '会话不存在。'}, status: 404);
+      return;
+    }
+    if (_activeStreams.containsKey(sid)) {
+      await _sendJson(req, {'error': '会话正在回复，请先停止。'}, status: 409);
       return;
     }
     final target = Uri.parse(model['base'] as String);
@@ -2482,11 +2788,6 @@ class AstralisWebBridge {
       return emitChain;
     }
 
-    await emit('turn', {
-      'userId': turn.userId,
-      'assistantId': turn.assistantId,
-    });
-
     final rawBuf = StringBuffer();
     final visibleBuf = StringBuffer();
     final replyFilter = ReplyText();
@@ -2496,6 +2797,7 @@ class AstralisWebBridge {
     var finalized = false;
     var usedAgentTools = false;
     StreamSubscription<String>? sub;
+    late final _ActiveStreamHandle handle;
 
     Future<void> finalizeStream(
       String finalState, {
@@ -2505,7 +2807,6 @@ class AstralisWebBridge {
     }) async {
       if (finalized) return;
       finalized = true;
-      _activeStreams.remove(sid);
       if (!streamCancel.isCompleted) streamCancel.complete();
       _cancelPendingApprovals(sessionId: sid);
       if (!fromDone) {
@@ -2603,10 +2904,13 @@ class AstralisWebBridge {
         'error': ?effectiveError,
         'notice': ?contactNotice,
       });
+      if (identical(_activeStreams[sid], handle)) {
+        _activeStreams.remove(sid);
+      }
       if (!completer.isCompleted) completer.complete();
     }
 
-    final handle = _ActiveStreamHandle(
+    handle = _ActiveStreamHandle(
       (String state, {bool allowDetachingStoreCancel = false}) =>
           finalizeStream(
             state,
@@ -2614,6 +2918,9 @@ class AstralisWebBridge {
           ),
     );
     _activeStreams[sid] = handle;
+    unawaited(
+      emit('turn', {'userId': turn.userId, 'assistantId': turn.assistantId}),
+    );
 
     // If client disconnects mid-stream, finalize idempotently as cancelled.
     unawaited(
@@ -2933,7 +3240,7 @@ class AstralisWebBridge {
         'locked': false,
         'isPortableMode': store.dataRoot.isPortable,
         'dataRootPath': store.dataRoot.rootDir.path,
-        'manualReleasesUrl': 'https://github.com/OWNER/REPO/releases',
+        'manualReleasesUrl': kDefaultManualReleasesUrl,
         'profiles': const [],
         'activeId': null,
         'legacyPending': false,
@@ -2977,6 +3284,19 @@ class AstralisWebBridge {
             },
     };
   }
+
+  Map<String, dynamic> _updateStateJsonWithMeta(LocalUpdateService svc) => {
+    ..._updateStateToJson(svc.currentState()),
+    'configured': svc.isConfigured,
+    'manifestSource': svc.manifestSource,
+    'betaChannelEnabled': svc.betaChannelEnabled,
+    'lastCheckedAt': svc.lastCheckedAt?.toUtc().toIso8601String(),
+    'remindedVersion': svc.remindedVersion,
+    'remindedUntilUtc': svc.remindedUntilUtc?.toUtc().toIso8601String(),
+    'reminderActive': svc.reminderActive,
+    'manualReleasesUrl':
+        accounts?.manualReleasesUrl ?? kDefaultManualReleasesUrl,
+  };
 
   Map<String, dynamic> _updateStateToJson(UpdateUiState u) => {
     'currentVersion': u.currentVersion,

@@ -19,15 +19,33 @@ internal static class AstralisShell {
     static void Main(string[] args) {
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
         string healthCheckPath = null;
+        string updateFailedPath = null;
         if (args != null) {
             foreach (string a in args) {
                 if (a != null && a.StartsWith("--post-update-check=")) {
                     healthCheckPath = a.Substring("--post-update-check=".Length).Trim().Trim('"');
+                } else if (a != null && a.StartsWith("--update-failed=")) {
+                    updateFailedPath = a.Substring("--update-failed=".Length).Trim().Trim('"');
                 }
             }
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (!string.IsNullOrEmpty(updateFailedPath) && string.IsNullOrEmpty(healthCheckPath)) {
+            try {
+                string msg = "上一次自动更新未完成，已恢复原版本。";
+                if (File.Exists(updateFailedPath)) {
+                    string raw = File.ReadAllText(updateFailedPath, System.Text.Encoding.UTF8);
+                    var serializer = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 65536 };
+                    var dict = serializer.DeserializeObject(raw) as System.Collections.Generic.Dictionary<string, object>;
+                    object mVal;
+                    if (dict != null && dict.TryGetValue("message", out mVal) && mVal is string && !string.IsNullOrEmpty((string)mVal)) {
+                        msg = (string)mVal;
+                    }
+                }
+                MessageBox.Show(msg, "星澜 · Astralis 更新提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            } catch { }
+        }
         Application.Run(new ShellForm(healthCheckPath));
     }
 
@@ -188,15 +206,22 @@ internal static class AstralisShell {
                 };
                 _job.Assign(_engine);
 
-                // Poll engine health
+                // Poll engine health and capture version/build/schema metadata
                 bool ready = false;
+                string healthBody = "";
                 for (int i = 0; i < 60 && !_closing; i++) {
                     if (_engine.HasExited) break;
                     try {
                         var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + _port + "/api/health");
                         req.Timeout = 400;
                         using (var res = (HttpWebResponse)await req.GetResponseAsync()) {
-                            if (res.StatusCode == HttpStatusCode.OK) { ready = true; break; }
+                            if (res.StatusCode == HttpStatusCode.OK) {
+                                using (var sr = new StreamReader(res.GetResponseStream(), System.Text.Encoding.UTF8)) {
+                                    healthBody = await sr.ReadToEndAsync();
+                                }
+                                ready = true;
+                                break;
+                            }
                         }
                     } catch { }
                     if (!ready) await Task.Delay(250);
@@ -227,7 +252,10 @@ internal static class AstralisShell {
                 await _view.EnsureCoreWebView2Async(env);
                 var core = _view.CoreWebView2;
                 core.Settings.AreDevToolsEnabled = false;
-                core.Settings.AreDefaultContextMenusEnabled = false;
+                // The page handles application menus. Suppress only the WebView's
+                // own browser menu so right-click events remain available.
+                core.Settings.AreDefaultContextMenusEnabled = true;
+                core.ContextMenuRequested += (s, e) => { e.Handled = true; };
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = false;
                 core.SetVirtualHostNameToFolderMapping("astralis.app", webDir, CoreWebView2HostResourceAccessKind.Allow);
@@ -268,10 +296,26 @@ internal static class AstralisShell {
                     }
                     string tmp = _healthCheckPath + ".tmp";
                     Directory.CreateDirectory(Path.GetDirectoryName(_healthCheckPath));
-                    File.WriteAllText(tmp, "{\"ok\":true,\"shell\":\"Astralis.exe\",\"pid\":" + shellPid + ",\"pageReady\":true}");
+                    var vm = System.Text.RegularExpressions.Regex.Match(healthBody, "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                    var bm = System.Text.RegularExpressions.Regex.Match(healthBody, "\"build\"\\s*:\\s*(\\d+)");
+                    var sm = System.Text.RegularExpressions.Regex.Match(healthBody, "\"schemaVersion\"\\s*:\\s*(\\d+)");
+                    bool allCompat = System.Text.RegularExpressions.Regex.IsMatch(healthBody, "\"allProfilesCompatible\"\\s*:\\s*true\\b");
+                    string hVer = vm.Success ? vm.Groups[1].Value : "";
+                    string hBuild = bm.Success ? bm.Groups[1].Value : "0";
+                    string hSchema = sm.Success ? sm.Groups[1].Value : "0";
+                    File.WriteAllText(
+                        tmp,
+                        "{\"ok\":true,\"shell\":\"Astralis.exe\",\"pid\":" + shellPid
+                            + ",\"version\":\"" + hVer + "\""
+                            + ",\"build\":" + hBuild
+                            + ",\"schemaVersion\":" + hSchema
+                            + ",\"allProfilesCompatible\":" + (allCompat ? "true" : "false")
+                            + ",\"pageReady\":true}",
+                        new System.Text.UTF8Encoding(false)
+                    );
                     if (File.Exists(_healthCheckPath)) File.Delete(_healthCheckPath);
                     File.Move(tmp, _healthCheckPath);
-                    Environment.ExitCode = 0;
+                    Environment.ExitCode = allCompat ? 0 : 21;
                     Close();
                     return;
                 }

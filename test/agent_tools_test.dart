@@ -65,6 +65,11 @@ void main() {
         'find_files',
         'search_text',
         'write_text',
+        'patch_text',
+        'document_inspect',
+        'document_edit',
+        'archive_list',
+        'archive_read',
         'git_status',
         'git_diff',
         'run_powershell',
@@ -114,6 +119,8 @@ void main() {
     expect(noFilesNames, contains('get_system_time'));
     expect(noFilesNames, isNot(contains('get_system_info')));
     expect(noFilesNames, isNot(contains('read_text')));
+    expect(noFilesNames, isNot(contains('document_edit')));
+    expect(noFilesNames, isNot(contains('archive_read')));
     await expectLater(
       () => noFilesTask.run('get_system_info', const {}),
       throwsA(isA<LocalFailure>()),
@@ -182,6 +189,22 @@ void main() {
     });
     expect(searchOut, contains('notes.md:1'));
 
+    await task.run('patch_text', {
+      'path': notePath,
+      'old_text': '第一行星澜测试',
+      'new_text': '第一行已修正',
+    });
+    expect(File(notePath).readAsStringSync(), '第一行已修正\n第二行追加内容');
+    await expectLater(
+      () => task.run('patch_text', {
+        'path': notePath,
+        'old_text': '不存在的内容',
+        'new_text': '不能改变',
+      }),
+      throwsA(isA<LocalFailure>()),
+    );
+    expect(File(notePath).readAsStringSync(), '第一行已修正\n第二行追加内容');
+
     // 3. run_powershell executes WITHOUT confirmation in full mode and redacts credentials!
     final psOut = await task.run('run_powershell', {
       'workingDirectory': workDir.path,
@@ -191,6 +214,19 @@ void main() {
     expect(psOut, contains('HELLO_AGENT_PS'));
     expect(psOut, contains('[已隐去疑似凭据]'));
     expect(psOut, isNot(contains('sk-1234567890abcdef')));
+    await expectLater(
+      () => task.run('run_powershell', {
+        'workingDirectory': workDir.path,
+        'command': 'exit 7',
+      }),
+      throwsA(
+        isA<LocalFailure>().having(
+          (e) => e.message,
+          'message',
+          contains('退出码：7'),
+        ),
+      ),
+    );
 
     // ZERO approval prompts occurred in full mode!
     expect(approvalCalls, 0);
@@ -224,6 +260,15 @@ void main() {
     expect(
       runs.any(
         (r) => r['action'] == '执行 PowerShell 命令' && r['decision'] == '已完成',
+      ),
+      isTrue,
+    );
+    expect(
+      runs.any(
+        (r) =>
+            r['action'] == '执行 PowerShell 命令' &&
+            r['decision'] == '失败' &&
+            r['reason'] == 'PowerShell 退出码：7',
       ),
       isTrue,
     );

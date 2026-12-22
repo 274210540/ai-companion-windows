@@ -21,23 +21,31 @@ void main() {
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
-  test('All 6 whitelisted ops work, strip tags, clamp bounds, and reject attacks', () {
-    const schema = [
-      RpVarDef(
-        name: 'hp',
-        type: 'int',
-        defaultValue: 80,
-        label: '生命值',
-        min: 0,
-        max: 100,
-        hudKind: RpHudMetricKind.bar,
-      ),
-      RpVarDef(name: 'gold', type: 'double', defaultValue: 10.5, min: 0, max: 999),
-      RpVarDef(name: 'torch', type: 'bool', defaultValue: false),
-      RpVarDef(name: 'mood', type: 'string', defaultValue: '平静'),
-      RpVarDef(name: 'bag', type: 'list', defaultValue: ['地图']),
-    ];
-    final reply = '''
+  test(
+    'All 6 whitelisted ops work, strip tags, clamp bounds, and reject attacks',
+    () {
+      const schema = [
+        RpVarDef(
+          name: 'hp',
+          type: 'int',
+          defaultValue: 80,
+          label: '生命值',
+          min: 0,
+          max: 100,
+          hudKind: RpHudMetricKind.bar,
+        ),
+        RpVarDef(
+          name: 'gold',
+          type: 'double',
+          defaultValue: 10.5,
+          min: 0,
+          max: 999,
+        ),
+        RpVarDef(name: 'torch', type: 'bool', defaultValue: false),
+        RpVarDef(name: 'mood', type: 'string', defaultValue: '平静'),
+        RpVarDef(name: 'bag', type: 'list', defaultValue: ['地图']),
+      ];
+      final reply = '''
 你点燃了火把，发现了金币与钥匙！
 <state_patch>
 [
@@ -54,38 +62,42 @@ void main() {
 </state_patch>
 <state_patch><script>alert(1)</script></state_patch>''';
 
-    expect(stripStatePatch(reply), '你点燃了火把，发现了金币与钥匙！');
-    expect(ReplyText.history(reply), '你点燃了火把，发现了金币与钥匙！');
+      expect(stripStatePatch(reply), '你点燃了火把，发现了金币与钥匙！');
+      expect(ReplyText.history(reply), '你点燃了火把，发现了金币与钥匙！');
 
-    final res = applyStatePatch(
-      schema: schema,
-      currentState: const {},
-      rawReply: reply,
-    );
-    expect(res.nextState['hp'], 100); // clamped to max
-    expect(res.nextState['gold'], 8.0);
-    expect(res.nextState['torch'], true);
-    expect(res.nextState['mood'], '警觉');
-    expect(res.nextState['bag'], ['银钥匙']);
-    expect(
-      res.rejected,
-      containsAll([
-        'disallowed_op:exec',
-        'unknown_key:unknown_var',
-        'type_mismatch:hp',
-        'blocked_script_payload',
-      ]),
-    );
+      final res = applyStatePatch(
+        schema: schema,
+        currentState: const {},
+        rawReply: reply,
+      );
+      expect(res.nextState['hp'], 100); // clamped to max
+      expect(res.nextState['gold'], 8.0);
+      expect(res.nextState['torch'], true);
+      expect(res.nextState['mood'], '警觉');
+      expect(res.nextState['bag'], ['银钥匙']);
+      expect(
+        res.rejected,
+        containsAll([
+          'disallowed_op:exec',
+          'unknown_key:unknown_var',
+          'type_mismatch:hp',
+          'blocked_script_payload',
+        ]),
+      );
 
-    final metrics = buildHudMetrics(schema, res.nextState);
-    expect(metrics.first.kind, RpHudMetricKind.bar);
-    expect(metrics.first.ratio, 1.0);
-  });
+      final metrics = buildHudMetrics(schema, res.nextState);
+      expect(metrics.first.kind, RpHudMetricKind.bar);
+      expect(metrics.first.ratio, 1.0);
+    },
+  );
 
   test('Checkpoint rollback preserves messages & memories; branch forks independently', () {
     final store = Store.open(tempDir);
     try {
-      final pid = store.savePartner(null, {'name': '主线伙伴', 'description': '测试'});
+      final pid = store.savePartner(null, {
+        'name': '主线伙伴',
+        'description': '测试',
+      });
       store.saveMemory(pid, null, '基本信息', '名字', '阿星', confirmed: true);
       final charId = store.saveRpCharacter(
         const ImportedRpCard(name: '勇者', specVersion: 'v2'),
@@ -151,7 +163,7 @@ void main() {
     }
   });
 
-  test('Schema upgrades v12 -> v14 with pre-backup and passes integrity checks', () {
+  test('Schema upgrades v12 to current with pre-backup and passes integrity checks', () {
     final s1 = Store.open(tempDir);
     s1.savePartner(null, {'name': '老伙伴', 'description': '测试升级'});
     s1.close();
@@ -192,7 +204,10 @@ void main() {
 
     final check = sqlite3.open(p.join(tempDir.path, 'companion.sqlite3'));
     try {
-      expect(check.select('PRAGMA user_version').single.values.single, 14);
+      expect(
+        check.select('PRAGMA user_version').single.values.single,
+        Store.schemaVersion,
+      );
       expect(check.select('PRAGMA integrity_check').single.values.single, 'ok');
       expect(check.select('PRAGMA foreign_key_check'), isEmpty);
     } finally {
@@ -215,7 +230,10 @@ void main() {
 
     final store = Store.open(tempDir);
     try {
-      final pid = store.savePartner(null, {'name': '剧场伙伴', 'description': '测试'});
+      final pid = store.savePartner(null, {
+        'name': '剧场伙伴',
+        'description': '测试',
+      });
       final charId = store.saveRpCharacter(
         const ImportedRpCard(name: '旅行诗人', specVersion: 'v2'),
       );

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -53,6 +54,23 @@ RandomAccessFile? _instanceLock;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // P0 #2: Emit compiled build metadata before acquiring instance lock or opening UI.
+  for (final a in args) {
+    if (a.startsWith('--print-build-info=')) {
+      final outPath = a.substring('--print-build-info='.length).trim();
+      if (outPath.isEmpty) exit(2);
+      try {
+        final target = File(outPath);
+        target.parent.createSync(recursive: true);
+        final tmp = File('$outPath.tmp');
+        tmp.writeAsStringSync(jsonEncode(currentBuildMetadata()), encoding: utf8);
+        tmp.renameSync(target.path);
+        exit(0);
+      } catch (_) {
+        exit(2);
+      }
+    }
+  }
   try {
     final isWebEngine = args.contains('--web-engine');
     final portable = DataRoot.portableDirectory(
@@ -78,65 +96,117 @@ Future<void> main(List<String> args) async {
       runApp(const CompanionApp(startupError: '已有一个 星澜 · Astralis 窗口在运行。'));
       return;
     }
-    final accounts = ProfileManager(root, legacy: legacyRoot);
+    final accounts = ProfileManager(
+      root,
+      legacy: legacyRoot,
+      ownsGlobalInstanceLock: true,
+    );
     String? healthCheckPath;
+    String? updateFailedPath;
     int? shellPid;
     for (final a in args) {
       if (a.startsWith('--post-update-check=')) {
-        healthCheckPath = a.substring('--post-update-check='.length).trim();
+        healthCheckPath = a
+            .substring('--post-update-check='.length)
+            .trim()
+            .replaceAll(RegExp(r'^"|"$'), '');
+      } else if (a.startsWith('--update-failed=')) {
+        updateFailedPath = a
+            .substring('--update-failed='.length)
+            .trim()
+            .replaceAll(RegExp(r'^"|"$'), '');
       } else if (a.startsWith('--shell-pid=')) {
         shellPid = int.tryParse(a.substring('--shell-pid='.length).trim());
       }
     }
+    String? initialUpdateFailedMessage;
+    if (updateFailedPath != null &&
+        updateFailedPath.isNotEmpty &&
+        (healthCheckPath == null || healthCheckPath.isEmpty) &&
+        !isWebEngine) {
+      initialUpdateFailedMessage = '上一次自动更新未完成，已恢复原版本。';
+      try {
+        final rf = File(updateFailedPath);
+        if (rf.existsSync()) {
+          final parsed = jsonDecode(rf.readAsStringSync(encoding: utf8));
+          if (parsed is Map &&
+              parsed['message'] is String &&
+              (parsed['message'] as String).trim().isNotEmpty) {
+            initialUpdateFailedMessage = (parsed['message'] as String).trim();
+          }
+        }
+      } catch (_) {}
+    }
+    final isPostUpdateCheck =
+        healthCheckPath != null && healthCheckPath.isNotEmpty;
+    RollbackDbConflict? startupConflict;
+    DataRoot? startupConflictRoot;
+    String? startupConflictProfileId;
+    String? startupConflictProfileName;
     try {
       await accounts.initialize();
-      // Even when the active profile is PIN-locked (store not opened yet),
-      // probe its database schema read-only so rollbacks never pass health checks.
-      if (accounts.store == null) {
-        final activeProf = accounts
-            .listProfiles()
-            .where((prof) => prof.isActive)
-            .firstOrNull;
-        if (activeProf != null) {
-          final conflict = detectRollbackDbConflict(
-            accounts.dataRootFor(activeProf.id),
-            currentAppMaxSchema: Store.schemaVersion,
-          );
-          if (conflict != null) {
-            throw NewerSchemaException(
-              conflict.detectedDbSchema,
-              Store.schemaVersion,
-            );
+      // P1 #13: On --post-update-check, probe ALL local profiles via pure read-only
+      // PRAGMA user_version (ZERO backup side-effects!) and fail with exit 21 if
+      // any profile has a newer schema than this binary supports.
+      if (isPostUpdateCheck) {
+        for (final prof in accounts.listProfiles()) {
+          final prRoot = accounts.dataRootFor(prof.id);
+          final ver = readDbSchemaVersionReadOnly(prRoot);
+          if (ver != null && ver > Store.schemaVersion) {
+            throw NewerSchemaException(ver, Store.schemaVersion);
           }
         }
       }
     } on NewerSchemaException {
+      if (isPostUpdateCheck) {
+        accounts.dispose();
+        _instanceLock?.closeSync();
+        _instanceLock = null;
+        exit(21);
+      }
+      // P1 #13: On normal interactive startup, pinpoint the EXACT conflicting
+      // profile/root and let ProfileHost offer restore OR switching to another
+      // compatible profile instead of bricking all accounts.
       final activeProf = accounts
           .listProfiles()
           .where((prof) => prof.isActive)
           .firstOrNull;
-      final activeRoot = activeProf != null
+      startupConflictRoot = activeProf != null
           ? accounts.dataRootFor(activeProf.id)
           : root;
-      final conflict = detectRollbackDbConflict(
-        activeRoot,
-        currentAppMaxSchema: Store.schemaVersion,
-      );
-      accounts.dispose();
-      _instanceLock?.closeSync();
-      _instanceLock = null;
-      if (healthCheckPath != null && healthCheckPath.isNotEmpty) {
-        exit(21);
+      startupConflictProfileId = activeProf?.id;
+      startupConflictProfileName = activeProf?.displayName;
+      try {
+        startupConflict = detectRollbackDbConflict(
+          startupConflictRoot,
+          currentAppMaxSchema: Store.schemaVersion,
+        );
+      } catch (_) {}
+      final hasOtherCompatible = accounts.listProfiles().any((prof) {
+        if (activeProf != null && prof.id == activeProf.id) return false;
+        try {
+          final v = readDbSchemaVersionReadOnly(accounts.dataRootFor(prof.id));
+          return v == null || v <= Store.schemaVersion;
+        } catch (_) {
+          return false;
+        }
+      });
+      if (!hasOtherCompatible && startupConflict != null) {
+        accounts.dispose();
+        _instanceLock?.closeSync();
+        _instanceLock = null;
+        runApp(
+          CompanionApp(
+            startupError:
+                '账户「${startupConflictProfileName ?? '当前账户'}」数据库版本高于当前程序，已阻止旧程序直接打开。',
+            rollbackConflict: startupConflict,
+            conflictRoot: startupConflictRoot,
+            lockRoot: root,
+            initialUpdateFailedMessage: initialUpdateFailedMessage,
+          ),
+        );
+        return;
       }
-      runApp(
-        CompanionApp(
-          startupError: '检测到更高版本数据库，已阻止旧程序直接打开。',
-          rollbackConflict: conflict,
-          conflictRoot: activeRoot,
-          lockRoot: root,
-        ),
-      );
-      return;
     }
     final configuredManifestUrl = kDefaultUpdateManifestUrl.isEmpty
         ? null
@@ -162,10 +232,17 @@ Future<void> main(List<String> args) async {
         legacyImporter: LegacyImporter(accounts),
         backupArchive: BackupArchive(accounts),
         updateService: LocalUpdateService(
-          store: activeStore,
-          dataRoot: activeStore?.dataRoot ?? root,
+          storeProvider: () => accounts.store,
           lockRoot: root,
           manifestUrl: configuredManifestUrl,
+          betaChannelEnabled: false,
+          allProfileRootsProvider: () => [
+            for (final pr in accounts.listProfiles())
+              accounts.dataRootFor(pr.id),
+          ],
+          onBeforeInstall: () => bridge.prepareForUpdateInstall(),
+          onInstallFailed: () => bridge.recoverFromFailedUpdateInstall(),
+          assertInstallBarrierHeld: () => bridge.assertInstallBarrierHeld(),
           shellPid: shellPid,
           launchExe: 'Astralis.exe',
           ownerId: accounts.instanceId,
@@ -200,7 +277,11 @@ Future<void> main(List<String> args) async {
         tmp.writeAsStringSync(
           jsonEncode({
             'ok': true,
-            'version': '$kCurrentAppVersion+$kCurrentBuildNumber',
+            'version': kCurrentAppVersion,
+            'build': kCurrentBuildNumber,
+            'schemaVersion': Store.schemaVersion,
+            'allProfilesCompatible': true,
+            'pageReady': true,
             'mode': 'web-engine',
             'pid': pid,
           }),
@@ -210,10 +291,70 @@ Future<void> main(List<String> args) async {
       runApp(const SizedBox.shrink());
       return;
     }
+    // P1 #7: Shared app-level update coordinator & full-Navigator barrier for native Flutter entry.
+    Future<void> Function()? nativeBeforeInstall;
+    Future<void> Function()? nativeInstallFailed;
+    final nativeInstallBarrier = ValueNotifier<bool>(false);
+    final sharedUpdateService = LocalUpdateService(
+      storeProvider: () => accounts.store,
+      lockRoot: root,
+      manifestUrl: configuredManifestUrl,
+      betaChannelEnabled: false,
+      allProfileRootsProvider: () => [
+        for (final pr in accounts.listProfiles()) accounts.dataRootFor(pr.id),
+      ],
+      onBeforeInstall: () async {
+        // P1 #7: Freeze entire Navigator UI, lock profile & native writes, drain
+        // all in-flight async operations (abort on timeout), stop scheduler/tools/live,
+        // and enforce SQLite PRAGMA query_only read-only barrier.
+        nativeInstallBarrier.value = true;
+        accounts.updateInstallLocked = true;
+        await accounts.waitForIdle(const Duration(seconds: 5));
+        if (nativeBeforeInstall != null) await nativeBeforeInstall!();
+        accounts.store?.setReadOnlyBarrier(true);
+      },
+      onInstallFailed: () async {
+        accounts.store?.setReadOnlyBarrier(false);
+        accounts.updateInstallLocked = false;
+        nativeInstallBarrier.value = false;
+        if (nativeInstallFailed != null) await nativeInstallFailed!();
+      },
+      assertInstallBarrierHeld: () {
+        final s = accounts.store;
+        if (!accounts.updateInstallLocked ||
+            accounts.hasInFlightOp ||
+            (s != null && !s.isReadOnlyBarrierActive)) {
+          throw StateError('原生更新安装屏障未就绪或仍有在途写入，已中止备份与安装。');
+        }
+      },
+      launchExe: 'companion.exe',
+      ownerId: accounts.instanceId,
+      onExitRequested: () {
+        accounts.dispose();
+        _instanceLock?.closeSync();
+        _instanceLock = null;
+        exit(0);
+      },
+    );
     runApp(
       ProfileHost(
         manager: accounts,
-        builder: (store) => SkyMotion(child: CompanionApp(store: store)),
+        initialConflict: startupConflict,
+        initialConflictRoot: startupConflictRoot,
+        initialConflictProfileId: startupConflictProfileId,
+        initialConflictProfileName: startupConflictProfileName,
+        builder: (store) => SkyMotion(
+          child: CompanionApp(
+            store: store,
+            updateService: sharedUpdateService,
+            installBarrier: nativeInstallBarrier,
+            initialUpdateFailedMessage: initialUpdateFailedMessage,
+            registerInstallHooks: (before, failed) {
+              nativeBeforeInstall = before;
+              nativeInstallFailed = failed;
+            },
+          ),
+        ),
       ),
     );
     if (healthCheckPath != null && healthCheckPath.isNotEmpty) {
@@ -226,7 +367,11 @@ Future<void> main(List<String> args) async {
           tmp.writeAsStringSync(
             jsonEncode({
               'ok': true,
-              'version': '$kCurrentAppVersion+$kCurrentBuildNumber',
+              'version': kCurrentAppVersion,
+              'build': kCurrentBuildNumber,
+              'schemaVersion': Store.schemaVersion,
+              'allProfilesCompatible': true,
+              'pageReady': true,
               'locked': accounts.store == null,
               'pid': pid,
             }),
@@ -256,8 +401,13 @@ class CompanionApp extends StatefulWidget {
     this.conflictRoot,
     this.lockRoot,
     this.themeController,
+    this.updateService,
+    this.installBarrier,
+    this.initialUpdateFailedMessage,
+    this.registerInstallHooks,
     this.catalog = const OpenAiCatalog(allowLoopback: kDebugMode),
     this.client = const OpenAiClient(allowLoopback: kDebugMode),
+    this.vaultOverride,
   });
   final Store? store;
   final OpenAiCatalog catalog;
@@ -266,7 +416,15 @@ class CompanionApp extends StatefulWidget {
   final DataRoot? conflictRoot;
   final DataRoot? lockRoot;
   final ChatClient client;
+  final FlutterSecureStorage? vaultOverride;
   final ThemeController? themeController;
+  final LocalUpdateService? updateService;
+  final ValueListenable<bool>? installBarrier;
+  final String? initialUpdateFailedMessage;
+  final void Function(
+    Future<void> Function() onBeforeInstall,
+    Future<void> Function() onInstallFailed,
+  )? registerInstallHooks;
 
   @override
   State<CompanionApp> createState() => _CompanionAppState();
@@ -304,6 +462,51 @@ class _CompanionAppState extends State<CompanionApp> {
         theme: companionTheme(_theme.palette),
         themeAnimationDuration: const Duration(milliseconds: 260),
         themeAnimationCurve: Curves.easeOutCubic,
+        builder: (context, child) {
+          final barrier = widget.installBarrier;
+          if (barrier == null || child == null) {
+            return child ?? const SizedBox.shrink();
+          }
+          return ValueListenableBuilder<bool>(
+            valueListenable: barrier,
+            builder: (_, locked, inner) => Stack(
+              children: [
+                AbsorbPointer(absorbing: locked, child: inner!),
+                if (locked)
+                  const Positioned.fill(
+                    child: ColoredBox(
+                      color: Color(0x8807101E),
+                      child: Center(
+                        child: Card(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 18,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                                SizedBox(width: 12),
+                                Text('正在安全准备安装更新，请稍候…'),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            child: child,
+          );
+        },
         home: widget.store == null
             ? Scaffold(
                 body: widget.rollbackConflict != null && widget.conflictRoot != null
@@ -325,7 +528,15 @@ class _CompanionAppState extends State<CompanionApp> {
                       )
                     : Center(child: Text(widget.startupError ?? '应用无法打开。')),
               )
-            : _Desktop(widget.store!, widget.client, widget.catalog),
+            : _Desktop(
+                widget.store!,
+                widget.client,
+                widget.catalog,
+                updateService: widget.updateService,
+                initialUpdateFailedMessage: widget.initialUpdateFailedMessage,
+                registerInstallHooks: widget.registerInstallHooks,
+                vaultOverride: widget.vaultOverride,
+              ),
       ),
     ),
   );
@@ -359,10 +570,25 @@ class _LiveTurn {
 }
 
 class _Desktop extends StatefulWidget {
-  const _Desktop(this.store, this.client, this.catalog);
+  const _Desktop(
+    this.store,
+    this.client,
+    this.catalog, {
+    this.updateService,
+    this.initialUpdateFailedMessage,
+    this.registerInstallHooks,
+    this.vaultOverride,
+  });
   final OpenAiCatalog catalog;
   final Store store;
   final ChatClient client;
+  final LocalUpdateService? updateService;
+  final String? initialUpdateFailedMessage;
+  final FlutterSecureStorage? vaultOverride;
+  final void Function(
+    Future<void> Function() onBeforeInstall,
+    Future<void> Function() onInstallFailed,
+  )? registerInstallHooks;
   @override
   State<_Desktop> createState() => _DesktopState();
 }
@@ -396,6 +622,8 @@ class _DesktopState extends State<_Desktop> {
   }
 
   final _preparing = <int, String>{};
+  bool _installLocked = false;
+  static bool _updateFailureShown = false;
   final _searchViews = <int, ChatSearchState>{};
   final _sentMemories = <int, Map<int, Map<int, int>>>{};
   final _expandedMemories = <int>{};
@@ -532,15 +760,53 @@ class _DesktopState extends State<_Desktop> {
     _os.setMethodCallHandler(_trayEvent);
     _proactive = ProactiveScheduler(
       storeProvider: () => mounted ? _store : null,
-      vault: vault,
+      vault: widget.vaultOverride ?? vault,
       client: widget.client,
       onDelivered: (delivery) => unawaited(_handleProactiveDelivered(delivery)),
       onError: (_) {
         if (mounted) _notice('本次调度失败，请检查本地数据。');
       },
     );
+    widget.registerInstallHooks?.call(
+      () async {
+        // P1 #7: Lock native chat, cancel all preparing sends (e.g. awaiting vault.read),
+        // stop proactive scheduler, cancel tools, and finalize live turns.
+        _installLocked = true;
+        _preparing.clear();
+        _proactive?.stop();
+        _store.tools.cancel();
+        for (final live in _live.values.toList()) {
+          _finish(live, 'cancelled', '正在安装更新，对话已安全暂停。', redraw: true);
+        }
+        if (mounted) setState(() {});
+      },
+      () async {
+        _installLocked = false;
+        _proactive?.sync();
+        if (mounted) setState(() {});
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final failMsg = widget.initialUpdateFailedMessage;
+      if (failMsg != null && failMsg.isNotEmpty && !_updateFailureShown) {
+        _updateFailureShown = true;
+        unawaited(
+          showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('更新未完成'),
+              content: Text(failMsg),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('知道了'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       final accounts = ProfileHost.of(context);
       if (accounts != null &&
           !accounts.legacyImported &&
@@ -715,6 +981,7 @@ class _DesktopState extends State<_Desktop> {
         widget.client,
         widget.catalog,
         initialSection: page,
+        updateService: widget.updateService,
         openContact: (r) => destination = r,
         changeContact: _syncContacts,
         appearanceChanged: () {
@@ -1151,6 +1418,10 @@ class _DesktopState extends State<_Desktop> {
   ]) async {
     final partner = owner ?? _partnerId;
     final session = queued?['session_id'] as int? ?? _sessionId;
+    if (_installLocked || ProfileHost.of(context)?.updateInstallLocked == true) {
+      _notice('正在准备安装更新，请稍候…');
+      return;
+    }
     if (partner == null ||
         session == null ||
         _live.containsKey(session) ||
@@ -1275,8 +1546,16 @@ class _DesktopState extends State<_Desktop> {
       final base = model['base'] as String;
       final target = completionUrl(base, allowLoopback: kDebugMode);
       final secret =
-          await vault.read(key: _store.dataRoot.secretKey(reference)) ?? '';
-      if (!mounted || _preparing[session] != attempt) return;
+          await (widget.vaultOverride ?? vault).read(
+            key: _store.dataRoot.secretKey(reference),
+          ) ??
+          '';
+      if (!mounted ||
+          _installLocked ||
+          ProfileHost.of(context)?.updateInstallLocked == true ||
+          _preparing[session] != attempt) {
+        return;
+      }
       if (queued != null &&
           (_inspecting.contains(session) || _store.paused(session))) {
         return;

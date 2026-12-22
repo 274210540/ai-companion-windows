@@ -58,11 +58,13 @@ class SystemSettings extends StatefulWidget {
     this.openContact,
     this.changeContact,
     this.appearanceChanged,
+    this.updateService,
     this.initialSection = 0,
   });
   final void Function(Record)? openContact;
   final VoidCallback? changeContact;
   final VoidCallback? appearanceChanged;
+  final LocalUpdateService? updateService;
   final int initialSection;
   final Store store;
   final ChatClient client;
@@ -288,13 +290,25 @@ class _SystemSettingsState extends State<SystemSettings> {
       return;
     }
     try {
-      widget.store.deleteProvider(p['id'] as int);
-      final removed = await _forget(widget.store, p['secret_ref'] as String);
+      final accounts = ProfileHost.of(context);
+      Future<bool> doDelete() async {
+        if (widget.store.isReadOnlyBarrierActive) {
+          throw StateError('正在准备安装更新，请稍候…');
+        }
+        widget.store.deleteProvider(p['id'] as int);
+        return _forget(widget.store, p['secret_ref'] as String);
+      }
+
+      final removed = accounts != null
+          ? await accounts.runNativeMutation(doDelete)
+          : await doDelete();
       if (mounted) {
         setState(() => _notice = removed ? '已删除供应商。' : '供应商已删除，系统凭据清理失败。');
       }
-    } catch (_) {
-      if (mounted) setState(() => _notice = '删除失败，请重试。');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _notice = e is StateError ? e.message : '删除失败，请重试。');
+      }
     }
   }
 
@@ -568,14 +582,26 @@ class _SystemSettingsState extends State<SystemSettings> {
                         ),
                         const SizedBox(height: 16),
                         UpdateCenterPanel(
-                          service: LocalUpdateService(
-                            store: widget.store,
-                            dataRoot: widget.store.dataRoot,
-                            manifestUrl: kDefaultUpdateManifestUrl.isEmpty
-                                ? null
-                                : Uri.tryParse(kDefaultUpdateManifestUrl),
-                            onExitRequested: () => exit(0),
-                          ),
+                          service: widget.updateService ??
+                              LocalUpdateService(
+                                store: widget.store,
+                                dataRoot: widget.store.dataRoot,
+                                lockRoot: ProfileHost.of(context)?.home,
+                                ownerId: ProfileHost.of(context)?.instanceId,
+                                allProfileRootsProvider: () {
+                                  final mgr = ProfileHost.of(context);
+                                  if (mgr == null) return [widget.store.dataRoot];
+                                  return [
+                                    for (final pr in mgr.listProfiles())
+                                      mgr.dataRootFor(pr.id),
+                                  ];
+                                },
+                                manifestUrl: kDefaultUpdateManifestUrl.isEmpty
+                                    ? null
+                                    : Uri.tryParse(kDefaultUpdateManifestUrl),
+                                betaChannelEnabled: false,
+                                onExitRequested: () => exit(0),
+                              ),
                         ),
                       ],
                     )
@@ -1011,29 +1037,41 @@ class _ProviderFormState extends State<_ProviderForm> {
           return;
         }
         if (!mounted) return;
-        final ref = oldRef != null && typed.isEmpty ? oldRef : newReference();
-        if (ref != oldRef && secret.isNotEmpty) {
-          pending = ref;
-          await vault.write(
-            key: widget.store.dataRoot.secretKey(ref),
-            value: secret,
+        final accounts = ProfileHost.of(context);
+        Future<bool> doSave() async {
+          if (widget.store.isReadOnlyBarrierActive) {
+            throw StateError('正在准备安装更新，请稍候…');
+          }
+          final ref = oldRef != null && typed.isEmpty ? oldRef : newReference();
+          if (ref != oldRef && secret.isNotEmpty) {
+            pending = ref;
+            await vault.write(
+              key: widget.store.dataRoot.secretKey(ref),
+              value: secret,
+            );
+          }
+          if (widget.store.isReadOnlyBarrierActive) {
+            throw StateError('正在准备安装更新，请稍候…');
+          }
+          widget.store.saveProvider(
+            id: _old?['id'] as int?,
+            name: name,
+            kind: _kind,
+            base: base,
+            reference: ref,
+            enabled: _enabled,
+            models: _models.values,
+            checkedAt: _checked,
           );
+          pending = null;
+          return oldRef == null ||
+              oldRef == ref ||
+              await _forget(widget.store, oldRef);
         }
-        widget.store.saveProvider(
-          id: _old?['id'] as int?,
-          name: name,
-          kind: _kind,
-          base: base,
-          reference: ref,
-          enabled: _enabled,
-          models: _models.values,
-          checkedAt: _checked,
-        );
-        pending = null;
-        final cleaned =
-            oldRef == null ||
-            oldRef == ref ||
-            await _forget(widget.store, oldRef);
+
+        final cleaned = accounts != null
+            ? await accounts.runNativeMutation(doSave)
+            : await doSave();
         if (mounted) {
           Navigator.pop(context, cleaned ? '已保存 $name。' : '已保存，旧密钥清理失败。');
         }
@@ -1041,7 +1079,8 @@ class _ProviderFormState extends State<_ProviderForm> {
     } on ChatProblem catch (e) {
       _status(e.message);
     } catch (_) {
-      if (pending != null) await _forget(widget.store, pending);
+      final pendingRef = pending;
+      if (pendingRef != null) await _forget(widget.store, pendingRef);
       _status('操作失败，请检查 Windows 安全存储和本地数据目录。');
     } finally {
       if (mounted) setState(() => _busy = '');

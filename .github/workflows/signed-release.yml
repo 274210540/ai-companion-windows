@@ -1,0 +1,571 @@
+name: Signed Release Draft (Manual)
+
+# Plan 09 Stage B (Hardened per Codex Adversarial Review Round 2):
+# - Manual workflow_dispatch ONLY on protected default branch `main`.
+# - Binds trusted CI build provenance from `.github/workflows/build-release-draft.yml`
+#   via required `build_run_id` input (never relies solely on self-attested ZIP metadata).
+# - Two isolated jobs:
+#   1) `verify-draft-bundle`: read-only, NO secret, NO environment. Checks out ONLY
+#      trusted `github.sha` (NEVER executes code from `inputs.commit_sha`). Verifies
+#      `main` branch protection, trusted build workflow provenance artifact, Draft
+#      release `target_commitish` frozen to exact 40-char SHA (refuses movable branch
+#      names even when tag does not yet exist), dereferenced tag SHA, ancestry in `main`,
+#      remote pubspec.yaml / lib/store.dart, downloads ZIP, checks SHA-256 and runs
+#      trusted `tool/verify_release_bundle.ps1` (whitelist, order-independent collision
+#      tree, per-file memory caps, complete file hash bijection, compiled app.so metadata
+#      & PE version binding).
+#   2) `sign-and-attach-draft`: protected environment `release-signing`, checks out
+#      ONLY trusted `github.sha`. Re-verifies `main` protection, immutable Draft/tag
+#      commit SHA, trusted build run status, and frozen ZIP asset ID/size/SHA BEFORE
+#      signing; sets strict directory ACL via icacls BEFORE writing key; clears secret
+#      env before invoking `tool/ed25519_sign.mjs`; idempotently replaces only derived
+#      `.zip.sha256` & `release-index.json`; in the FINAL step re-verifies Draft/tag
+#      commit SHA, final ZIP digest (GitHub API digest or re-download SHA-256), and
+#      re-downloaded derived asset digests, then emits `signed-release-attestation.json`
+#      artifact + Step Summary for maintainer sign-off before manual publish.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag matching pubspec.yaml version (e.g. v0.11.2)"
+        required: true
+        type: string
+      commit_sha:
+        description: "Exact audited 40-char commit SHA (must be on main and match draft/tag)"
+        required: true
+        type: string
+      draft_release_id:
+        description: "GitHub Draft Release numeric ID holding Astralis-<ver>-Windows-x64.zip"
+        required: true
+        type: string
+      expected_zip_sha256:
+        description: "Expected 64-hex SHA-256 of the uploaded Astralis-<ver>-Windows-x64.zip"
+        required: true
+        type: string
+      build_run_id:
+        description: "Trusted build-release-draft.yml workflow run numeric ID producing provenance"
+        required: true
+        type: string
+      min_app_version:
+        description: "Minimum supported older version for auto-upgrade (required unless bootstrap_release=true)"
+        required: false
+        type: string
+        default: ""
+      bootstrap_release:
+        description: "Allow min_app_version == target version for initial trusted bootstrap release"
+        required: false
+        type: boolean
+        default: false
+      release_notes:
+        description: "Release notes Markdown (optional)"
+        required: false
+        type: string
+        default: ""
+      channel:
+        description: "Release channel (stable only in Stage 1)"
+        required: true
+        type: choice
+        default: stable
+        options:
+          - stable
+
+concurrency:
+  group: astralis-signed-release
+  cancel-in-progress: false
+
+jobs:
+  verify-draft-bundle:
+    name: Verify Trusted Provenance, Lineage & Draft ZIP (Read-Only)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      zip_asset_id: ${{ steps.verify.outputs.zip_asset_id }}
+      zip_size: ${{ steps.verify.outputs.zip_size }}
+      zip_sha256: ${{ steps.verify.outputs.zip_sha256 }}
+      app_version: ${{ steps.meta.outputs.app_version }}
+      app_build: ${{ steps.meta.outputs.app_build }}
+      schema_version: ${{ steps.meta.outputs.schema_version }}
+      min_app_version: ${{ steps.meta.outputs.min_app_version }}
+      zip_name: ${{ steps.meta.outputs.zip_name }}
+      provenance_run_id: ${{ steps.meta.outputs.provenance_run_id }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      COMMIT_SHA: ${{ inputs.commit_sha }}
+      DRAFT_RELEASE_ID: ${{ inputs.draft_release_id }}
+      EXPECTED_ZIP_SHA256: ${{ inputs.expected_zip_sha256 }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      RELEASE_CHANNEL: ${{ inputs.channel }}
+      MIN_APP_VERSION: ${{ inputs.min_app_version }}
+      BOOTSTRAP_RELEASE: ${{ inputs.bootstrap_release }}
+      PUBLIC_KEY_B64: ${{ vars.ASTRALIS_UPDATE_PUBKEY }}
+      MANIFEST_URL: ${{ vars.ASTRALIS_UPDATE_MANIFEST_URL }}
+
+    steps:
+      - name: Checkout trusted workflow commit only (never inputs.commit_sha)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate protected main, immutable draft/tag SHA, trusted build provenance, and metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            throw "Signed release workflow must run from refs/heads/main (got $($env:GITHUB_REF))."
+          }
+          if ($env:RELEASE_CHANNEL -ne 'stable') { throw 'Stage 1 only permits stable channel.' }
+          if ($env:COMMIT_SHA -notmatch '^[0-9a-f]{40}$') { throw 'commit_sha must be 40-char lowercase SHA.' }
+          if ($env:DRAFT_RELEASE_ID -notmatch '^\d+$') { throw 'draft_release_id must be numeric.' }
+          if ($env:BUILD_RUN_ID -notmatch '^\d+$') { throw 'build_run_id must be numeric.' }
+          if ($env:EXPECTED_ZIP_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'expected_zip_sha256 must be 64 hex.' }
+          if ($env:RELEASE_TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'tag must match v<major>.<minor>.<patch>.' }
+          $tagVer = $Matches[1]
+          if ([string]::IsNullOrWhiteSpace($env:PUBLIC_KEY_B64)) { throw 'Missing vars.ASTRALIS_UPDATE_PUBKEY.' }
+          if ([string]::IsNullOrWhiteSpace($env:MANIFEST_URL)) { throw 'Missing vars.ASTRALIS_UPDATE_MANIFEST_URL.' }
+
+          $repo = $env:GITHUB_REPOSITORY
+          $headers = @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/vnd.github+json' }
+
+          function Assert-ImmutableDraftAndTag($ReleaseObj, [string]$Repo, [hashtable]$Headers, [string]$ExpectedTag, [string]$ExpectedSha) {
+            $branch = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/branches/main" -Headers $Headers
+            if (-not $branch.protected) {
+              throw 'Branch main is not protected; refusing signed release verification.'
+            }
+            $cmp = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/compare/$ExpectedSha...main" -Headers $Headers
+            if ($cmp.status -notin @('identical', 'ahead')) {
+              throw "commit_sha ($ExpectedSha) is not an ancestor of refs/heads/main (status=$($cmp.status))."
+            }
+            if (-not $ReleaseObj.draft) { throw "Release $($ReleaseObj.id) is already published." }
+            if ($ReleaseObj.tag_name -ne $ExpectedTag) { throw "Draft tag ($($ReleaseObj.tag_name)) != $ExpectedTag." }
+            $targetRef = [string]$ReleaseObj.target_commitish
+            if ($targetRef -notmatch '^[0-9a-f]{40}$' -or $targetRef -ne $ExpectedSha) {
+              throw "Draft target_commitish MUST be frozen to exact 40-char commit SHA ($ExpectedSha); got '$targetRef' (movable branch names are refused)."
+            }
+            try {
+              $tagRef = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/git/ref/tags/$ExpectedTag" -Headers $Headers
+              $tagSha = $tagRef.object.sha
+              if ($tagRef.object.type -eq 'tag') {
+                $tagObj = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/git/tags/$tagSha" -Headers $Headers
+                $tagSha = $tagObj.object.sha
+              }
+              if ($tagSha -ne $ExpectedSha) {
+                throw "Existing tag $ExpectedTag points to $tagSha != commit_sha ($ExpectedSha)."
+              }
+            } catch {
+              if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
+                Write-Output "Tag $ExpectedTag not yet pushed; Draft target_commitish frozen to exact SHA $ExpectedSha."
+              } else { throw }
+            }
+          }
+
+          # Verify Draft Release metadata & frozen target_commitish
+          $rel = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/releases/$($env:DRAFT_RELEASE_ID)" -Headers $headers
+          Assert-ImmutableDraftAndTag -ReleaseObj $rel -Repo $repo -Headers $headers -ExpectedTag $env:RELEASE_TAG -ExpectedSha $env:COMMIT_SHA
+
+          # Read pubspec.yaml and lib/store.dart from target commit via GitHub API (never execute untrusted code)
+          $pubResp = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/contents/pubspec.yaml?ref=$($env:COMMIT_SHA)" -Headers $headers
+          $pubText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(($pubResp.content -replace '\s','')))
+          $vm = [regex]::Match($pubText, '(?m)^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$')
+          if (-not $vm.Success) { throw 'Invalid pubspec.yaml version at commit_sha.' }
+          $pubVer = $vm.Groups[1].Value
+          $buildNum = [int]$vm.Groups[2].Value
+          if ($tagVer -ne $pubVer) { throw "Tag version ($tagVer) != pubspec.yaml ($pubVer)." }
+
+          $storeResp = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/contents/lib/store.dart?ref=$($env:COMMIT_SHA)" -Headers $headers
+          $storeText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(($storeResp.content -replace '\s','')))
+          $sm = [regex]::Match($storeText, 'static const schemaVersion = (\d+);')
+          if (-not $sm.Success) { throw 'Invalid schemaVersion in lib/store.dart at commit_sha.' }
+          $schemaVer = [int]$sm.Groups[1].Value
+
+          $zipName = "Astralis-$pubVer-Windows-x64.zip"
+
+          # P0 #2: Bind trusted CI build provenance from build-release-draft.yml (cannot rely solely on self-attested ZIP)
+          $buildRun = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/actions/runs/$($env:BUILD_RUN_ID)" -Headers $headers
+          if ($buildRun.path -ne '.github/workflows/build-release-draft.yml') {
+            throw "build_run_id ($($env:BUILD_RUN_ID)) workflow path is '$($buildRun.path)', expected '.github/workflows/build-release-draft.yml'."
+          }
+          if ($buildRun.status -ne 'completed' -or $buildRun.conclusion -ne 'success') {
+            throw "Trusted build run $($env:BUILD_RUN_ID) is not completed/success (status=$($buildRun.status), conclusion=$($buildRun.conclusion))."
+          }
+          if ($buildRun.head_branch -ne 'main' -or $buildRun.event -ne 'workflow_dispatch') {
+            throw "Trusted build run $($env:BUILD_RUN_ID) must be workflow_dispatch on main (branch=$($buildRun.head_branch), event=$($buildRun.event))."
+          }
+          $arts = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/actions/runs/$($env:BUILD_RUN_ID)/artifacts" -Headers $headers
+          $provArt = @($arts.artifacts | Where-Object { $_.name -eq 'release-build-provenance' -and -not $_.expired })
+          if ($provArt.Count -ne 1) {
+            throw "Expected exactly 1 unexpired 'release-build-provenance' artifact in build run $($env:BUILD_RUN_ID), found $($provArt.Count)."
+          }
+          $artZip = Join-Path $env:RUNNER_TEMP "build-prov-$($env:BUILD_RUN_ID).zip"
+          $artDir = Join-Path $env:RUNNER_TEMP "build-prov-$($env:BUILD_RUN_ID)"
+          Invoke-WebRequest -Uri $provArt[0].archive_download_url -Headers $headers -OutFile $artZip
+          if (Test-Path -LiteralPath $artDir) { Remove-Item -LiteralPath $artDir -Recurse -Force }
+          Expand-Archive -LiteralPath $artZip -DestinationPath $artDir -Force
+          $provJsonPath = Join-Path $artDir 'build-provenance.json'
+          if (-not (Test-Path -LiteralPath $provJsonPath)) { throw 'Missing build-provenance.json inside provenance artifact.' }
+          $prov = [System.IO.File]::ReadAllText($provJsonPath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json
+          if ([string]$prov.commit_sha -ne $env:COMMIT_SHA) { throw "Provenance commit_sha ($($prov.commit_sha)) != $($env:COMMIT_SHA)." }
+          if ([string]$prov.tag -ne $env:RELEASE_TAG) { throw "Provenance tag ($($prov.tag)) != $($env:RELEASE_TAG)." }
+          if ([string]$prov.draft_release_id -ne $env:DRAFT_RELEASE_ID) { throw "Provenance draft_release_id ($($prov.draft_release_id)) != $($env:DRAFT_RELEASE_ID)." }
+          if (([string]$prov.zip_sha256).ToLowerInvariant() -ne $env:EXPECTED_ZIP_SHA256.ToLowerInvariant()) {
+            throw "Provenance zip_sha256 ($($prov.zip_sha256)) != expected_zip_sha256 ($($env:EXPECTED_ZIP_SHA256))."
+          }
+          if ([string]$prov.zip_name -ne $zipName) { throw "Provenance zip_name ($($prov.zip_name)) != $zipName." }
+          if ([string]$prov.version -ne $pubVer -or [int]$prov.build -ne $buildNum -or [int]$prov.schema_version -ne $schemaVer) {
+            throw "Provenance version/build/schema mismatch."
+          }
+
+          $isBootstrap = ($env:BOOTSTRAP_RELEASE -eq 'true')
+          $minVer = $env:MIN_APP_VERSION.Trim()
+          if ([string]::IsNullOrWhiteSpace($minVer)) {
+            if ($isBootstrap) { $minVer = $pubVer }
+            else { throw 'min_app_version is required for regular releases (or set bootstrap_release=true).' }
+          }
+          if ($minVer -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid min_app_version: $minVer" }
+          $pa = $minVer.Split('.') | ForEach-Object { [int]$_ }
+          $pb = $pubVer.Split('.') | ForEach-Object { [int]$_ }
+          for ($i = 0; $i -lt 3; $i++) {
+            if ($pa[$i] -lt $pb[$i]) { break }
+            if ($pa[$i] -gt $pb[$i]) { throw "min_app_version ($minVer) > version ($pubVer)." }
+          }
+
+          "app_version=$pubVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "app_build=$buildNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "schema_version=$schemaVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "min_app_version=$minVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "provenance_run_id=$($env:BUILD_RUN_ID)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Download ZIP & run strict trusted-branch bundle verification
+        id: verify
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          APP_BUILD: ${{ steps.meta.outputs.app_build }}
+          SCHEMA_VERSION: ${{ steps.meta.outputs.schema_version }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          $headers = @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/vnd.github+json' }
+          $rel = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/releases/$($env:DRAFT_RELEASE_ID)" -Headers $headers
+          $matches = @($rel.assets | Where-Object { $_.name -eq $env:ZIP_NAME })
+          if ($matches.Count -ne 1) { throw "Expected exactly 1 asset named $($env:ZIP_NAME), found $($matches.Count)." }
+          $zipAsset = $matches[0]
+          if ($zipAsset.state -ne 'uploaded') { throw "ZIP asset state is $($zipAsset.state), expected uploaded." }
+
+          $dstZip = Join-Path $env:RUNNER_TEMP $env:ZIP_NAME
+          Invoke-WebRequest -Uri $zipAsset.url `
+            -Headers @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/octet-stream' } `
+            -OutFile $dstZip
+          $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $dstZip).Hash.ToLowerInvariant()
+          if ($actualSha -ne $env:EXPECTED_ZIP_SHA256.ToLowerInvariant()) {
+            throw "ZIP SHA-256 ($actualSha) != expected_zip_sha256 ($($env:EXPECTED_ZIP_SHA256))."
+          }
+          $actualSize = [int64](Get-Item -LiteralPath $dstZip).Length
+          if ($actualSize -ne [int64]$zipAsset.size) {
+            throw "Downloaded size ($actualSize) != GitHub asset size ($($zipAsset.size))."
+          }
+
+          & ./tool/verify_release_bundle.ps1 `
+            -BundlePath $dstZip `
+            -ExpectedVersion $env:APP_VERSION `
+            -ExpectedBuild ([int]$env:APP_BUILD) `
+            -ExpectedSchema ([int]$env:SCHEMA_VERSION) `
+            -ExpectedCommitSha $env:COMMIT_SHA `
+            -RequireCleanGit `
+            -ExpectedPubKeyB64 $env:PUBLIC_KEY_B64 `
+            -ExpectedManifestUrl $env:MANIFEST_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Bundle verification failed.' }
+
+          "zip_asset_id=$($zipAsset.id)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_size=$actualSize" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_sha256=$actualSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+  sign-and-attach-draft:
+    name: Sign Frozen Asset & Emit Verified Attestation
+    needs: verify-draft-bundle
+    runs-on: windows-latest
+    environment: release-signing
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      COMMIT_SHA: ${{ inputs.commit_sha }}
+      DRAFT_RELEASE_ID: ${{ inputs.draft_release_id }}
+      BUILD_RUN_ID: ${{ needs.verify-draft-bundle.outputs.provenance_run_id }}
+      RELEASE_NOTES: ${{ inputs.release_notes }}
+      PUBLIC_KEY_B64: ${{ vars.ASTRALIS_UPDATE_PUBKEY }}
+      MANIFEST_URL: ${{ vars.ASTRALIS_UPDATE_MANIFEST_URL }}
+      FROZEN_ZIP_ID: ${{ needs.verify-draft-bundle.outputs.zip_asset_id }}
+      FROZEN_ZIP_SIZE: ${{ needs.verify-draft-bundle.outputs.zip_size }}
+      FROZEN_ZIP_SHA256: ${{ needs.verify-draft-bundle.outputs.zip_sha256 }}
+      APP_VERSION: ${{ needs.verify-draft-bundle.outputs.app_version }}
+      APP_BUILD: ${{ needs.verify-draft-bundle.outputs.app_build }}
+      SCHEMA_VERSION: ${{ needs.verify-draft-bundle.outputs.schema_version }}
+      MIN_APP_VERSION: ${{ needs.verify-draft-bundle.outputs.min_app_version }}
+      ZIP_NAME: ${{ needs.verify-draft-bundle.outputs.zip_name }}
+
+    steps:
+      - name: Checkout trusted workflow commit only (never inputs.commit_sha)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Re-verify frozen commit/ZIP, sign with isolated ACL, upload & emit final attestation
+        shell: pwsh
+        env:
+          SIGNING_KEY_B64: ${{ secrets.ASTRALIS_RELEASE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Must run from refs/heads/main.' }
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_KEY_B64)) { throw 'Missing ASTRALIS_RELEASE_SIGNING_KEY.' }
+
+          $repo = $env:GITHUB_REPOSITORY
+          $relId = $env:DRAFT_RELEASE_ID
+          $headers = @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/vnd.github+json' }
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+          function Assert-ImmutableDraftAndTag($ReleaseObj, [string]$Repo, [hashtable]$Headers, [string]$ExpectedTag, [string]$ExpectedSha) {
+            $branch = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/branches/main" -Headers $Headers
+            if (-not $branch.protected) {
+              throw 'Branch main is not protected; refusing signing.'
+            }
+            $cmp = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/compare/$ExpectedSha...main" -Headers $Headers
+            if ($cmp.status -notin @('identical', 'ahead')) {
+              throw "commit_sha ($ExpectedSha) is not an ancestor of refs/heads/main (status=$($cmp.status))."
+            }
+            if (-not $ReleaseObj.draft) { throw "Release $($ReleaseObj.id) is no longer a draft." }
+            if ($ReleaseObj.tag_name -ne $ExpectedTag) { throw "Draft tag ($($ReleaseObj.tag_name)) != $ExpectedTag." }
+            $targetRef = [string]$ReleaseObj.target_commitish
+            if ($targetRef -notmatch '^[0-9a-f]{40}$' -or $targetRef -ne $ExpectedSha) {
+              throw "Draft target_commitish MUST remain frozen to exact 40-char commit SHA ($ExpectedSha); got '$targetRef'."
+            }
+            try {
+              $tagRef = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/git/ref/tags/$ExpectedTag" -Headers $Headers
+              $tagSha = $tagRef.object.sha
+              if ($tagRef.object.type -eq 'tag') {
+                $tagObj = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Repo/git/tags/$tagSha" -Headers $Headers
+                $tagSha = $tagObj.object.sha
+              }
+              if ($tagSha -ne $ExpectedSha) {
+                throw "Tag $ExpectedTag points to $tagSha != commit_sha ($ExpectedSha)."
+              }
+            } catch {
+              if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
+                Write-Output "Tag $ExpectedTag not yet pushed; Draft target_commitish verified frozen to $ExpectedSha."
+              } else { throw }
+            }
+          }
+
+          # Re-verify trusted build run metadata after environment approval wait
+          $buildRun = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/actions/runs/$($env:BUILD_RUN_ID)" -Headers $headers
+          if ($buildRun.path -ne '.github/workflows/build-release-draft.yml' -or $buildRun.status -ne 'completed' -or $buildRun.conclusion -ne 'success' -or $buildRun.head_branch -ne 'main') {
+            throw "Trusted build run $($env:BUILD_RUN_ID) failed re-verification before signing."
+          }
+
+          # Re-verify draft release, frozen commit/tag, & frozen ZIP asset BEFORE signing
+          $rel = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/releases/$relId" -Headers $headers
+          Assert-ImmutableDraftAndTag -ReleaseObj $rel -Repo $repo -Headers $headers -ExpectedTag $env:RELEASE_TAG -ExpectedSha $env:COMMIT_SHA
+          $zipAsset = @($rel.assets | Where-Object { $_.id -eq [int64]$env:FROZEN_ZIP_ID -and $_.name -eq $env:ZIP_NAME })
+          if ($zipAsset.Count -ne 1 -or $zipAsset[0].state -ne 'uploaded' -or [int64]$zipAsset[0].size -ne [int64]$env:FROZEN_ZIP_SIZE) {
+            throw 'Frozen ZIP asset changed before signing.'
+          }
+
+          $distDir = Join-Path $env:RUNNER_TEMP 'astralis-sign-dist'
+          $keyDir = Join-Path $env:RUNNER_TEMP "astralis-keydir-$PID"
+          New-Item -ItemType Directory -Force -Path $distDir, $keyDir | Out-Null
+          $privFile = Join-Path $keyDir 'signing.b64'
+          $pubFile = Join-Path $keyDir 'verify.b64'
+
+          try {
+            # Lock down key directory ACL BEFORE writing private key and verify icacls exit code
+            & icacls $keyDir /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)(F)" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "icacls failed on key directory (exit=$LASTEXITCODE)." }
+
+            $dstZip = Join-Path $distDir $env:ZIP_NAME
+            Invoke-WebRequest -Uri $zipAsset[0].url `
+              -Headers @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/octet-stream' } `
+              -OutFile $dstZip
+            $reSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $dstZip).Hash.ToLowerInvariant()
+            if ($reSha -ne $env:FROZEN_ZIP_SHA256.ToLowerInvariant()) {
+              throw "Re-downloaded ZIP SHA-256 ($reSha) != frozen ($($env:FROZEN_ZIP_SHA256))."
+            }
+
+            $shaFile = "$dstZip.sha256"
+            [System.IO.File]::WriteAllText($shaFile, "$reSha  $($env:ZIP_NAME)`n", $utf8NoBom)
+            $notes = if ([string]::IsNullOrWhiteSpace($env:RELEASE_NOTES)) {
+              "## Astralis $($env:RELEASE_TAG)`n- Signed stable release (Build $($env:APP_BUILD), Schema v$($env:SCHEMA_VERSION))."
+            } else { $env:RELEASE_NOTES }
+            $pkgUrl = "https://github.com/$repo/releases/download/$($env:RELEASE_TAG)/$($env:ZIP_NAME)"
+            $manifest = [ordered]@{
+              channel         = 'stable'
+              version         = $env:APP_VERSION
+              build           = [int]$env:APP_BUILD
+              published_at    = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+              min_app_version = $env:MIN_APP_VERSION
+              schema_version  = [int]$env:SCHEMA_VERSION
+              package_url     = $pkgUrl
+              sha256          = $reSha
+              size_bytes      = [int64]$env:FROZEN_ZIP_SIZE
+              notes_md        = $notes
+            }
+            $indexPath = Join-Path $distDir 'release-index.json'
+            [System.IO.File]::WriteAllText($indexPath, ($manifest | ConvertTo-Json -Depth 4), $utf8NoBom)
+
+            # Write private key into ACL-protected dir, then clear env BEFORE spawning signer
+            $rawKey = $env:SIGNING_KEY_B64.Trim()
+            Remove-Item Env:SIGNING_KEY_B64 -ErrorAction SilentlyContinue
+            [System.IO.File]::WriteAllText($privFile, $rawKey, $utf8NoBom)
+            $rawKey = $null
+            [System.IO.File]::WriteAllText($pubFile, $env:PUBLIC_KEY_B64.Trim(), $utf8NoBom)
+
+            & node tool/ed25519_sign.mjs sign $privFile $indexPath
+            if ($LASTEXITCODE -ne 0) { throw 'Ed25519 signing failed.' }
+
+            & ./tool/verify_release_bundle.ps1 `
+              -BundlePath $dstZip `
+              -Sha256File $shaFile `
+              -IndexPath $indexPath `
+              -PublicKeyPath $pubFile `
+              -ExpectedVersion $env:APP_VERSION `
+              -ExpectedBuild ([int]$env:APP_BUILD) `
+              -ExpectedSchema ([int]$env:SCHEMA_VERSION) `
+              -ExpectedCommitSha $env:COMMIT_SHA `
+              -RequireCleanGit `
+              -ExpectedPubKeyB64 $env:PUBLIC_KEY_B64 `
+              -ExpectedManifestUrl $env:MANIFEST_URL
+            if ($LASTEXITCODE -ne 0) { throw 'Signed bundle verification failed.' }
+
+            # Idempotent upload: remove any prior derived assets (NEVER touch ZIP asset)
+            $shaName = "$($env:ZIP_NAME).sha256"
+            foreach ($oldAsset in @($rel.assets | Where-Object { $_.name -in @($shaName, 'release-index.json') })) {
+              Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/$repo/releases/assets/$($oldAsset.id)" -Headers $headers | Out-Null
+            }
+
+            $uploadBase = "https://uploads.github.com/repos/$repo/releases/$relId/assets"
+            $uploadedMeta = @{}
+            foreach ($file in @($shaFile, $indexPath)) {
+              $name = [System.IO.Path]::GetFileName($file)
+              $bytes = [System.IO.File]::ReadAllBytes($file)
+              $ct = if ($name.EndsWith('.json')) { 'application/json' } else { 'text/plain' }
+              $localSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+              $asset = Invoke-RestMethod -Method Post `
+                -Uri "${uploadBase}?name=$([uri]::EscapeDataString($name))" `
+                -Headers $headers -ContentType $ct -Body $bytes
+              if ($asset.state -ne 'uploaded' -or [int64]$asset.size -ne $bytes.LongLength) {
+                throw "Upload check failed for $name."
+              }
+              $uploadedMeta[$name] = @{ id = [int64]$asset.id; size = $bytes.LongLength; sha256 = $localSha }
+            }
+
+            # P0 #1 + P1 #10: Final post-upload freeze verification
+            $finalRel = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/releases/$relId" -Headers $headers
+            Assert-ImmutableDraftAndTag -ReleaseObj $finalRel -Repo $repo -Headers $headers -ExpectedTag $env:RELEASE_TAG -ExpectedSha $env:COMMIT_SHA
+
+            $finalZip = @($finalRel.assets | Where-Object { $_.id -eq [int64]$env:FROZEN_ZIP_ID -and $_.name -eq $env:ZIP_NAME })
+            if ($finalZip.Count -ne 1 -or $finalZip[0].state -ne 'uploaded' -or [int64]$finalZip[0].size -ne [int64]$env:FROZEN_ZIP_SIZE) {
+              throw 'Final frozen ZIP asset integrity check failed.'
+            }
+            $finalZipDigestSource = 'redownload'
+            if ($finalZip[0].PSObject.Properties['digest'] -and -not [string]::IsNullOrWhiteSpace([string]$finalZip[0].digest)) {
+              $apiDigest = ([string]$finalZip[0].digest).Trim().ToLowerInvariant()
+              if ($apiDigest -ne "sha256:$reSha") {
+                throw "Final ZIP GitHub API digest mismatch ($apiDigest != sha256:$reSha)."
+              }
+              $finalZipDigestSource = 'github_api_digest'
+            } else {
+              $finalZipChk = Join-Path $distDir "final-verify-$($env:ZIP_NAME)"
+              Invoke-WebRequest -Uri $finalZip[0].url -Headers @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/octet-stream' } -OutFile $finalZipChk
+              $finalZipSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $finalZipChk).Hash.ToLowerInvariant()
+              if ($finalZipSha -ne $reSha) {
+                throw "Final re-downloaded ZIP digest mismatch ($finalZipSha != $reSha)."
+              }
+            }
+
+            foreach ($name in @($shaName, 'release-index.json')) {
+              $exp = $uploadedMeta[$name]
+              $fa = @($finalRel.assets | Where-Object { $_.id -eq $exp.id -and $_.name -eq $name })
+              if ($fa.Count -ne 1 -or $fa[0].state -ne 'uploaded' -or [int64]$fa[0].size -ne $exp.size) {
+                throw "Final asset metadata check failed for $name."
+              }
+              $chkFile = Join-Path $distDir "verify-$name"
+              Invoke-WebRequest -Uri $fa[0].url -Headers @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = 'application/octet-stream' } -OutFile $chkFile
+              $chkSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $chkFile).Hash.ToLowerInvariant()
+              if ($chkSha -ne $exp.sha256) {
+                throw "Final re-downloaded digest mismatch for $name ($chkSha != $($exp.sha256))."
+              }
+            }
+
+            $attDir = Join-Path $env:RUNNER_TEMP 'astralis-attestation'
+            New-Item -ItemType Directory -Force -Path $attDir | Out-Null
+            $attestation = [ordered]@{
+              draft_release_id     = [string]$relId
+              tag                  = $env:RELEASE_TAG
+              commit_sha           = $env:COMMIT_SHA
+              target_commitish     = [string]$finalRel.target_commitish
+              build_run_id         = [string]$env:BUILD_RUN_ID
+              sign_run_id          = [string]$env:GITHUB_RUN_ID
+              version              = $env:APP_VERSION
+              build                = [int]$env:APP_BUILD
+              schema_version       = [int]$env:SCHEMA_VERSION
+              zip_asset_id         = [int64]$env:FROZEN_ZIP_ID
+              zip_sha256           = $reSha
+              zip_size_bytes       = [int64]$env:FROZEN_ZIP_SIZE
+              zip_digest_source    = $finalZipDigestSource
+              sha256_asset_id      = [int64]$uploadedMeta[$shaName].id
+              sha256_digest        = $uploadedMeta[$shaName].sha256
+              index_asset_id       = [int64]$uploadedMeta['release-index.json'].id
+              index_sha256         = $uploadedMeta['release-index.json'].sha256
+              draft                = [bool]$finalRel.draft
+              verified_at_utc      = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            }
+            [System.IO.File]::WriteAllText((Join-Path $attDir 'signed-release-attestation.json'), ($attestation | ConvertTo-Json -Depth 4), $utf8NoBom)
+
+            @(
+              "### Signed Draft Release Attestation",
+              "- **Draft ID:** ``$relId`` (draft=``true``)",
+              "- **Tag / Frozen Commit:** ``$($env:RELEASE_TAG)`` -> ``$($env:COMMIT_SHA)``",
+              "- **Trusted Build Run ID:** ``$($env:BUILD_RUN_ID)``",
+              "- **Sign Run ID:** ``$($env:GITHUB_RUN_ID)``",
+              "- **ZIP Asset ID / SHA-256:** ``$($env:FROZEN_ZIP_ID)`` / ``$reSha`` (verified via ``$finalZipDigestSource``)",
+              "- **release-index.json Asset ID / SHA-256:** ``$($uploadedMeta['release-index.json'].id)`` / ``$($uploadedMeta['release-index.json'].sha256)``",
+              "- **.sha256 Asset ID / SHA-256:** ``$($uploadedMeta[$shaName].id)`` / ``$($uploadedMeta[$shaName].sha256)``",
+              "",
+              "Maintainer MUST review this attestation artifact before publishing the draft release."
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+            Write-Output "DRAFT_RELEASE_VERIFIED id=$relId tag=$($env:RELEASE_TAG) commit=$($env:COMMIT_SHA) zip_id=$($env:FROZEN_ZIP_ID) zip_sha256=$reSha digest_source=$finalZipDigestSource"
+          } finally {
+            Remove-Item Env:SIGNING_KEY_B64 -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $privFile) {
+              $len = (Get-Item -LiteralPath $privFile).Length
+              if ($len -gt 0) { [System.IO.File]::WriteAllBytes($privFile, (New-Object byte[] $len)) }
+            }
+            Remove-Item -LiteralPath $keyDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload signed release attestation artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-release-attestation
+          path: ${{ runner.temp }}/astralis-attestation/signed-release-attestation.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Cleanup temporary key directory
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path $env:RUNNER_TEMP -Filter 'astralis-keydir-*' -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

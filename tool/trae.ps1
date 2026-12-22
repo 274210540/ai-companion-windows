@@ -52,7 +52,24 @@ New-Item -ItemType Directory -Force -Path "$dest/data/flutter_assets" | Out-Null
 # Flutter test compiles the shaders and asset manifests without invoking Visual Studio.
 Invoke-BuildStep $flutter test --no-pub --reporter expanded
 $registrant = ([Uri](Resolve-Path '.dart_tool/flutter_build/dart_plugin_registrant.dart').Path).AbsoluteUri
-$dartDefines = @()
+$gitCommitRaw = (& git rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($gitCommitRaw)) {
+    throw "git rev-parse HEAD failed (exit=$LASTEXITCODE)."
+}
+$gitCommit = $gitCommitRaw.Trim()
+if ($gitCommit -notmatch '^[0-9a-f]{40}$') {
+    throw "git rev-parse HEAD returned invalid 40-char SHA: '$gitCommit'."
+}
+$gitStatusOut = (& git status --porcelain 2>$null)
+if ($LASTEXITCODE -ne 0) {
+    throw "git status --porcelain failed (exit=$LASTEXITCODE)."
+}
+$gitDirty = [bool]($gitStatusOut)
+$gitDirtyStr = if ($gitDirty) { 'true' } else { 'false' }
+$dartDefines = @(
+    "-DASTRALIS_BUILD_COMMIT=$gitCommit",
+    "-DASTRALIS_BUILD_GIT_DIRTY=$gitDirtyStr"
+)
 if ($UpdatePubKey) { $dartDefines += "-DASTRALIS_UPDATE_PUBKEY=$UpdatePubKey" }
 if ($UpdateManifestUrl) { $dartDefines += "-DASTRALIS_UPDATE_MANIFEST_URL=$UpdateManifestUrl" }
 Invoke-BuildStep "$cache/dart-sdk/bin/dartaotruntime.exe" `
@@ -105,9 +122,42 @@ Copy-Item "$base/data/flutter_assets/NativeAssetsManifest.json" -Destination "$d
 & "$PSScriptRoot/../windows/bridge/build.ps1" -Destination (Resolve-Path $dest).Path
 & "$PSScriptRoot/../windows/astralis_shell/build.ps1" -Destination (Resolve-Path $dest).Path
 & "$PSScriptRoot/../windows/updater/build.ps1" -Destination (Resolve-Path $dest).Path
+& "$PSScriptRoot/build_document_tools.ps1" -Destination (Resolve-Path $dest).Path
 New-Item -ItemType Directory -Force -Path "$dest/web_ui" | Out-Null
 Copy-Item 'web_ui/*' -Destination "$dest/web_ui" -Recurse -Force
-Write-Host "Built $dest/companion.exe"
+$schemaMatch = Select-String -Path 'lib/store.dart' -Pattern 'static const schemaVersion = (\d+);'
+$schemaVer = if ($schemaMatch) { [int]$schemaMatch.Matches[0].Groups[1].Value } else { 0 }
+$pubKeyFp = ''
+if ($UpdatePubKey) {
+    $rawPub = [System.Convert]::FromBase64String($UpdatePubKey.Trim())
+    $shaAlg = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $pubKeyFp = ([System.BitConverter]::ToString($shaAlg.ComputeHash($rawPub))).Replace('-', '').ToLowerInvariant()
+    } finally { $shaAlg.Dispose() }
+}
+$destAbs = (Resolve-Path -LiteralPath $dest).Path
+$fileHashes = [ordered]@{}
+Get-ChildItem -LiteralPath $destAbs -Recurse -File -Force |
+    Sort-Object { $_.FullName.Substring($destAbs.Length).TrimStart('\', '/').Replace('\', '/') } |
+    ForEach-Object {
+        $rel = $_.FullName.Substring($destAbs.Length).TrimStart('\', '/').Replace('\', '/')
+        if ($rel -ieq 'release-build-info.json') { return }
+        $fileHashes[$rel] = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+    }
+$buildInfo = [ordered]@{
+    version              = "$($parts[1].Value).$($parts[2].Value).$($parts[3].Value)"
+    build                = [int]$parts[4].Value
+    schema_version       = $schemaVer
+    commit_sha           = $gitCommit
+    git_dirty            = $gitDirty
+    update_pubkey_sha256 = $pubKeyFp
+    update_manifest_url  = if ($UpdateManifestUrl) { $UpdateManifestUrl.Trim() } else { '' }
+    file_count           = $fileHashes.Count
+    files                = $fileHashes
+}
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $destAbs 'release-build-info.json'), ($buildInfo | ConvertTo-Json -Depth 4), $utf8NoBom)
+Write-Host "Built $dest/companion.exe (commit=$gitCommit dirty=$gitDirtyStr schema=$schemaVer)"
 if ($Action -eq 'run') {
     Start-Process -FilePath (Resolve-Path "$dest/companion.exe").Path -WorkingDirectory (Resolve-Path $dest).Path
 }
