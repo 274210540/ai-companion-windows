@@ -4,11 +4,23 @@
 
 **[下载 Windows x64 免安装版](https://github.com/274210540/ai-companion-windows/releases/download/v0.11.2/Astralis-0.11.2-Windows-x64.zip)**　·　[最新发布与校验值](https://github.com/274210540/ai-companion-windows/releases/latest)　·　[中文使用说明](./使用说明.md)
 
+## 界面预览
+
+![星夜流光主题 · 悬浮玻璃界面、DeepSeek 对话与 60fps 桌面伙伴](docs/screenshots/01-chat-starlight.jpg)
+
+| 晨光素白主题（透光瓷白） | 3D 记忆宇宙与星辰管理 |
+| :---: | :---: |
+| ![晨光素白主题](docs/screenshots/02-chat-daylight.jpg) | ![3D 记忆宇宙](docs/screenshots/03-memory-universe.jpg) |
+
+![DeepSeek 模型接入配置](docs/screenshots/04-deepseek-settings.jpg)
+
+*<sub>以上截图均为演示数据渲染，不含真实聊天记录或密钥。</sub>*
+
 ## 快速开始
 
 1. 在 Windows 10 / 11 x64 上，将 `Astralis-0.11.2-Windows-x64.zip` **全部解压**到新目录。请保留 `web_ui`、`data` 和 DLL 文件。
 2. 双击 **`Astralis.exe`** 打开新版界面。若缺少运行环境，请安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
-3. 创建伙伴。在系统设置中填入自己的 API Key 和接口地址，获取并启用模型，再进入聊天。模型用量由你选择的服务商计费。
+3. 创建伙伴。在系统设置中填入自己的 API Key 和接口地址（**推荐接入 DeepSeek**：性价比高、适合日常高频聊天，接口地址填 `https://api.deepseek.com/v1`，常用模型 `deepseek-chat` / `deepseek-reasoner`），获取并启用模型后再进入聊天。模型用量由你选择的服务商计费。
 
 同一时间只打开一个入口。**`companion.exe`** 是原生 Flutter 界面，两者共用账户数据。新版 Astralis 已接入自动记忆、主动消息到期投递和多步本机工具。原生界面保留其独立工具面板及消息编辑入口。
 
@@ -16,7 +28,7 @@
 
 | 功能 | 可以做什么 |
 | --- | --- |
-| 伙伴与模型 | 管理多家兼容 OpenAI 接口的供应商，按伙伴选择模型。 |
+| 伙伴与模型 | 默认推荐接入 **DeepSeek**（高性价比，适合高频聊天），支持管理多家模型供应商并按伙伴自由切换。 |
 | 记忆宇宙 | 保存双方的聊天片段，新建、编辑和删除星辰，定位历史原文，设置纪念与限时日期。 |
 | 多步 Agent | 按需查询本机时间、文件、Git，执行获授权的文本写入及 PowerShell，支持审批、停止和工具审计。 |
 | 本地文档工具 | 内置 `DocumentTools`，支持安全读取与局部编辑 UTF-8 文本、DOCX、XLSX、PDF、PNG/JPEG/WebP 图片及 ZIP 列表查看。 |
